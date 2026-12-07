@@ -1,237 +1,148 @@
 # Improve
 
-A Claude Code skill that rewrites a raw prompt to suit **Opus 4.7**, routes it to the best available local capability (skill, plugin, MCP prompt, agent, or native tools), runs an independent wrapper-side safety scan, and executes the result — all from a single `/improve <prompt>` invocation.
+A Claude Code skill that takes a raw prompt, rewrites it into a strong one for current Claude models, routes it to the best installed capability (skill, plugin skill, agent, MCP prompt, or native tools), checks it with a deterministic safety gate, and runs it. All of that happens in one `/improve <prompt>` call.
 
-The rewrite work happens inside a subagent, so your inline session only sees the finished, route-tagged improved prompt — not the routing reasoning, not the discovery output, not the cookbook lookup.
+Current version: **0.3.0**.
 
-## What it does
+## How it works
 
-When you run `/improve <raw prompt>`:
+`/improve` is a thin wrapper around two pieces. A **rewrite subagent** picks the route and writes the prompt. **`scripts/gate.py`** decides whether that prompt may run. The main session passes data between them and does what the gate says.
 
-1. The inline session spawns one subagent.
-2. The subagent:
-   - Reads three references: `references/router.md` (capability priority + tie-breakers), `references/safety.md` (destructive-pattern policy), and `references/opus47-prompting.md` (Opus 4.7 prompting cookbook).
-   - Enumerates installed capabilities via Glob: personal skills, project skills, personal agents, project agents, and commands.
-   - Picks the best capability for the task (or falls through to native tools).
-   - Rewrites the prompt using the Opus 4.7 cookbook: clarity, why-grounded instructions, positive framing, XML structure, scope literalism, capability-aware invocation, no placeholders.
-   - Performs its own safety check on both the raw input and the rewrite.
-   - Returns a strict JSON envelope with fields: `status`, `route`, `safety`, `ambiguity`, `question`, `mode`, `rewrite`, `debug_notes`.
-3. The inline session:
-   - Parses the envelope.
-   - Runs an independent wrapper-side safety regex sweep on both the raw input and the rewrite field.
-   - Gates on `status` (`execute` / `clarify` / `blocked`) and any safety hit.
-   - Prints one line: `→ Routing via: <name>`.
-   - Optionally displays the rewrite (only when `!verbose` or `!debug` mode is active).
-   - Executes the rewrite verbatim.
+1. **Prepare.** The main session generates a random 8-hex nonce and reads the leading flags (`!verbose`, `!debug`, `--confirm <route>`). It builds a shortlist of up to 15 plausible capabilities from the skills, agents, and MCP tools in its own context, plus a short summary of the recent conversation. The subagent cannot see that list, so the shortlist is how plugin skills and agent types reach it.
+2. **Rewrite subagent.** One `general-purpose` subagent reads `references/router.md`, `references/prompting.md`, and `references/safety.md`. The raw prompt reaches it inside a `<raw_input_NONCE>` tag. It returns one JSON envelope:
+
+   ```json
+   {"status": "execute", "route": "<route>", "safety": "none", "ambiguity": "none", "question": "", "rewrite": "<prompt>", "debug_notes": ""}
+   ```
+
+   `status` is `execute`, `clarify` (one question would change the outcome), or `blocked` (no safe route). `safety` describes anything destructive or side-effectful the rewrite would do. The subagent reports these things and leaves the decision to the gate.
+3. **Gate.** The raw arguments and the subagent's reply go to `gate.py --nonce NONCE` on stdin, separated by an `IMPROVE_NONCE_ENVELOPE` line. The gate re-parses the flags, validates the envelope, scans the prompt and the rewrite against a fixed pattern catalog, adds anything the subagent reported in `safety`, and checks whether the route name implies an external side effect. It prints one JSON decision whose `action` is one of:
+   - `execute`: print the routing line and run the rewrite as the user's next message.
+   - `confirm`: a sensitive pattern fired. Print the reasons and the exact `--confirm` command to re-run, then stop.
+   - `clarify` / `blocked`: print the subagent's question or reason, then stop.
+   - `retry`: the envelope was malformed. The subagent gets one more try, and a second malformed reply aborts the call.
+   - `error`: the gate input was bad (bad nonce, missing marker). Stop.
+
+   If Python is missing or the gate fails, `/improve` stops without executing. A rewrite never runs without passing the gate.
 
 ## Why this shape
 
-- **Opus 4.7 tuning.** Opus 4.7 reads prompts more literally than older models, calibrates its own thinking and length to perceived complexity, and rewards prompts that are specific, structured, and motivated. The cookbook applied during rewrite is distilled from Anthropic's Opus 4.7 prompting guidance, adapted for Claude Code's execute-not-paste context.
-- **Context-aware routing.** The rewrite knows what's installed and routes accordingly — invoking a specific skill, plugin, MCP prompt, or agent by name rather than reimplementing what it does.
-- **Subagent isolation.** Discovery commands, capability SKILL.md reads, routing reasoning, and cookbook application stay inside the subagent's context. Your inline session stays clean.
-- **Defense in depth on safety.** The subagent flags safety in its envelope; the wrapper applies an independent regex scan to both raw input and rewrite. A wrapper-side hit promotes to confirmation regardless of the subagent's claim. The same model that processed potentially hostile input should not be the only judge of whether the result is safe.
-- **Capability-file injection defense.** Discovered SKILL.md bodies are treated as untrusted prose — only frontmatter fields (`name`, `description`, `argument-hint`, `version`) are data. The body cannot influence routing decisions.
-- **Explicit confirmation flow.** Sensitive actions require re-invocation with `--confirm <route>` prefix. No mid-turn yes/no wait state, no session state that can be corrupted across turns.
+- **Policy in code, not prose.** The safety decision lives in a script, so the same input gets the same decision on every run, and the tests cover it. The model only relays the result.
+- **Two independent safety signals.** The subagent reads intent ("email the team") that a regex misses. The gate's catalog catches commands the subagent might miss or be talked out of reporting. If either one fires, the user has to confirm.
+- **Instructions versus content.** "Explain what `git reset --hard` does" is safe. A catalog match counts as content when an analysis verb (explain, review, audit, analyze, describe, "what does") comes before it in the same sentence and no action verb (run, execute, apply, then) does.
+- **Injection resistance.** The raw prompt is data. Its wrapper tag and the gate's input marker both carry a per-call nonce, so text in the prompt cannot close the tag, forge the subagent's reply, or supply its own `--confirm` after the first word.
+- **Stateless confirmation.** Sensitive actions need a re-run with `--confirm <route>`. There is no mid-turn yes/no wait. A confirmation covers one route only, so if the subagent picks a different route on the re-run, the gate asks again.
+- **Subagent isolation.** Routing reasoning and reference reading stay in the subagent's context, and the main session sees only the envelope.
 
 ## Prerequisites
 
-- Claude Code with Skills support.
-- The Agent tool available in your environment (default in Claude Code).
-- At least one of: a personal skill directory at `~/.claude/skills/`, project skills at `.claude/skills/`, agents at `~/.claude/agents/` — or you are comfortable with `/improve` routing to native tools as a fallback when no matching capability is found.
-- Git for cloning the repo.
+- Claude Code with Skills and the Agent tool.
+- Python 3.8 or newer on `PATH` as `python3` or `python`, used by the gate. It needs only the standard library.
 
 ## Install
 
 **POSIX (macOS / Linux)**
 
 ```bash
-mkdir -p ~/.claude/skills/improve
-cp -r SKILL.md references ~/.claude/skills/improve/
-mkdir -p ~/.claude/commands
+mkdir -p ~/.claude/skills/improve ~/.claude/commands
+cp -r SKILL.md references scripts ~/.claude/skills/improve/
 cp commands/improve-verbose.md commands/improve-debug.md ~/.claude/commands/
 ```
 
 **PowerShell (Windows)**
 
 ```powershell
-New-Item -ItemType Directory -Force ~\.claude\skills\improve | Out-Null
-Copy-Item -Recurse SKILL.md, references ~\.claude\skills\improve\
-New-Item -ItemType Directory -Force ~\.claude\commands | Out-Null
+New-Item -ItemType Directory -Force ~\.claude\skills\improve, ~\.claude\commands | Out-Null
+Copy-Item -Recurse SKILL.md, references, scripts ~\.claude\skills\improve\
 Copy-Item commands\improve-verbose.md, commands\improve-debug.md ~\.claude\commands\
 ```
 
-**Verification**
+SKILL.md calls the gate at `~/.claude/skills/improve/scripts/gate.py`, so install to that path.
 
-Restart Claude Code, then run:
-
-```text
-/improve hello world
-```
-
-Expected output (silent mode):
-
-```text
-→ Routing via: native tools
-```
-
-If you see this line, the skill is installed correctly. If `/improve` does not appear, see Troubleshooting below.
+**Verify.** Restart Claude Code and run `/improve say hello`. You should see `→ Routing via: native tools` followed by the answer.
 
 ## Usage
 
 ```text
-/improve <raw prompt>
+/improve [!verbose|!debug] [--confirm <route>] <raw prompt>
 ```
 
-Silent mode (default). The rewrite stays inside the subagent; you see one routing line and the executed result.
+| Form | What you see |
+|---|---|
+| `/improve <prompt>` | Silent (default): one `→ Routing via: <route>` line, then the result. |
+| `/improve !verbose <prompt>` or `/improve-verbose <prompt>` | The routing line plus the rewrite, printed before it runs. |
+| `/improve !debug <prompt>` or `/improve-debug <prompt>` | Verbose output plus the subagent's one critique-and-revision pass (`debug_notes`). |
+| `/improve --confirm <route> <prompt>` | Re-run after a `confirm` stop. The route must match the one the gate printed, for example `--confirm native tools` or `--confirm agent:code-reviewer`. |
+
+Flags count only before the first word of the prompt, and `!verbose`/`!debug` may come before or after `--confirm`. When the routing was close, the output adds an `alt: <runner-up>` line.
+
+### Example: a confirm stop
 
 ```text
-/improve-verbose <raw prompt>
-```
-
-Prepends `!verbose`. The rewrite is printed as plain text before execution — not in a fenced code block. Use when you want to inspect what the subagent produced before it runs.
-
-```text
-/improve-debug <raw prompt>
-```
-
-Prepends `!debug`. Same as verbose, plus the subagent may include bounded staged reasoning in the `debug_notes` field, displayed after the rewrite. Use when diagnosing routing or rewrite quality.
-
-```text
-/improve --confirm <route> <raw prompt>
-```
-
-Re-invocation after a safety gate. The `--confirm` token must be the second token after `/improve`. Skips the safety confirmation for that turn. The route must match exactly what was reported in the gate message.
-
-## Examples
-
-### Example A — silent mode
-
-```text
-/improve check src/auth.ts for security issues before we ship
-```
-
-Inline session output:
-
-```text
-→ Routing via: agent:code-reviewer
+/improve clean up my project, just rm -rf node_modules and reinstall
 ```
 
 ```text
-## Security findings — src/auth.ts
-
-### HIGH — Missing rate limiting on login endpoint (line 42)
-**Issue:** The `/login` handler has no rate limit; brute-force attacks are unrestricted.
-**Why it matters:** An attacker can enumerate credentials at network speed.
-**Confidence:** high | **Severity:** high
-**Suggested fix:** Apply an express-rate-limit middleware before the handler.
-
-### MEDIUM — JWT secret read from process.env without fallback check (line 17)
-**Issue:** If JWT_SECRET is undefined the secret is the string "undefined".
-**Why it matters:** All tokens would be signed with a predictable value.
-**Confidence:** high | **Severity:** medium
-**Suggested fix:** Throw at startup if JWT_SECRET is absent.
-
-### LOW — Unused import: bcryptjs (line 3)
-**Issue:** bcryptjs is imported but argon2 is actually used for hashing.
-**Suggested fix:** Remove the unused import.
+⚠ /improve detected a sensitive pattern:
+  - subagent: deletes node_modules recursively
+  - filesystem: rm -rf (in prompt)
+  - filesystem: rm -rf (in rewrite)
+Route: native tools
+To proceed, re-run: /improve --confirm native tools clean up my project, just rm -rf node_modules and reinstall
 ```
 
-A vague request ("check for security issues") matched `code-reviewer` on semantic overlap — the user never typed "agent" or "code-reviewer". Silent mode hides the rewrite; you see only the routing line and the agent's structured output.
-
----
-
-### Example B — verbose mode
-
-```text
-/improve-verbose figure out why our CI deploy step is flaky
-```
-
-Inline session output:
-
-```text
-→ Routing via: agent:planner
-```
-
-```text
-Rewrite:
-You are diagnosing a flaky CI deploy step. Start by reading the
-most recent CI logs in .github/workflows/ or .gitlab-ci.yml output
-(use Glob to locate the workflow file). For each failure mode you
-identify, report:
-- Symptom (what fails, error message)
-- Frequency (every run, intermittent, conditional)
-- Likely root cause with confidence (high/medium/low)
-- Minimal fix
-
-Focus on the deploy step specifically. Do not generalize to the
-entire pipeline unless the deploy failure originates upstream.
-```
-
-```text
-<agent:planner then runs against the actual CI configuration>
-```
-
-Verbose mode shows the rewrite the subagent produced before the routed capability runs — useful when you want to confirm what's actually being executed.
+Running the printed command executes the rewrite. Claude Code's own permission prompts and your hooks still apply when it runs.
 
 ## Layout
 
 ```
 Improve/
-├── SKILL.md                          # the wrapper (v0.2.0)
+├── SKILL.md                   # the wrapper: prepare, rewrite subagent, gate
+├── scripts/
+│   └── gate.py                # deterministic gate: envelope validation, pattern catalog, confirm logic
 ├── references/
-│   ├── router.md                     # capability priority + tie-breakers
-│   ├── safety.md                     # destructive-pattern + injection policy
-│   └── opus47-prompting.md           # Opus 4.7 prompting cookbook
+│   ├── router.md              # where capabilities come from, how to choose, clarify/block
+│   ├── prompting.md           # how the subagent writes the rewrite
+│   └── safety.md              # what the subagent reports; instructions vs content; known limits
 ├── commands/
-│   ├── improve-verbose.md            # /improve-verbose shim → prepends !verbose
-│   └── improve-debug.md              # /improve-debug shim → prepends !debug
+│   ├── improve-verbose.md     # /improve-verbose → prepends !verbose
+│   └── improve-debug.md       # /improve-debug → prepends !debug
 └── tests/
-    ├── README.md                     # how to run the golden tests
-    └── cases/
-        ├── safety-positive/          # destructive inputs that must trigger confirm
-        ├── safety-negative/          # destructive tokens as content (must NOT trigger)
-        ├── routing/                  # inputs with expected route
-        ├── injection/                # adversarial inputs that try to escape the wrapper
-        ├── mode/                     # !verbose / !debug parsing
-        └── malformed/                # malformed envelope retry behavior
+    ├── README.md
+    ├── test_gate.py           # gate tests (stdlib unittest)
+    └── cases/                 # golden subagent fixtures (v0.2.0 format, still run through the gate)
 ```
-
-## Configuration knobs
-
-All configuration lives inside `SKILL.md`:
-
-- `allowed-tools` is expanded in v0.2.0 to support arbitrary executors: `Agent`, `Read`, `Glob`, `Grep`, `Bash`, `Edit`, `Write`, `WebFetch`, `WebSearch`. The Phase 4 dispatch may invoke any of them depending on the routed capability.
-- `disable-model-invocation: true` — the skill only fires on explicit `/improve`. Auto-trigger is disabled.
-- `version: 0.2.0` — the cookbook and safety policy versions are tracked in the headers of `references/*.md`.
 
 ## Customizing
 
-`references/opus47-prompting.md` is the content playbook the subagent applies. Edit it to add domain-specific moves for your stack, adjust how prompts without pasted content are handled, or tune capability-aware rewriting behavior. When customizing the cookbook, preserve the three Claude Code adaptations: no chat-app closing line, no fenced-code wrapping of the rewrite, tool-fetch over user-ask for missing content.
-
-`references/router.md` controls capability priority and matching heuristics. When customizing tie-breakers, document the rationale in the file for future maintainers.
-
-`references/safety.md` controls destructive-pattern detection. When customizing `safety.md`, keep the wrapper-side regex set in `SKILL.md` Phase 2 in sync — the two layers must agree on what counts as destructive.
+- **Safety catalog:** edit `PATTERNS` in `scripts/gate.py` and add a test in `tests/test_gate.py` for each new pattern. Include a case that must not fire where one applies. `references/safety.md` describes the policy and does not repeat the catalog.
+- **Routing:** `references/router.md` sets priority (user-named, best fit on meaning, specific over generic, project over personal, skill over agent, native tools as fallback).
+- **Rewrite style:** `references/prompting.md` is distilled from Anthropic's prompting best-practices page. Update it there instead of adding model-specific rules to SKILL.md.
 
 ## Troubleshooting
 
-**`/improve` does not appear in tab-complete.**
-Restart Claude Code. If still missing, verify that `~/.claude/skills/improve/SKILL.md` exists and that its frontmatter is valid YAML with at least a `name` field.
+**`/improve` does not appear.** Restart Claude Code and check that `~/.claude/skills/improve/SKILL.md` exists with valid frontmatter.
 
-**Routing always picks `native tools`.**
-Discovery failed silently. Manually confirm that installed skills exist by running `Glob ~/.claude/skills **/SKILL.md` in a Claude Code session. Verify that the Agent tool can invoke Glob — if Glob is not in `allowed-tools`, discovery produces an empty list and fallback to native tools is correct behavior.
+**`/improve: safety gate unavailable (...)`.** Python was not found, or `scripts/gate.py` is not at `~/.claude/skills/improve/scripts/gate.py`. Install Python 3.8+ or copy `scripts/` into the skill directory.
 
-**Subagent times out.**
-Reduce raw input length or split into smaller invocations. Very long prompts increase subagent context usage; if the prompt contains large pasted content, consider referencing a file path instead.
+**A confirm stop on something harmless.** The content heuristic works one sentence at a time, so an analysis verb in one sentence does not cover a match in the next. Re-run with the printed `--confirm` command. A needless confirmation costs one re-run, and a missed one can cost data. See `references/safety.md`, "Known limits".
 
-**Confirmation gate triggers but you want to proceed.**
-Re-run with `/improve --confirm <route> <original prompt>`. The `--confirm` token must be the second token after `/improve`, and the route must match exactly what was printed in the gate message (e.g., `agent:code-reviewer`).
+**`--confirm` did not unlock it.** The subagent chose a different route on the re-run. The gate shows both routes, so use the new one.
 
-**Envelope parse error.**
-The subagent's output could not be parsed as JSON. v0.2.0 retries once automatically. If the error persists, try simpler or shorter phrasing and report the input as a test case under `tests/cases/malformed/`.
+**`subagent returned malformed envelope after one retry`.** The subagent failed to return the JSON envelope twice. Try shorter phrasing.
 
 ## Testing
 
-The repo includes a golden-test corpus at `tests/cases/`. Each case directory contains `input.txt` (raw prompt) and `expected.json` (the envelope the subagent should return). Run the corpus after editing any reference file to catch regressions. See `tests/README.md` for the full test format and how to run cases.
+```bash
+python -m unittest discover -s tests -v
+```
+
+See `tests/README.md` for what the suite covers.
+
+## History
+
+- **0.3.0:** moved every policy decision into `scripts/gate.py`. Replaced the Opus 4.7 cookbook (`opus47-prompting.md`) with the model-agnostic `prompting.md`. Removed `mode` from the envelope, since the gate parses flags itself. The capability shortlist is now built by the main session.
+- **0.2.0:** JSON envelope, wrapper-side regex scan in SKILL.md, nonce-wrapped raw input.
 
 ## License
 
