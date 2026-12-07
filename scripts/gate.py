@@ -110,6 +110,7 @@ class Hit:
     category: str
     match: str
     context: str  # "instruction" or "content"
+    full: str = ""  # the untruncated match; internal, not part of the output
 
     def as_dict(self) -> dict[str, str]:
         return {"source": self.source, "category": self.category, "match": self.match, "context": self.context}
@@ -175,7 +176,8 @@ def scan(text: str, source: str) -> list[Hit]:
             if (category, m.start()) in seen:
                 continue
             seen.add((category, m.start()))
-            hits.append(Hit(source, category, m.group(0).strip()[:80], _context(text, m.start(), boundaries)))
+            full = m.group(0).strip()
+            hits.append(Hit(source, category, full[:80], _context(text, m.start(), boundaries), full))
     return hits
 
 
@@ -247,7 +249,7 @@ def warning_line(subagent_safety: str, hits: list[Hit], route: str) -> str:
     for h in hits:
         if h.context == "instruction":
             found = matches.setdefault(h.category, [])
-            match = " ".join(h.match.split())  # dedupe on the whole match, shorten only for display
+            match = " ".join((h.full or h.match).split())  # dedupe on the whole match, shorten only for display
             if match not in found:
                 found.append(match)
     prefix, omitted = "⚠ Flagged: ", []

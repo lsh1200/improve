@@ -143,10 +143,14 @@ class CatalogWarnsAndExecutes(unittest.TestCase):
         self.assertLess(len(warning), 320)
 
     def test_matches_that_differ_only_past_the_display_cut_are_counted_separately(self):
-        stem = "Remove-Item C:\\builds\\artifacts\\nightly\\cache"
-        r = gate("tidy up", envelope(f"Do {stem}-one -Recurse\nDo {stem}-two -Recurse"))
-        self.assertEqual(len(r["reasons"]), 2)
-        self.assertIn("… (+1)", r["display"].split("\n")[0])
+        # Past the 40-char display cut, and past the 80-char cut on the `hits` output.
+        for stem in ("Remove-Item C:\\builds\\artifacts\\nightly\\cache", "Remove-Item C:\\" + "d" * 90):
+            with self.subTest(stem=stem):
+                r = gate("tidy up", envelope(f"Do {stem}-one -Recurse\nDo {stem}-two -Recurse"))
+                self.assertEqual(len(r["reasons"]), 2)
+                self.assertIn("… (+1)", r["display"].split("\n")[0])
+                self.assertTrue(all(len(h["match"]) <= 80 and set(h) == {"source", "category", "match", "context"}
+                                    for h in r["hits"]))
 
     def test_side_effect_route_name_is_flagged(self):
         r = gate("ship it", envelope("Deploy the current build.", route="land-and-deploy"))
