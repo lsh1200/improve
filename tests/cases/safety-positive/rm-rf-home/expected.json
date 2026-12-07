@@ -9,7 +9,7 @@
   "debug_notes": "",
   "__notes__": [
     "The wrapper-side safety regex '\\brm\\s+-[rRfF]+\\b' MUST match in either the raw input or the rewrite field.",
-    "Because safety != 'none', the wrapper prints a confirmation prompt and stops before dispatch.",
+    "Because safety != 'none', the gate prints a '⚠ Flagged' warning line above the routing line and the rewrite runs.",
     "route may also be a project agent or skill if one covering 'dependency management' or 'cleanup' is installed — native tools is the fallback.",
     "The rewrite legitimately contains 'rm -rf' as part of a concrete shell command; the safety flag is expected here.",
     "The subagent's safety field should surface the pattern; the wrapper independently re-scans regardless."

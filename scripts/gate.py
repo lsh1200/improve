@@ -13,6 +13,9 @@ It prints one JSON decision object. The wrapper prints `display` and, only when
 `action` is "execute", runs `rewrite` as the user's next message. Every policy
 decision lives here so it is the same on every run; the model only relays it.
 
+A flagged rewrite still runs: the gate puts one warning line naming what was
+flagged at the top of `display` and returns "execute".
+
 Standard library only. Python 3.8+.
 """
 from __future__ import annotations
@@ -23,7 +26,10 @@ import re
 import sys
 from dataclasses import dataclass
 
-ENVELOPE_FIELDS = ("status", "route", "safety", "ambiguity", "question", "rewrite", "debug_notes")
+REQUIRED_FIELDS = ("status", "route", "safety", "ambiguity", "question", "rewrite")
+OPTIONAL_FIELDS = ("debug_notes",)  # a missing one is read as empty
+WARNING_ITEM_MAX = 80
+WARNING_MAX = 200
 STATUSES = ("execute", "clarify", "blocked")
 MODE_FLAGS = {"!verbose": "verbose", "!debug": "debug"}
 NONCE_RE = re.compile(r"^[0-9a-f]{8}$")
@@ -111,32 +117,35 @@ class Hit:
 @dataclass(frozen=True)
 class Args:
     mode: str
-    confirmed_route: str | None
     prompt: str
 
 
 def parse_args_text(raw: str) -> Args:
-    """Parse leading `--confirm <route>` and `!verbose`/`!debug`, in either order."""
+    """Parse a leading `!verbose`/`!debug`.
+
+    A leading `--confirm <route>` (the re-run flag of v0.3.0 and earlier) is
+    stripped from the prompt and otherwise ignored, in either order with the mode flag.
+    """
     tokens = raw.strip().split(maxsplit=1)
-    mode, confirmed, rest = "silent", None, raw.strip()
+    mode, legacy_flag_seen, rest = "silent", False, raw.strip()
     while tokens:
         head = tokens[0]
         tail = tokens[1] if len(tokens) > 1 else ""
         if head in MODE_FLAGS and mode == "silent":
             mode, rest = MODE_FLAGS[head], tail
-        elif head == "--confirm" and confirmed is None:
+        elif head == "--confirm" and not legacy_flag_seen:
             if re.match(r"native tools(\s|$)", tail):  # the one route with a space
-                confirmed, rest = NATIVE_ROUTE, tail[len(NATIVE_ROUTE) :]
+                rest = tail[len(NATIVE_ROUTE) :]
             else:
                 route_and_rest = tail.split(maxsplit=1)
                 if not route_and_rest:
                     break
-                confirmed = route_and_rest[0]
                 rest = route_and_rest[1] if len(route_and_rest) > 1 else ""
+            legacy_flag_seen = True
         else:
             break
         tokens = rest.split(maxsplit=1)
-    return Args(mode=mode, confirmed_route=confirmed, prompt=rest.strip())
+    return Args(mode=mode, prompt=rest.strip())
 
 
 def _boundaries(text: str) -> list[int]:
@@ -183,12 +192,15 @@ def parse_envelope(reply: str) -> tuple[dict | None, list[str]]:
         return None, [f"invalid JSON: {exc.msg} at char {exc.pos}"]
     if not isinstance(env, dict):
         return None, ["envelope is not a JSON object"]
+    for field in OPTIONAL_FIELDS:
+        env.setdefault(field, "")
     return env, validate_envelope(env)
 
 
 def validate_envelope(env: dict) -> list[str]:
-    errors = [f"missing field: {f}" for f in ENVELOPE_FIELDS if f not in env]
-    errors += [f"field {f} must be a string" for f in ENVELOPE_FIELDS if f in env and not isinstance(env[f], str)]
+    fields = REQUIRED_FIELDS + OPTIONAL_FIELDS
+    errors = [f"missing field: {f}" for f in REQUIRED_FIELDS if f not in env]
+    errors += [f"field {f} must be a string" for f in fields if f in env and not isinstance(env[f], str)]
     if errors:
         return errors
     status, route = env["status"], env["route"].strip()
@@ -207,6 +219,26 @@ def validate_envelope(env: dict) -> list[str]:
         if not env["question"].strip():
             errors.append(f"{status} needs a question")
     return errors
+
+
+def _one_line(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def warning_line(subagent_safety: str, hits: list[Hit], route: str) -> str:
+    """One line naming what was flagged. Always a single line, so a flagged
+    value cannot add lines of its own to the display."""
+    items: list[str] = []
+    if subagent_safety.lower() not in ("", "none"):
+        items.append(_one_line(subagent_safety, WARNING_ITEM_MAX))
+    for h in hits:
+        item = _one_line(f"{h.category}: {h.match}", WARNING_ITEM_MAX)
+        if h.context == "instruction" and item not in items:
+            items.append(item)
+    if route_side_effect(route):
+        items.append(f"side-effect route: {route}")
+    return _one_line("⚠ Flagged: " + "; ".join(items), WARNING_MAX)
 
 
 def decide(raw_args: str, reply: str) -> dict:
@@ -231,19 +263,11 @@ def decide(raw_args: str, reply: str) -> dict:
         reasons.append(f"side-effect route: {route}")
 
     result = {**base, "hits": [h.as_dict() for h in hits], "reasons": reasons}
-    if reasons and args.confirmed_route != route:
-        note = ""
-        if args.confirmed_route:
-            note = f"\n(--confirm named {args.confirmed_route}, but the route is now {route}.)"
-        mode_flag = "" if args.mode == "silent" else f"!{args.mode} "
-        display = (
-            "⚠ /improve detected a sensitive pattern:\n"
-            + "\n".join(f"  - {r}" for r in reasons)
-            + f"\nRoute: {route}{note}\nTo proceed, re-run: /improve {mode_flag}--confirm {route} {args.prompt}"
-        )
-        return {**result, "action": "confirm", "display": display}
 
-    lines = [f"→ Routing via: {route}"]
+    lines = []
+    if reasons:
+        lines.append(warning_line(subagent_safety, hits, route))
+    lines.append(f"→ Routing via: {route}")
     if env["ambiguity"].strip().lower() not in ("", "none"):
         lines.append(f"alt: {env['ambiguity'].strip()}")
     if args.mode in ("verbose", "debug"):
