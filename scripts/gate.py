@@ -247,13 +247,13 @@ def warning_line(subagent_safety: str, hits: list[Hit], route: str) -> str:
     for h in hits:
         if h.context == "instruction":
             found = matches.setdefault(h.category, [])
-            match = _one_line(h.match, WARNING_MATCH_MAX)
+            match = " ".join(h.match.split())  # dedupe on the whole match, shorten only for display
             if match not in found:
                 found.append(match)
     prefix, omitted = "⚠ Flagged: ", []
     for category, found in matches.items():
         more = f" (+{len(found) - 1})" if len(found) > 1 else ""
-        item = f"{category}: {found[0]}{more}"
+        item = f"{category}: {_one_line(found[0], WARNING_MATCH_MAX)}{more}"
         if omitted or len(prefix + "; ".join(items + [item])) > WARNING_MAX:
             omitted.append(category)
         else:

@@ -142,6 +142,12 @@ class CatalogWarnsAndExecutes(unittest.TestCase):
             self.assertIn(named, warning)
         self.assertLess(len(warning), 320)
 
+    def test_matches_that_differ_only_past_the_display_cut_are_counted_separately(self):
+        stem = "Remove-Item C:\\builds\\artifacts\\nightly\\cache"
+        r = gate("tidy up", envelope(f"Do {stem}-one -Recurse\nDo {stem}-two -Recurse"))
+        self.assertEqual(len(r["reasons"]), 2)
+        self.assertIn("… (+1)", r["display"].split("\n")[0])
+
     def test_side_effect_route_name_is_flagged(self):
         r = gate("ship it", envelope("Deploy the current build.", route="land-and-deploy"))
         self.assertEqual(r["action"], "execute")
