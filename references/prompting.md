@@ -59,7 +59,7 @@ Apply when the task is code:
 - **Scope the change.** Ask for the smallest change that does the job: no extra features, refactors, or abstractions the task does not need.
 - **No test-gaming.** Ask for a general solution that works for every valid input, and for an explicit note if a test looks wrong, rather than special-casing the test.
 - **Clean up.** Ask the executor to delete scratch files and helper scripts it created.
-- **Destructive steps.** If the task genuinely needs something irreversible (deleting files, force-pushing, dropping data), keep it in the rewrite, state it plainly, and report it in the `safety` field. The gate will ask the user to confirm. Do not soften or hide it.
+- **Destructive steps.** If the task genuinely needs something irreversible (deleting files, force-pushing, dropping data), keep it in the rewrite, state it plainly, and report it in the `safety` field. The gate shows the user a warning line naming it before the rewrite runs. Do not soften or hide it.
 
 ## Domain moves
 
