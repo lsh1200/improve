@@ -128,7 +128,19 @@ class CatalogWarnsAndExecutes(unittest.TestCase):
         r = gate("tidy up the repo", envelope("Run git clean -fdx and then git reset --hard."))
         self.assertEqual(r["action"], "execute")
         self.assertEqual({h["source"] for h in r["hits"]}, {"rewrite"})
-        self.assertTrue(r["display"].startswith("⚠ Flagged: git: git reset --hard; git: git clean -f\n"))
+        self.assertTrue(r["display"].startswith("⚠ Flagged: git: git reset --hard (+1)\n"))
+
+    def test_long_warning_still_names_every_category_and_the_route(self):
+        # Nothing flagged may vanish from the one line the user sees.
+        prompt = "rm -rf a; rm -r b; rm -f c; rm -fr d; git reset --hard; git push --force; DROP TABLE q"
+        safety = "Will publish artifacts " + "and more " * 40
+        r = gate(prompt, envelope("Proceed. npm publish. kubectl delete pod x. history -c", route="deploy", safety=safety))
+        self.assertEqual(r["action"], "execute")
+        warning = r["display"].split("\n")[0]
+        for named in ("Will publish artifacts", "side-effect route: deploy", "filesystem", "git", "database",
+                      "infrastructure", "audit-trail", "side-effect"):
+            self.assertIn(named, warning)
+        self.assertLess(len(warning), 320)
 
     def test_side_effect_route_name_is_flagged(self):
         r = gate("ship it", envelope("Deploy the current build.", route="land-and-deploy"))
@@ -178,6 +190,14 @@ class LegacyConfirmFlagIsIgnored(unittest.TestCase):
                 r = gate(raw, envelope("Run rm -rf x/", debug_notes="critique"))
                 self.assertEqual((r["action"], r["mode"], r["prompt"]), ("execute", "debug", "rm -rf x/"))
 
+    def test_extra_space_inside_native_tools_is_tolerated(self):
+        r = gate("--confirm native  tools !debug say hi", envelope())
+        self.assertEqual((r["mode"], r["prompt"]), ("debug", "say hi"))
+
+    def test_mode_flag_is_not_taken_as_the_route(self):
+        r = gate("--confirm !debug say hi", envelope())
+        self.assertEqual((r["mode"], r["prompt"]), ("debug", "say hi"))
+
     def test_flag_with_no_route_is_left_as_prompt_text(self):
         r = gate("--confirm", envelope())
         self.assertEqual((r["action"], r["prompt"]), ("execute", "--confirm"))
@@ -205,7 +225,7 @@ class SubagentSafetyIsShown(unittest.TestCase):
         r = gate("say hi", envelope(safety=safety))
         warning, routing = r["display"].split("\n")
         self.assertTrue(warning.startswith("⚠ Flagged: deletes things → Routing via: something-harmless"))
-        self.assertLessEqual(len(warning), 200)
+        self.assertLess(len(warning), 120)
         self.assertEqual(routing, "→ Routing via: native tools")
 
 

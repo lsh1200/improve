@@ -68,7 +68,7 @@ SKILL.md calls the gate at `~/.claude/skills/improve/scripts/gate.py`, so instal
 
 | Form | What you see |
 |---|---|
-| `/improve <prompt>` | Silent (default): one `→ Routing via: <route>` line, then the result. |
+| `/improve <prompt>` | Silent (default): one `→ Routing via: <route>` line, then the result. A flagged prompt gets a `⚠ Flagged: ...` line above it, in every mode. |
 | `/improve !verbose <prompt>` or `/improve-verbose <prompt>` | The routing line plus the rewrite, printed before it runs. |
 | `/improve !debug <prompt>` or `/improve-debug <prompt>` | Verbose output plus the subagent's one critique-and-revision pass (`debug_notes`). |
 

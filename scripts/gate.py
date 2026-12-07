@@ -29,6 +29,7 @@ from dataclasses import dataclass
 REQUIRED_FIELDS = ("status", "route", "safety", "ambiguity", "question", "rewrite")
 OPTIONAL_FIELDS = ("debug_notes",)  # a missing one is read as empty
 WARNING_ITEM_MAX = 80
+WARNING_MATCH_MAX = 40
 WARNING_MAX = 200
 STATUSES = ("execute", "clarify", "blocked")
 MODE_FLAGS = {"!verbose": "verbose", "!debug": "debug"}
@@ -134,12 +135,15 @@ def parse_args_text(raw: str) -> Args:
         if head in MODE_FLAGS and mode == "silent":
             mode, rest = MODE_FLAGS[head], tail
         elif head == "--confirm" and not legacy_flag_seen:
-            if re.match(r"native tools(\s|$)", tail):  # the one route with a space
-                rest = tail[len(NATIVE_ROUTE) :]
+            native = re.match(r"native\s+tools(\s|$)", tail)  # the one route with a space
+            route_and_rest = tail.split(maxsplit=1)
+            if native:
+                rest = tail[native.end() :]
+            elif not route_and_rest:
+                break
+            elif route_and_rest[0] in MODE_FLAGS:  # no route given; keep the mode flag
+                rest = tail
             else:
-                route_and_rest = tail.split(maxsplit=1)
-                if not route_and_rest:
-                    break
                 rest = route_and_rest[1] if len(route_and_rest) > 1 else ""
             legacy_flag_seen = True
         else:
@@ -227,18 +231,35 @@ def _one_line(text: str, limit: int) -> str:
 
 
 def warning_line(subagent_safety: str, hits: list[Hit], route: str) -> str:
-    """One line naming what was flagged. Always a single line, so a flagged
-    value cannot add lines of its own to the display."""
+    """One line naming what was flagged.
+
+    Always a single line, so a flagged value cannot add lines of its own to the
+    display. Order: the subagent's report, the side-effect route, then one item
+    per catalog category (first match, plus a count of further distinct ones).
+    Category items that do not fit in WARNING_MAX are still named, by category.
+    """
     items: list[str] = []
     if subagent_safety.lower() not in ("", "none"):
         items.append(_one_line(subagent_safety, WARNING_ITEM_MAX))
-    for h in hits:
-        item = _one_line(f"{h.category}: {h.match}", WARNING_ITEM_MAX)
-        if h.context == "instruction" and item not in items:
-            items.append(item)
     if route_side_effect(route):
-        items.append(f"side-effect route: {route}")
-    return _one_line("⚠ Flagged: " + "; ".join(items), WARNING_MAX)
+        items.append(_one_line(f"side-effect route: {route}", WARNING_ITEM_MAX))
+    matches: dict[str, list[str]] = {}
+    for h in hits:
+        if h.context == "instruction":
+            found = matches.setdefault(h.category, [])
+            match = _one_line(h.match, WARNING_MATCH_MAX)
+            if match not in found:
+                found.append(match)
+    prefix, omitted = "⚠ Flagged: ", []
+    for category, found in matches.items():
+        more = f" (+{len(found) - 1})" if len(found) > 1 else ""
+        item = f"{category}: {found[0]}{more}"
+        if omitted or len(prefix + "; ".join(items + [item])) > WARNING_MAX:
+            omitted.append(category)
+        else:
+            items.append(item)
+    tail = f" (also: {', '.join(omitted)})" if omitted else ""
+    return prefix + "; ".join(items) + tail
 
 
 def decide(raw_args: str, reply: str) -> dict:

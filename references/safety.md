@@ -2,7 +2,7 @@
 
 ## Who decides
 
-`scripts/gate.py` decides what the user is told before a rewrite runs. It scans the raw prompt and the rewrite with a fixed pattern catalog, adds anything the subagent reported in `safety`, and checks the route name for side effects. When any of those fire, the gate prints one `⚠ Flagged: ...` line naming them above the routing line, and the rewrite then runs. A flag does not stop the run. Only a subagent status of `blocked` or `clarify` does. The catalog lives in the script, with tests in `tests/test_gate.py`; this file does not repeat it.
+`scripts/gate.py` decides what the user is told before a rewrite runs. It scans the raw prompt and the rewrite with a fixed pattern catalog, adds anything the subagent reported in `safety`, and checks the route name for side effects. When any of those fire, the gate prints one `⚠ Flagged: ...` line naming them above the routing line, and the rewrite then runs. A flag does not stop the run. What stops it is a subagent status of `blocked` or `clarify`, a malformed envelope after one retry, or a gate error. The catalog lives in the script, with tests in `tests/test_gate.py`; this file does not repeat it.
 
 The subagent's job is to report, not to judge. Claude Code's own permission prompts and the user's hooks still apply when the rewrite runs; they are what stops a destructive action. The gate's warning line tells the user what is about to run, and it does not replace them.
 

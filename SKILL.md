@@ -102,7 +102,7 @@ The gate prints one JSON object. Act on its `action`:
 
 - `retry`: call the subagent once more with the same prompt plus the line `Your previous reply was rejected: <errors joined with "; ">. Return only the JSON object described in <return_format>.`, then run the gate again. If the second gate result is `retry` too, print `/improve: subagent returned malformed envelope after one retry. Aborting.` and stop.
 - `error`, `blocked`, `clarify`: print `display` exactly and stop.
-- `execute`: print `display` exactly, then carry out `rewrite` as if the user had typed it as their next message, using the capability it names. When the subagent reported something in `safety` or the gate's pattern scan matched, `display` opens with a `⚠ Flagged: ...` line. That line is a notice for the user, not a stop: print it with the rest of `display` and carry on, without asking the user to approve or re-run.
+- `execute`: print `display` exactly, then carry out `rewrite` as if the user had typed it as their next message, using the capability it names. When the subagent reported something in `safety`, the gate's pattern scan matched, or the route name implies an outside side effect, `display` opens with a `⚠ Flagged: ...` line. That line is a notice for the user, not a stop: print it with the rest of `display` and carry on, without asking the user to approve or re-run.
 
 If Python is missing or the gate itself fails, print `/improve: safety gate unavailable (<error>). Not executing.` and stop. Never run a rewrite that has not passed the gate.
 
