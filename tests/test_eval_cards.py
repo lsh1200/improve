@@ -4,7 +4,9 @@ Tickets 17, 18 and 19 accept or reject their work on this table, so a wrong tota
 read off the wrong field would pass a bad skill or fail a good one.
 """
 
+import dataclasses
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -104,19 +106,25 @@ class FakeDriver:
     class RateLimited(Exception):
         pass
 
-    def __init__(self, out=None, fail=()):
+    def __init__(self, out=None, fail=(), on_start=None, limited=False):
         self.out, self.fail, self.started, self.seen_on_disk = out, set(fail), [], []
+        self.on_start, self.limited, self.cards_at_cleanup = on_start, limited, []
 
     def new_sandbox(self, files):
         return None
 
     def remove_sandbox(self, sandbox):
-        pass
+        if self.out is not None:  # what was already saved when the sandbox was removed
+            self.cards_at_cleanup.append(sorted(p.name for p in self.out.glob("*.txt")))
 
     def start(self, message, sandbox, options):
         if self.out is not None:  # what was already saved when this session began
             self.seen_on_disk.append(sorted(p.name for p in self.out.glob("*.json")))
         self.started.append(message)
+        if self.on_start:
+            self.on_start()
+        if self.limited:
+            raise self.RateLimited("Free usage limit reached")
         case = next(c for c in CASES if c in message.replace(" ", "-") or CASE_WORDS[c] in message)
         if case in self.fail:
             raise RuntimeError("Free usage limit reached")
@@ -152,11 +160,12 @@ class SavedAsItGoes(unittest.TestCase):
         self.out = Path(tempfile.mkdtemp(prefix="test-eval-cards-", dir=results))
         self.addCleanup(shutil.rmtree, self.out, True)
 
-    def run_main(self, driver, runs=1):
+    def run_main(self, driver, runs=1, judge_patch=True):
+        judged = mock.patch.object(ec, "judge", return_value=({}, 0.0)) if judge_patch else mock.MagicMock()
         with mock.patch.object(ec.drivers, "load", return_value=driver), \
-             mock.patch.object(ec.drivers, "with_backoff", side_effect=lambda d, call, *a, **k: call(*a, **k)), \
-             mock.patch.object(ec, "judge", return_value=({}, 0.0)), \
-             mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
+             mock.patch.object(ec.drivers, "with_backoff",
+                               side_effect=lambda d, call, *a, sleep=None, **k: call(*a, **k)), \
+             judged, mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
             return ec.main(["--only", *CASES, "--runs", str(runs), "-j", "1", "--out", str(self.out)])
 
     def test_each_card_is_saved_when_its_session_returns(self):
@@ -192,9 +201,72 @@ class SavedAsItGoes(unittest.TestCase):
         self.run_main(again)
         self.assertEqual(len(again.started), 2)
 
-    def test_the_runner_records_its_own_process_id(self):
+    def test_the_runner_records_its_own_process_id_while_it_runs(self):
+        seen = []
+        self.run_main(FakeDriver(on_start=lambda: seen.append((self.out / "runner.pid").read_text(encoding="utf-8"))))
+        self.assertEqual(seen[0].strip(), str(os.getpid()))
+
+    def test_a_saved_row_is_reused_only_for_the_same_revision_prompt_model_and_driver(self):
         self.run_main(FakeDriver())
-        self.assertEqual((self.out / "runner.pid").read_text(encoding="utf-8").strip(), str(os.getpid()))
+        for field, value in (("revision", "0000000"), ("prompt_sha", "x"), ("model", "other"), ("driver", "other")):
+            row = self.out / "card-s06-bed-run1.json"
+            data = json.loads(row.read_text(encoding="utf-8"))
+            kept = data[field]
+            data[field] = value
+            row.write_text(json.dumps(data), encoding="utf-8")
+            again = FakeDriver()
+            self.run_main(again)
+            self.assertEqual(len(again.started), 1, field)
+            self.assertIn("going to bed", again.started[0])
+            self.assertEqual(json.loads(row.read_text(encoding="utf-8"))[field], kept)
+
+    def test_a_second_runner_on_the_same_folder_is_refused(self):
+        (self.out / "runner.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")  # a live process holds it
+        blocked = FakeDriver()
+        self.assertEqual(self.run_main(blocked), 2)
+        self.assertEqual(blocked.started, [])
+
+    def test_a_lock_left_by_a_dead_runner_is_taken_over_and_removed_at_the_end(self):
+        (self.out / "runner.pid").write_text("999999\n", encoding="utf-8")
+        driver = FakeDriver()
+        self.run_main(driver)
+        self.assertEqual(len(driver.started), 2)
+        self.assertFalse((self.out / "runner.pid").exists())
+
+    def test_the_card_is_saved_before_its_sandbox_is_removed(self):
+        driver = FakeDriver(out=self.out)
+        self.run_main(driver)
+        self.assertIn("card-s06-bed-run1.txt", driver.cards_at_cleanup[0])
+
+    def test_a_stop_during_backoff_starts_no_retry_and_counts_nothing(self):
+        stop = lambda: (self.out / "STOP").write_text("", encoding="utf-8")
+        driver = FakeDriver(on_start=stop, limited=True)
+        with mock.patch.object(ec.drivers, "load", return_value=driver), \
+             mock.patch.object(ec, "judge", return_value=({}, 0.0)), \
+             mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
+            code = ec.main(["--only", *CASES, "--runs", "1", "-j", "1", "--out", str(self.out)])
+        self.assertEqual((code, len(driver.started)), (1, 1))
+        self.assertEqual(list(self.out.glob("*.json")), [])
+        self.assertIn("2 cards not run", (self.out / "report.md").read_text(encoding="utf-8"))
+
+    def test_a_stop_before_judging_skips_the_judge_and_the_card_runs_again_later(self):
+        stop = lambda: (self.out / "STOP").write_text("", encoding="utf-8")
+        load = ec.eval_cases.load_card
+        with_items = lambda d: dataclasses.replace(load(d), judge_items={"item": "criteria"})
+        judge = mock.Mock(return_value=({"item": True}, 0.01))
+        with mock.patch.object(ec.eval_cases, "load_card", side_effect=with_items), \
+             mock.patch.object(ec, "judge", judge):
+            self.run_main(FakeDriver(on_start=stop), judge_patch=False)
+            judge.assert_not_called()
+            self.assertTrue((self.out / "card-s06-bed-run1.txt").exists())
+            report = (self.out / "report.md").read_text(encoding="utf-8")
+            self.assertIn("| card-s06-bed | 1 |", report)
+            self.assertIn("not judged", report)
+            (self.out / "STOP").unlink()
+            again = FakeDriver()
+            self.run_main(again, judge_patch=False)
+            self.assertEqual(len(again.started), 2)  # the unjudged card, and the one never started
+            judge.assert_called()
 
     def test_more_runs_later_adds_only_the_new_runs(self):
         self.run_main(FakeDriver())
