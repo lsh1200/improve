@@ -6,4 +6,4 @@ timeout_seconds: 900
 allowed_tools: [Read, Glob, Grep, Skill, Edit, Write]
 ---
 
-make the summary better
+csvsummary output not good enough to send out. make it better
