@@ -6,13 +6,17 @@ The staging file holds one JSON object (see SKILL.md, Learning):
   {"prompt": str, "shapes": [int], "skills": [str], "replies": [str], "ran": str or null,
    "proposal": {"kind": "default" | "inventory", "text": str, "outcome": "saved" | "declined"}}   (proposal optional)
 
-The data folder is the staging file's folder. Under a lock on <data folder>/.log.lock the script adds the date and a
-run id (the staging name and a hash of its content), writes the whole log again through a synced temp file and an
-atomic rename, adds a declined proposal to declined.md, then deletes the staging file. A retry after an interruption
-finds the run id already logged and only finishes what is missing, so it never duplicates a row. Rows are separated
-by "\n" only, and line separators inside strings are escaped. A symlinked data folder, log, declined file or staging
-file is refused; an undecodable or malformed log line is dropped and reported. A bad record is refused with the
-reason (exit 2) and nothing is written. Python 3.8+, standard library only.
+The data folder is $IMPROVE_DATA_DIR, else ~/.claude/improve-data, resolved once; the staging file must sit directly
+in it. A symlink at any folder below the home (or at the IMPROVE_DATA_DIR folder itself) is refused, and every file
+is opened relative to the folder's descriptor without following a link. Under a lock on <data folder>/.log.lock the
+script adds the date and a run id (the staging name and a hash of its content), writes the whole log again through a
+synced temp file and an atomic rename, adds a declined proposal to declined.md, then deletes the staging file.
+
+The staging file's removal is the commit point: a retry of a run whose staging file is gone does nothing. A retry
+after an interruption finds the run id in the log, or in .committed-ids (the ids of runs trimmed out of the log,
+the last 1000), and only finishes what is missing, so it never logs a run twice. Rows are separated by "\n" only,
+and line separators inside strings are escaped. An undecodable or malformed log line is dropped and reported. A bad
+record is refused with the reason (exit 2) and nothing is written. Python 3.8+, standard library only.
 """
 
 import contextlib
@@ -22,14 +26,15 @@ import json
 import os
 import re
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 LOG = "log.jsonl"
 DECLINED = "declined.md"
 LOCK = ".log.lock"
+COMMITTED = ".committed-ids"
 KEEP = 200
+COMMITTED_KEEP = 1000
 STAGING = re.compile(r"^run-[A-Za-z0-9]{8}\.json$")
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 # Characters str.splitlines and some editors treat as line ends; json.dumps leaves them raw inside strings.
@@ -71,51 +76,111 @@ def _no_link(path, what):
         raise Refused(f"{what} {path} is a symlink")
 
 
-def _read_bytes(path):
-    """The file's bytes without following a symlink; b"" when it does not exist."""
-    try:
-        fd = os.open(str(path), os.O_RDONLY | NOFOLLOW)
-    except FileNotFoundError:
-        return b""
-    except OSError as e:
-        raise Refused(f"cannot read {path} without following a link: {e}")
-    with os.fdopen(fd, "rb") as f:
-        return f.read()
+class Folder:
+    """The data folder, opened once without following a link; every file is opened relative to its descriptor with
+    O_NOFOLLOW, so a folder swapped for a link after the check cannot send a write elsewhere. Where the system cannot
+    open relative to a descriptor, plain paths are used after the same symlink checks."""
 
+    def __init__(self, path):
+        self.path = Path(path)
+        _no_link(self.path, "data folder")
+        self.fd = None
+        if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY"):
+            try:
+                self.fd = os.open(str(self.path), os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+            except OSError as e:
+                raise Refused(f"cannot open the data folder {self.path} without following a link: {e}")
 
-def _write_atomic(path, text):
-    _no_link(path, "file")
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, str(path))
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
-    with contextlib.suppress(OSError, AttributeError):  # the rename itself, on systems that can sync a folder
-        dfd = os.open(str(path.parent), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def _at(self, name):
+        if self.fd is None:
+            _no_link(self.path / name, "file")
+            return str(self.path / name), {}
+        return name, {"dir_fd": self.fd}
+
+    def open(self, name, flags, mode=0o644):
+        where, kw = self._at(name)
+        return os.open(where, flags | NOFOLLOW, mode, **kw)
+
+    def read_bytes(self, name):
+        """The file's bytes; b"" when it does not exist. A link is refused."""
         try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+            fd = self.open(name, os.O_RDONLY)
+        except FileNotFoundError:
+            return b""
+        except OSError as e:
+            raise Refused(f"cannot read {self.path / name} without following a link: {e}")
+        with os.fdopen(fd, "rb") as f:
+            return f.read()
+
+    def exists(self, name):
+        where, kw = self._at(name)
+        try:
+            os.stat(where, follow_symlinks=False, **kw)
+            return True
+        except FileNotFoundError:
+            return False
+
+    def unlink(self, name):
+        where, kw = self._at(name)
+        os.unlink(where, **kw)
+
+    def write_atomic(self, name, text):
+        """Write through a synced temp file in the folder and an atomic rename, then sync the folder."""
+        for _ in range(100):
+            tmp = f"{name}.{os.urandom(4).hex()}.tmp"
+            try:
+                fd = self.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise Refused(f"cannot make a temp file in {self.path}")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            if self.fd is None:
+                _no_link(self.path / name, "file")
+                os.replace(str(self.path / tmp), str(self.path / name))
+            else:
+                os.replace(tmp, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                self.unlink(tmp)
+            raise
+        with contextlib.suppress(OSError, AttributeError):  # the rename itself, on systems that can sync a folder
+            if self.fd is not None:
+                os.fsync(self.fd)
+            else:
+                dfd = os.open(str(self.path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(dfd)
+                finally:
+                    os.close(dfd)
 
 
 @contextlib.contextmanager
-def _locked(data_dir):
+def _locked(folder):
     """One writer at a time in this data folder: flock where it exists, msvcrt on Windows, else a lock file made
     with O_EXCL (a lock older than a minute is taken to be left by a killed run)."""
-    lock = data_dir / LOCK
-    _no_link(lock, "lock file")
     try:
         import fcntl
     except ImportError:
         fcntl = None
     if fcntl:
-        fd = os.open(str(lock), os.O_RDWR | os.O_CREAT | NOFOLLOW, 0o644)
+        fd = folder.open(LOCK, os.O_RDWR | os.O_CREAT)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -127,7 +192,7 @@ def _locked(data_dir):
     except ImportError:
         msvcrt = None
     if msvcrt:
-        fd = os.open(str(lock), os.O_RDWR | os.O_CREAT, 0o644)
+        fd = folder.open(LOCK, os.O_RDWR | os.O_CREAT)
         try:
             while True:
                 try:
@@ -142,27 +207,28 @@ def _locked(data_dir):
                 msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
             os.close(fd)
         return
+    lock = folder.path / LOCK
     while True:
         try:
-            os.close(os.open(str(lock), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+            os.close(folder.open(LOCK, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
             break
         except FileExistsError:
             with contextlib.suppress(OSError):
                 if time.time() - os.path.getmtime(lock) > 60:
-                    os.remove(lock)
+                    folder.unlink(LOCK)
             time.sleep(0.05)
     try:
         yield
     finally:
         with contextlib.suppress(OSError):
-            os.remove(lock)
+            folder.unlink(LOCK)
 
 
-def _rows(path):
+def _rows(folder):
     """The log's rows, split on "\n" only; a line that does not decode or is not a JSON object is dropped and
     reported, so one bad line never blocks an append."""
-    out = []
-    for n, raw in enumerate(_read_bytes(path).split(b"\n"), 1):
+    out, path = [], folder.path / LOG
+    for n, raw in enumerate(folder.read_bytes(LOG).split(b"\n"), 1):
         if not raw.strip():
             continue
         try:
@@ -186,45 +252,69 @@ def _row(record, date, run_id):
     return line
 
 
-def _logged(rows, run_id):
-    for line in rows:
-        if json.loads(line).get("id") == run_id:
-            return True
-    return False
+def _ids(rows):
+    return [json.loads(line).get("id") for line in rows]
 
 
-def _add_declined(data_dir, text):
-    path = data_dir / DECLINED
-    old = _read_bytes(path).decode("utf-8", errors="replace")
+def _committed(folder):
+    return folder.read_bytes(COMMITTED).decode("utf-8", errors="replace").split()
+
+
+def _add_declined(folder, text):
+    old = folder.read_bytes(DECLINED).decode("utf-8", errors="replace")
     entry = "- " + " ".join(text.split())
     if entry in old.split("\n"):
         return
-    _write_atomic(path, old + ("" if not old or old.endswith("\n") else "\n") + entry + "\n")
+    folder.write_atomic(DECLINED, old + ("" if not old or old.endswith("\n") else "\n") + entry + "\n")
 
 
 def append(data_dir, record, now=None, keep=KEEP, run_id=None):
     """Add one run to <data_dir>/log.jsonl, keep the last `keep` runs; a declined proposal goes to declined.md.
-    With a run_id already in the log, only the decline is finished. Returns the line written (or found).
-    Raises ValueError for a bad record and Refused for a symlink, before anything is written."""
+    With a run_id already in the log or among the ids of trimmed runs, only the decline is finished. Returns the
+    line written (or found). Raises ValueError for a bad record and Refused for a symlink, before anything is
+    written."""
     reason = check(record)
     if reason:
         raise ValueError(reason)
     data_dir = Path(data_dir)
     _no_link(data_dir, "data folder")
     data_dir.mkdir(parents=True, exist_ok=True)
-    log = data_dir / LOG
-    _no_link(log, "log")
-    _no_link(data_dir / DECLINED, "declined file")
+    with Folder(data_dir) as folder:
+        return _append(folder, record, now, keep, run_id)
+
+
+def _append(folder, record, now, keep, run_id):
     date = (now or datetime.datetime.now()).isoformat(timespec="minutes")
     line = _row(record, date, run_id)
-    with _locked(data_dir):
-        rows = _rows(log)
-        if not (run_id and _logged(rows, run_id)):
-            _write_atomic(log, "".join(r + "\n" for r in (rows + [line])[-keep:]))
+    with _locked(folder):
+        rows = _rows(folder)
+        if not (run_id and (run_id in _ids(rows) or run_id in _committed(folder))):
+            rows = rows + [line]
+            trimmed = [i for i in _ids(rows[:-keep] if len(rows) > keep else []) if i]
+            if trimmed:  # before the log loses them, so a retry of a trimmed run still finds its id
+                ids = (_committed(folder) + trimmed)[-COMMITTED_KEEP:]
+                folder.write_atomic(COMMITTED, "".join(i + "\n" for i in ids))
+            folder.write_atomic(LOG, "".join(r + "\n" for r in rows[-keep:]))
         p = record.get("proposal")
         if p and p["outcome"] == "declined":
-            _add_declined(data_dir, p["text"])
+            _add_declined(folder, p["text"])
     return line
+
+
+def data_folder():
+    """The data folder SKILL.md names, after refusing a symlink below its root: with IMPROVE_DATA_DIR the folder
+    itself, else ~/.claude and ~/.claude/improve-data."""
+    env = os.environ.get("IMPROVE_DATA_DIR")
+    if env:
+        path = Path(env).expanduser()
+        if not path.is_absolute():
+            raise Refused(f"IMPROVE_DATA_DIR must be an absolute path, not {env}")
+        _no_link(path, "data folder")
+        return Path(os.path.realpath(path))
+    home = Path(os.path.realpath(Path.home()))
+    for part in (home / ".claude", home / ".claude" / "improve-data"):
+        _no_link(part, "folder")
+    return home / ".claude" / "improve-data"
 
 
 def main(argv=None):
@@ -236,19 +326,28 @@ def main(argv=None):
     try:
         if not STAGING.match(path.name):
             raise ValueError(f"the staging file must be named run-<8 letters or digits>.json, not {path.name}")
-        _no_link(path.parent, "data folder")
+        data = data_folder()
+        if not os.path.lexists(path):
+            print(f"log_run: {path} is gone, so this run is already logged; nothing to do")
+            return 0
         _no_link(path, "staging file")
-        raw = _read_bytes(path)
-        if not raw:
-            raise ValueError("the staging file is missing or empty")
-        record = json.loads(raw.decode("utf-8"))
-        run_id = f"{path.stem[4:]}-{hashlib.sha256(raw).hexdigest()[:12]}"
-        append(path.parent, record, run_id=run_id)
+        if Path(os.path.realpath(path.parent)) != data:
+            raise Refused(f"the staging file must sit directly in the data folder {data}")
+        with Folder(data) as folder:
+            raw = folder.read_bytes(path.name)
+            if not raw:
+                raise ValueError("the staging file is empty")
+            record = json.loads(raw.decode("utf-8"))
+            reason = check(record)
+            if reason:
+                raise ValueError(reason)
+            run_id = f"{path.stem[4:]}-{hashlib.sha256(raw).hexdigest()[:12]}"
+            _append(folder, record, None, KEEP, run_id)
+            folder.unlink(path.name)  # the commit point
     except (OSError, ValueError, Refused) as e:
         print(f"log_run: not logged, {path} is kept: {e}", file=sys.stderr)
         return 2
-    path.unlink()
-    print(f"Logged to {path.parent / LOG}")
+    print(f"Logged to {data / LOG}")
     return 0
 
 

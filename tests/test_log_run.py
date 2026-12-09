@@ -35,6 +35,11 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.data = Path(tempfile.mkdtemp(prefix="improve-log-"))
         self.addCleanup(shutil.rmtree, self.data, True)
+        # The script finds its data folder as SKILL.md says: IMPROVE_DATA_DIR, else ~/.claude/improve-data. Every
+        # test sets it, so no test can reach the real folder.
+        env = mock.patch.dict(os.environ, {"IMPROVE_DATA_DIR": str(self.data)})
+        env.start()
+        self.addCleanup(env.stop)
 
     def log_lines(self):
         """The log's rows, split on newline only: the separator the script writes."""
@@ -63,7 +68,7 @@ class ThousandRuns(Base):
         runs = [json.loads(l) for l in lines]  # every line parses: the file is valid JSON Lines
         self.assertEqual([r["prompt"] for r in runs], [f"prompt {n}" for n in range(801, 1001)])
         self.assertTrue((self.data / log_run.LOG).read_text(encoding="utf-8").endswith("}\n"))
-        self.assertEqual(sorted(p.name for p in self.data.iterdir() if p.name != log_run.LOCK), [log_run.LOG])
+        self.assertEqual(sorted(p.name for p in self.data.iterdir() if p.name != log_run.LOCK), sorted([log_run.COMMITTED, log_run.LOG]))  # ids of the 800 trimmed runs
 
     def test_each_run_adds_exactly_one_line_until_the_cap(self):
         for n in range(1, 206):
@@ -169,6 +174,47 @@ class Robust(Base):
         self.assertEqual((self.data / log_run.DECLINED).read_text(encoding="utf-8"), "- Leave changes uncommitted.\n")
         self.assertFalse(path.exists())
 
+    def test_the_reviewers_sequence_interrupted_then_200_rows_then_a_retry_adds_nothing(self):
+        rec = record("old", proposal={"kind": "default", "text": "Leave changes uncommitted.", "outcome": "declined"})
+        path = self.staging(rec)
+        with mock.patch.object(log_run, "_add_declined", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                log_run.main([str(path)])
+        for n in range(200):
+            log_run.append(self.data, record(n), run_id=f"later-{n}")
+        self.assertEqual(log_run.main([str(path)]), 0)
+        prompts = [json.loads(l)["prompt"] for l in self.log_lines()]
+        self.assertEqual(prompts, [f"prompt {n}" for n in range(200)])  # the old run did not come back
+        self.assertEqual((self.data / log_run.DECLINED).read_text(encoding="utf-8"), "- Leave changes uncommitted.\n")
+        self.assertFalse(path.exists())
+
+    def test_once_the_staging_file_is_gone_a_retry_does_nothing(self):
+        path = self.staging(record(1))
+        self.assertEqual(log_run.main([str(path)]), 0)
+        before = (self.data / log_run.LOG).read_bytes()
+        self.assertEqual(log_run.main([str(path)]), 0)
+        self.assertEqual((self.data / log_run.LOG).read_bytes(), before)
+
+    def test_ids_of_trimmed_rows_are_kept_beside_the_log_up_to_a_cap(self):
+        for n in range(10):
+            log_run.append(self.data, record(n), run_id=f"id-{n}", keep=3)
+        ids = (self.data / log_run.COMMITTED).read_text(encoding="utf-8").split()
+        self.assertEqual(ids, [f"id-{n}" for n in range(7)])
+        with mock.patch.object(log_run, "COMMITTED_KEEP", 4):
+            log_run.append(self.data, record(10), run_id="id-10", keep=3)
+        self.assertEqual((self.data / log_run.COMMITTED).read_text(encoding="utf-8").split(),
+                         ["id-4", "id-5", "id-6", "id-7"])
+
+    def test_a_staging_file_outside_the_data_folder_is_refused(self):
+        other = Path(tempfile.mkdtemp(prefix="improve-other-"))
+        self.addCleanup(shutil.rmtree, other, True)
+        path = other / "run-abcd1234.json"
+        path.write_text(json.dumps(record(1)), encoding="utf-8")
+        self.assertEqual(log_run.main([str(path)]), 2)
+        self.assertFalse((other / log_run.LOG).exists())
+        self.assertFalse((self.data / log_run.LOG).exists())
+        self.assertTrue(path.exists())
+
     def test_the_same_staging_file_run_twice_is_one_row(self):
         path = self.staging(record(1))
         copy = path.read_bytes()
@@ -239,6 +285,30 @@ class Symlinks(Base):
         rec = record(1, proposal={"kind": "default", "text": "x", "outcome": "declined"})
         self.assert_refused(self.staging(rec))
         self.assertEqual((self.elsewhere / "target.md").read_text(encoding="utf-8"), "")
+
+    def test_a_symlinked_data_folder_setting_is_refused(self):
+        link = self.data.parent / (self.data.name + "-link")
+        link.symlink_to(self.elsewhere, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        (self.elsewhere / "run-abcd1234.json").write_text(json.dumps(record(1)), encoding="utf-8")
+        self.before = ["run-abcd1234.json"]
+        with mock.patch.dict(os.environ, {"IMPROVE_DATA_DIR": str(link)}):
+            self.assert_refused(link / "run-abcd1234.json")
+
+    def test_a_symlinked_folder_below_home_is_refused(self):
+        home = Path(tempfile.mkdtemp(prefix="improve-home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        (self.elsewhere / "claude" / "improve-data").mkdir(parents=True)
+        (home / ".claude").symlink_to(self.elsewhere / "claude", target_is_directory=True)
+        staging = home / ".claude" / "improve-data" / "run-abcd1234.json"
+        staging.write_text(json.dumps(record(1)), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "IMPROVE_DATA_DIR"}
+        env["HOME"] = str(home)
+        done = subprocess.run([sys.executable, str(SCRIPT), str(staging)], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn("symlink", done.stderr)
+        self.assertEqual(sorted(p.name for p in (self.elsewhere / "claude" / "improve-data").iterdir()),
+                         ["run-abcd1234.json"])
 
     def test_a_symlinked_staging_file_is_refused(self):
         (self.elsewhere / "rec.json").write_text(json.dumps(record(1)), encoding="utf-8")

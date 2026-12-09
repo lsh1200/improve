@@ -10,6 +10,7 @@ complaint not sent to shape 7) fails the check written for it.
 
 import json
 import re
+import os
 import subprocess
 import sys
 import unittest
@@ -110,7 +111,8 @@ class Agent:
             rec["proposal"] = {**state["shown"], "outcome": "saved" if "5" in state["replies"] else "declined"}
         staging = sandbox / ".improve-data" / f"run-{len(self.sessions):04d}{turn_id(state):04d}.json"
         staging.write_text(json.dumps(rec), encoding="utf-8")
-        subprocess.run([sys.executable, str(SCRIPT), str(staging)], check=True, capture_output=True)
+        env = {**os.environ, "IMPROVE_DATA_DIR": str(sandbox / ".improve-data")}  # as the session's own environment
+        subprocess.run([sys.executable, str(SCRIPT), str(staging)], check=True, capture_output=True, env=env)
 
     def __call__(self, message, sandbox, turn):
         data = sandbox / ".improve-data"
