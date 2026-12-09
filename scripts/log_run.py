@@ -174,6 +174,18 @@ class Folder:
                     os.close(dfd)
 
 
+def _open_lock(folder):
+    """The lock file, created if missing. Under many writers at once, macOS can fail an O_CREAT open relative to a
+    folder descriptor with ENOENT while another process creates the same file; that is retried."""
+    for attempt in range(50):
+        try:
+            return folder.open(LOCK, os.O_RDWR | os.O_CREAT)
+        except FileNotFoundError:
+            if attempt == 49:
+                raise
+            time.sleep(0.01)
+
+
 @contextlib.contextmanager
 def _locked(folder):
     """One writer at a time in this data folder: flock where it exists, msvcrt on Windows, else a lock file made
@@ -183,7 +195,7 @@ def _locked(folder):
     except ImportError:
         fcntl = None
     if fcntl:
-        fd = folder.open(LOCK, os.O_RDWR | os.O_CREAT)
+        fd = _open_lock(folder)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield

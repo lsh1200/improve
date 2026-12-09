@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: card-m06-steps-of-one
+context:
+  scaffold_script: scaffold.sh

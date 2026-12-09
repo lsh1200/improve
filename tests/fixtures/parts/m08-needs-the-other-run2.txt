@@ -1,0 +1,48 @@
+/improve · 3 parts
+
+Why: The prompt has three asks with separate done checks and outputs, so it splits into three parts. None matches a signal row, so each is Just do it (4). The JSON comes first because compare.py reads its format, and the median fix runs after the JSON because both edit csvsummary/report.py. Assumed: compare.py goes at the repo root; the JSON keys are orders, revenue, median_order, by_region and by_product; an empty CSV prints `Median order: n/a` and a null `median_order` instead of 0.00, so the caller doesn't fake a 0 median; the error is a ValueError. Looked up: csvsummary/cli.py, csvsummary/report.py, csvsummary/stats.py, csvsummary/__main__.py, tests/test_stats.py, tests/test_report.py. compare.py does not exist yet.
+
+You want: add a `--json` flag that prints the summary as JSON, add a compare.py that shows the per-region change between two such files, and make `stats.median` raise on an empty list instead of returning 0.
+
+1 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--json` output parses and matches the text summary
+2 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: compare.py prints before, after and change for each region
+3 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `median([])` raises ValueError and the test passes
+
+Rewrite
+> Order: part 2 needs the JSON format from part 1. Part 3 edits csvsummary/report.py, which part 1 also edits, so it runs after part 1. Otherwise the parts are independent.
+>
+> Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+>
+> Part 1 · --json output
+> Goal: `python -m csvsummary <csv> --json` prints the summary as one JSON object with orders, revenue, median_order, by_region (all four regions) and by_product; without the flag the text output does not change.
+> Known: csvsummary/cli.py:13 prints the text that build_summary (csvsummary/report.py:22) returns, so the JSON needs the summary data before it becomes text. tests/test_report.py:16-28 parses the text lines.
+> Constraints: part 2 reads these JSON keys, so they keep the names given in Goal.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m csvsummary data/orders.csv --json | python -m json.tool` exits 0 and shows `"orders": 40`; each by_region value equals its text line from `python -m csvsummary data/orders.csv`; that text output is byte-identical to before; a new test of the JSON output passes.
+> Proof to show: the --json output, the text output diff before and after, and the test run.
+>
+> Part 2 · compare.py
+> Goal: `python compare.py before.json after.json` at the repo root prints, for each region, its before value, after value and change.
+> Known: the JSON files come from part 1's --json output, and its by_region maps North, South, East and West to numbers. A region missing from one file counts as 0.00, as in the text summary.
+> Constraints: only compare.py and tests/test_compare.py change, so the summary code from part 1 stays as it is.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python compare.py <before> <after>`, with two files from `--json` where one has North doubled, prints four region lines and North shows the old value, the new value and the change; `python -m unittest discover` passes with a new case in tests/test_compare.py for that.
+> Proof to show: the compare output for two real summaries, and the test run.
+>
+> Part 3 · median on an empty list
+> Goal: `stats.median([])` raises a ValueError that says the list is empty, and a CSV with no orders prints `Median order: n/a` with a null `median_order` in the JSON, instead of 0.00.
+> Known: csvsummary/stats.py:21-22 returns 0.0 for an empty list, and tests/test_stats.py:11-12 asserts that 0.0, so that test changes. csvsummary/report.py:14 calls median on every CSV's order revenues, so an empty CSV reaches the new error there and build_summary must handle it.
+> Constraints: only the empty-input handling in report.py and stats.py changes; the rest of the report stays as it is.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m unittest discover` passes, including a test that `median([])` raises ValueError, which fails before this change; `python -m csvsummary data/orders.csv` output is byte-identical to before; a CSV with a header and no rows prints `Median order: n/a`.
+> Proof to show: the failing test before, the passing run after, and the output for the header-only CSV.
+
+Bold
+> Part 1: also build the text summary from the same data as the JSON, with a test that every number matches. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 2: also reject a missing file or invalid JSON with a one-line message and a non-zero exit, with a test for each. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 3: also make every caller of stats.median handle the empty case, with a test for each. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
