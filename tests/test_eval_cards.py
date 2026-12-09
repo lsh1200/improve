@@ -102,6 +102,14 @@ class Expectations(unittest.TestCase):
         args = ec.checker_args({"shape": 4}, "/improve !go 帮我修好\nsecond line")
         self.assertEqual(args.prompt, "帮我修好\nsecond line")
 
+    def test_finish_checks_the_card_against_the_prompt_and_keeps_the_judges_answer(self):
+        case = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / "w-chinese")
+        row = ec.CardResult(case.name, 1, 4, 4, [], {}, 1.0, 10, 0.0, "/improve · Just do it (4)\n\nWhy: an English card.")
+        with mock.patch.object(ec, "judge", return_value=({"keep-a-sentence": True}, 0.01, "keep-a-sentence: PASS - ok")):
+            done = ec.finish(case, row)
+        self.assertIn("language", done.failed_rules)  # a Chinese prompt with an English card
+        self.assertEqual(done.judge_text, "keep-a-sentence: PASS - ok")
+
 
 class FakeDriver:
     """A driver whose sessions return a fixed card at once; `fail` names cases whose session crashes."""
