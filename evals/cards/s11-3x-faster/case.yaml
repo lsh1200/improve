@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: card-s11-3x-faster
+context:
+  scaffold_script: scaffold.sh

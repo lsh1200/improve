@@ -1,4 +1,4 @@
-"""Read and check eval cases in evals/ (format: C:/tmp/improve-v1/notes/eval-case-format.md).
+"""Read and check eval cases in evals/ (a case is a folder: prompt.md (front matter, then the message), expect.json, graders/*.md, optional scaffold.sh).
 
 load_card(dir) gives a card case's message, expectations and judge items; lint_card(dir) and
 lint_quality(dir) list what breaks the format; practice_files() is the practice project as a run sees it.
