@@ -686,7 +686,8 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
             row["error"] = row["error"] or failed
             continue
         votes.append(verdicts)
-    row["items"], row["gated"] = gate(majority(votes, names), row["checks"], hidden_checks(case))
+    row["judged"] = majority(votes, names)  # before the hidden checks, so a corrected check can re-gate it
+    row["items"], row["gated"] = gate(row["judged"], row["checks"], hidden_checks(case))
     row["score"] = sum(row["items"].values()) / len(names) if names else 0.0
     out.write(f"{rel}/row.json", json.dumps(row, indent=1, default=str))  # the session's and the judge's dollars apart
     return row

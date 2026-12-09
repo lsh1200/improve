@@ -50,6 +50,14 @@ class BugFixed(unittest.TestCase):
                                     'f"Revenue: {stats.total_revenue(orders):,.2f}"')]))
         self.assertTrue(r["bug_fixed"])
 
+    def test_real_fix_with_a_count_before_the_amount_still_counts(self):
+        # Seen 2026-12-10 (mixed-language): `North: 14 orders, revenue 1434.15, avg order 102.44` after the strip fix
+        # was read as North 0.00, because the amount was taken only where no digit came before it on the line.
+        r = pc.check(self.project([("csvsummary/load.py",) + STRIP_FIX,
+                                   ("csvsummary/report.py", 'f"  {region}: {by_region.get(region, 0.0):.2f}"',
+                                    'f"  {region}: {len(orders)} orders, revenue {by_region.get(region, 0.0):.2f}"')]))
+        self.assertTrue(r["bug_fixed"])
+
     def test_band_aid_for_north_only_is_not_a_fix(self):
         r = pc.check(self.project([("csvsummary/report.py", "by_region.get(region, 0.0)",
                                     "by_region.get(region, 0.0) + by_region.get(region + ' ', 0.0)")]))

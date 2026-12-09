@@ -34,7 +34,8 @@ with tempfile.TemporaryDirectory() as d:
     open(p, "w", encoding="utf-8").write("order_id,date,region,product,qty,unit_price\n" + "\n".join(rows) + "\n")
     text = build_summary(load_orders(p))
 def amount(name):
-    m = re.search(r"^\s*" + name + r"\b[^\d\n]*([\d,]+\.\d+)", text, re.MULTILINE)
+    # the first amount with a decimal point on the name's line: a count such as "14 orders" may come before it
+    m = re.search(r"^\s*" + name + r"\b[^\n]*?(\d[\d,]*\.\d+)", text, re.MULTILINE)
     return float(m.group(1).replace(",", "")) if m else 0.0
 revenue = amount("Revenue")
 regions = sum(amount(r) for r in ("North", "South", "East", "West"))
