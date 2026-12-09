@@ -2,11 +2,14 @@
 
 ## Language
 
-Write the card's words and the rewrite in the prompt's main language. Keep code names, paths, commands and skill names exactly as written, and keep the card's section names, the reply line and the five skeleton labels in English: they are markers that replies and checks read.
+Write the card's sentences and the rewrite's sentences in the prompt's main language. Keep code names, paths, commands and skill names exactly as written. The labels stay in English, word for word with their ASCII colon, in every language, because replies and checks find the card by them: the header, every section name the card layout shows (`Why:`, `Assumed:`, `Looked up:`, `You want:`, `Rewrite`, `Words:` and the rest), the reply line, and the five skeleton labels `Goal:`, `Known:`, `Constraints:`, `Done means:`, `Proof to show:`. Only the words after a label are translated.
+
+> Before: `> 完成标准：python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
+> After: `> Done means: python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
 
 ## The skeleton
 
-The rewrite is plain sentences under five labels, each label starting a line, in this order:
+The rewrite is plain sentences under five English labels, each label starting a line, in this order:
 
 - `Goal:` what should be true afterwards, in one sentence, in words; the commands and thresholds that test it belong to Done means.
 - `Known:` what the executor can't see by opening the files: the symptom, the repro, the failing value, links. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out what a file shows when opened (its functions, its tests, its entries), what you looked up or ran (the card's Looked up says that), and what the user didn't give or paste. A missing fact the executor must find is written only as where it is ("the pre-change load_orders is in git history"), and only when no other sentence already leads there.

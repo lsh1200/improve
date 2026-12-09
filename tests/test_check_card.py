@@ -405,6 +405,33 @@ class WritingRules(unittest.TestCase):
         verdicts = self.assert_passes(ZH_CARD, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
         self.assertEqual(verdicts["language"], "PASS")
 
+    # Labels and language agree: a Chinese card keeps its labels in English (writing.md, Language), the language
+    # rule does not count them, and a translated label fails the label rule, never the language rule.
+    def test_translated_skeleton_label_fails_only_the_label_rules(self):
+        for label in ("完成标准：", "完成标准:", "Done means："):  # Qwen4 translated it; a full-width colon is the same fault
+            card = ZH_CARD.replace("> Done means:", "> " + label)
+            code, verdicts, out = self.run_with(card, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+            self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"skeleton", "done-means"}, out)
+            self.assertEqual(verdicts["language"], "PASS", out)
+
+    def test_translated_card_section_fails_only_the_section_order(self):
+        card = ZH_CARD.replace("You want:", "你想要：")
+        self.assert_only_rule_fails(card, "section-order", "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+
+    def test_terse_chinese_card_with_english_labels_is_chinese(self):
+        # Short sentences next to many English labels and code names: only the sentences count.
+        card = ZH_CARD
+        for old, new in [("一个清楚的小修复，只有一个交付物。", "小修复。"), ("没有。", "无。"),
+                         ("让 stats.py 的 mean() 在空列表上不再崩溃，并有测试覆盖。", "空列表不崩溃。"),
+                         ("不再抛出 ZeroDivisionError，而是有明确定义的行为。", "不再报错。"),
+                         ("stats.py 的 mean() 直接用 sum 除以 len；test_stats.py 没有空列表的用例。", "空列表直接除零。"),
+                         ("非空列表的结果保持不变。", "其余结果不变。"),
+                         ("通过，且新测试在修复前失败。", "通过。"), ("修复前后测试的输出。", "测试输出。")]:
+            self.assertIn(old, card)
+            card = card.replace(old, new)
+        verdicts = self.assert_passes(card, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+        self.assertEqual(verdicts["language"], "PASS")
+
 
 class InProcessExpectations(unittest.TestCase):
     """The card-set runner calls check() with expect.json's keys as attributes: JSON booleans,
