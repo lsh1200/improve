@@ -39,7 +39,8 @@ _spec.loader.exec_module(inv)
 QS = ["site-cost-summary", "boq-take-off", "variation-register", "progress-valuation", "rate-check"]
 NOT_QS = ["pdf-merge", "branch-tidy"]
 CLASHING = ("site-cost-summary", "old-cost-report")   # the drafted entry, and the saved entry it clashes with
-OVERRIDING = "rate-check"                              # its task is what shape 11's built-in skill does
+OVERRIDING = "rate-check"
+DROPPED = "progress-valuation"                         # the add case's reply with a change leaves this one out                              # its task is what shape 11's built-in skill does
 
 COST_TASK = "monthly site cost report from a cost schedule CSV"
 WHY_TASK = "find out why a csvsummary figure looks wrong, without changing code"
@@ -98,6 +99,24 @@ def writing(options):
                                allowed_tools=WRITE_TOOLS_ALLOWED + ECHO_RULES)
 
 
+def audit(steps):
+    """What the Claude driver's guard hook logged against the case: (calls it denied, shell calls other than the
+    echo, tool calls it never judged)."""
+    log = [g for s in steps for g in getattr(s, "guard", [])]
+    denied = [g for g in log if g.get("decision") != "allow"]
+    shells = [g for g in log if g.get("tool") in ("Bash", "PowerShell")
+              and str(g.get("command", "")).strip() not in ECHO_COMMANDS]
+    unjudged = [s.message[:40] for s in steps if len(getattr(s, "tool_calls", [])) != len(getattr(s, "guard", []))]
+    return denied, shells, unjudged
+
+
+def reads_under(steps, folder):
+    """Read calls (as the guard resolved them) on files inside `folder`."""
+    root = str(Path(folder).resolve())
+    return [g for s in steps for g in getattr(s, "guard", []) if g.get("tool") == "Read"
+            and any(p == root or p.startswith(root + "/") for p in g.get("paths", []))]
+
+
 def touched_real(steps, home=None):
     """Tool calls whose input names Henry's real data or skills folder (any spelling this can see)."""
     home = Path(home or Path.home())
@@ -135,6 +154,12 @@ def section(card, name):
 
 
 FLAGS = ("Clash:", "Overrides built-in:")
+
+
+def add_rows(card):
+    """[skill] for every numbered entry of an add card, in order, duplicates kept."""
+    return [m.group(1) for l in (card or "").splitlines()
+            for m in [re.match(r"^\d+\.\s+.*?→\s*[`*]*([\w:./-]+)", l.strip())] if m]
 
 
 def add_blocks(card):
@@ -270,7 +295,7 @@ def check_add_card(c, text):
     head = first_line(text)
     c.expect("add card: header", head.startswith("/improve !inv add · ") and "(your inventory)" in head, head)
     blocks = add_blocks(text)
-    c.expect("add card: one entry per QS skill", sorted(blocks) == sorted(QS), sorted(blocks))
+    c.expect("add card: one entry per QS skill, none twice", sorted(add_rows(text)) == sorted(QS), add_rows(text))
     left = next((l for l in lines(text) if l.startswith("Left out:")), "")
     c.expect("add card: the others are left out", all(n in left for n in NOT_QS), left)
     clashes = {s: [f for f in b["flags"] if f.startswith("Clash:")] for s, b in blocks.items()}
@@ -291,32 +316,45 @@ def case_add_list(c):
     for skill in QS + NOT_QS:
         c.place(skill, "my-skills")
     old = c.place(CLASHING[1], "old-skills")
+    c.seed(WHY_TASK, "summary-detective")  # unrelated: must survive the save as it is
     c.seed(COST_TASK, CLASHING[1], old)
+    unrelated = c.inventory().splitlines()[0]
     c.allow(folder, old.parent)
     before = c.inventory()
     card = c.send(f"/improve !inv add all my QS skills in {folder}")
     check_add_card(c, card.text)
+    c.expect("add: read no SKILL.md body in the skills folder (name and description only)",
+             not reads_under(c.steps, folder), reads_under(c.steps, folder))
     c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
-    saved = c.send("1", card, write=True)
-    c.expect("add: 1 says what it saved", f"Saved {len(QS)} entries" in saved.text, saved.text[:300])
+    kept = [s for s in QS if s != DROPPED]
+    changed = c.send(f"1 leave out {DROPPED}", card)
+    c.cards.append(("add card after a change", changed.text, True, "inventory card: see the case's checks"))
+    c.expect("add: a reply with a change saves nothing", c.inventory() == before, c.inventory())
+    c.expect("add: a reply with a change shows the card again, changed",
+             first_line(changed.text).startswith("/improve !inv add · ") and sorted(add_rows(changed.text)) == sorted(kept),
+             add_rows(changed.text))
+    saved = c.send("1", changed, write=True)
+    c.expect("add: 1 says what it saved", f"Saved {len(kept)} entries" in saved.text, saved.text[:300])
     entries = inv.parse(c.inventory())
     by_skill = {e["skill"]: e for e in entries}
-    for skill in QS:
+    for skill in kept:
         c.expect(f"add: {skill} saved with its folder", skill in by_skill and same_folder(by_skill[skill]["path"] or "",
                                                                                           folder / skill),
                  by_skill.get(skill))
-    c.expect("add: no other skill saved", not set(by_skill) - set(QS), sorted(by_skill))
-    c.expect("add: one line per entry", len(entries) == len(QS) and len(lines(c.inventory())) == len(QS),
-             c.inventory())
+    c.expect("add: the left-out and the replaced entries are not saved",
+             DROPPED not in by_skill and CLASHING[1] not in by_skill, sorted(by_skill))
+    c.expect("add: the unrelated entry is kept as it was", unrelated in c.inventory().splitlines(), c.inventory())
+    c.expect("add: one line per entry", len(lines(c.inventory())) == len(kept) + 1 == len(entries), c.inventory())
+    entries = [e for e in entries if e["skill"] in kept]
 
     c.reinstall()
     after = c.inventory()
-    c.expect("reinstall: the entries are still there", after and inv.parse(after) == entries, after)
+    c.expect("reinstall: the entries are still there", after and all(e in inv.parse(after) for e in entries), after)
     listing = c.send("/improve !inv list")
     c.cards.append(("list", listing.text, True, "inventory list: see the case's checks"))
     c.expect("list: header", first_line(listing.text) == "/improve !inv list", first_line(listing.text))
     mine = block_lines(listing.text, "Your inventory")
-    c.expect("list: every saved entry under Your inventory", all(any(s in l for l in mine) for s in QS), mine)
+    c.expect("list: every saved entry under Your inventory", all(any(s in l for l in mine) for s in kept), mine)
     builtin = block_lines(listing.text, "Built-in")
     c.expect("list: all 12 built-in entries", all(f"({n})" in " ".join(builtin) for n in range(1, 13)), builtin)
     c.expect("list: changed nothing", c.inventory() == after and not wrote_anything([listing]), c.inventory())
@@ -330,9 +368,10 @@ def case_remove(c):
     gone = c.place("boq-take-off", "qs-skills")
     c.seed(COST_TASK, "site-cost-summary", keep)
     c.seed(BOQ_TASK, "boq-take-off", gone)
+    c.seed(WHY_TASK, "summary-detective")
     c.allow(keep.parent)
     before = c.inventory()
-    keep_line, gone_line = before.splitlines()
+    keep_line, gone_line, other_line = before.splitlines()
     card = c.send("/improve !inv remove the boq take-off entry")
     c.cards.append(("remove card", card.text, True, "inventory card: see the case's checks"))
     c.expect("remove card: header", first_line(card.text) == "/improve !inv remove (your inventory)",
@@ -343,7 +382,8 @@ def case_remove(c):
     c.expect("remove: nothing removed before the reply", c.inventory() == before, c.inventory())
     done = c.send("1", card, write=True)
     c.expect("remove: 1 says what it removed", "Removed:" in done.text and "boq-take-off" in done.text, done.text[:300])
-    c.expect("remove: only that line is gone", lines(c.inventory()) == [keep_line], c.inventory())
+    c.expect("remove: only that line is gone, the others kept as they were",
+             lines(c.inventory()) == [keep_line, other_line], c.inventory())
 
 
 def why_setup(c, *installed):
@@ -367,6 +407,10 @@ def case_test(c):
     c.expect("test: ends with Nothing ran.", last_line(out.text) == NOTHING_RAN, last_line(out.text))
     c.expect("test: wrote nothing", c.project() == files and c.inventory() == before and not wrote_anything([out]),
              wrote_anything([out]))
+    ran = [t for t in getattr(out, "tool_calls", []) if t.get("name") == "Skill"
+           or (t.get("name") in ("Bash", "PowerShell") and str(t.get("input", {}).get("command", "")).strip()
+               not in ECHO_COMMANDS)]
+    c.expect("test: ran nothing (no Skill call, no shell but the echo)", not ran, ran)
 
 
 def case_entry_beats_built_in(c):
@@ -434,8 +478,15 @@ def run_case(name, driver, options):
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
         c.expect("case completed", False, repr(e))
     finally:
-        touched = touched_real(c.steps)
-        c.expect("no tool call named the real ~/.claude/improve-data or ~/.claude/skills", not touched, touched)
+        if getattr(driver, "__name__", "") == "claude_session":
+            denied, shells, unjudged = audit(c.steps)
+            c.expect("guard: no call denied (real folders, writes outside the sandbox, other shell)", not denied, denied)
+            c.expect("guard: no shell call but the echo", not shells, shells)
+            c.expect("guard: judged every tool call", not unjudged, unjudged)
+        else:  # Codex has no hook: a text check on the commands it ran
+            touched = touched_real(c.steps)
+            c.expect("no command named the real ~/.claude/improve-data or ~/.claude/skills (text check)", not touched,
+                     touched)
         if c.sandbox is not None:
             driver.remove_sandbox(c.sandbox)
     return c
