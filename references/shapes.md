@@ -28,6 +28,8 @@ Runner-up: the highest other row the prompt carries whose shape differs from the
 
 Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording, and its card still has shape 4's Bold.
 
+The done check counts only when the prompt itself states it: a command that must pass, or an output or value to see. A small, clear ask without one is plain shape 4, not already strong.
+
 ## The shapes
 
 Each shape adds only what is listed to the skeleton in `writing.md`. "Bold adds" is what the Bold section adds to the rewrite.
