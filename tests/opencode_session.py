@@ -19,7 +19,9 @@ under the home folder. So:
   so OpenCode's own config, sessions and logs stay there, never in Henry's ~/.config/opencode;
 - `--standalone` runs a private server with that environment instead of Henry's background service;
 - the permission config denies folders outside the project and web access; `--auto` approves the rest
-  (edits and the shell inside the project).
+  (edits and the shell inside the project);
+- on macOS opencode runs under Seatbelt (`sandbox-exec`) with the user's home closed to reading and writing,
+  so neither its tools nor any shell command it runs can read Henry's files, whatever the path's spelling.
 `start` checks that the session loaded the sandbox's improve (the skill tool or a read of its SKILL.md)
 and that the copy still matches the repo.
 
@@ -32,7 +34,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,24 +44,252 @@ from pathlib import Path
 from claude_session import REPO, SKILL_FILES, skill_digest
 
 SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
-DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # passed 6 of 6 bake-off cards; the other free models 2 of 6 or less
+DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # model pick: the one free model that passed 6 of 6 bake-off cards
 DEFAULT_TIMEOUT_S = 1200
 FOREIGN = [Path(".claude") / "skills", Path(".agents") / "skills", Path(".opencode"), Path("AGENTS.md"),
            Path("CLAUDE.md"), Path(".claude") / "CLAUDE.md"]
 def permissions(allow_dirs=()):
     """Deny folders outside the project, the web, and shell commands that name the user profile. OpenCode's
-    external_directory rule stops its file tools but not the shell (checked: `ls C:/Windows/Web` ran), so the
-    shell gets deny patterns on the profile's path in its Windows, forward-slash and Git Bash spellings. HOME
-    and USERPROFILE already point at the sandbox's own home, so `~` and expanduser stay inside."""
+    external_directory rule stops its file tools but not the shell (checked on Windows: `ls C:/Windows/Web` ran),
+    so the shell gets deny patterns on the profile's path (on Windows also its forward-slash and Git Bash
+    spellings). HOME and USERPROFILE already point at the sandbox's own home, so `~` and expanduser stay inside.
+    Patterns miss other spellings (`/USERS/HENRY` reads the same folder on macOS); on macOS `seatbelt_profile`
+    is the guard that holds."""
     home = str(Path.home())
-    fwd = home.replace("\\", "/")
-    spellings = {home, fwd, "/" + fwd[0].lower() + fwd[2:], fwd.lower(), home.lower()}
+    spellings = {home, home.lower()}
+    if os.name == "nt":
+        fwd = home.replace("\\", "/")
+        spellings |= {fwd, "/" + fwd[0].lower() + fwd[2:], fwd.lower()}
     shell = {"*": "allow", **{f"*{s}*": "deny" for s in sorted(spellings)}}
     outside = "deny"
     if allow_dirs:  # a case that plants files beside the project (qs-cost-report's ../qs-skills) opens just those
         outside = {"*": "deny", **{str(Path(d)).replace("\\", "/") + "/*": "allow" for d in allow_dirs}}
     return {"permission": {"external_directory": outside, "webfetch": "deny", "websearch": "deny",
                            "bash": shell, "shell": shell}}
+
+
+def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None, mark=None):
+    """macOS sandbox profiles (SBPL; a later rule wins over an earlier one).
+
+    Session profile (`writable` None), for opencode and every command it runs: everything is allowed except
+    reading or writing under the user's home; the folder holding `exe` and the folders in `allow_read` may still
+    be read when they live there. The model needs the network to reach its provider and may write anywhere else.
+
+    Collection profile (`writable` a folder), for the checks that copy and run what a session wrote: as above, and
+    also no network at all and no writes anywhere except inside `writable` (plus /dev/null and the process's own
+    descriptors), so the run's code cannot change the reference data, the checker or the run's own sandbox.
+
+    Both deny writing anywhere under markers_root(), and with a `mark` folder (Confinement) reading its `mark`
+    file, which lets the host find every process of the run later, however it detached."""
+    home = real_path(home or Path.home())
+    rules = ["(version 1)", "(allow default)"]
+    if writable is not None:
+        rules += ["(deny network*)", "(deny file-write*)",
+                  f'(allow file-write* (subpath "{real_path(writable)}"))',
+                  '(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))']
+    rules.append(f'(deny file-read* file-write* (subpath "{home}"))')
+    rules.append(f'(deny file-write* (subpath "{real_path(markers_root())}"))')  # every run's markers
+    if mark is not None:
+        rules.append(f'(deny file-read* (literal "{real_path(mark) / "mark"}"))')
+    opened = ([real_path(exe).parent] if exe else []) + [real_path(d) for d in allow_read]
+    for folder in opened:
+        if folder == home or home in folder.parents:
+            rules.append(f'(allow file-read* (subpath "{folder}"))')
+    return "".join(rules)
+
+
+def confine(argv, allow_read=(), writable=None, mark=None):
+    """`argv` run inside Seatbelt on macOS (as is elsewhere): the session profile, or with `writable` the stricter
+    collection profile (see seatbelt_profile)."""
+    if sys.platform == "darwin":
+        profile = seatbelt_profile(argv[0], allow_read=allow_read, writable=writable, mark=mark)
+        return ["/usr/bin/sandbox-exec", "-p", profile] + list(argv)
+    return list(argv)
+
+
+def markers_root():
+    """The one folder holding every confined run's marker files. Only the host writes it: every confined profile,
+    session and collection alike, denies writing anywhere in it."""
+    return sandbox_root() / "improve-markers"
+
+
+class Confinement:
+    """One confined run whose processes can all be found and killed, including any that left the process group
+    or session (setsid, double fork). Its marker folder, made by the host under markers_root(), holds `mark` and
+    `control`. No confined run can write under markers_root(); this run's profile also denies reading its own
+    `mark`. A process belongs to the run when the kernel says it is sandboxed, may not read this `mark` and may
+    read this `control` (another run reads this `mark`; another app's sandbox would deny both). Reading is denied
+    only for the run's own mark, since a root closed to reading would make every run look like every other; the
+    files are empty, so reading a sibling's reveals nothing. macOS only; elsewhere only the process group is
+    killed, and only after a timeout, while its leader is alive.
+
+        with Confinement() as c:
+            proc = c.run(argv, cwd=..., env=..., timeout=...)  # returns once nothing of the run is alive"""
+
+    def __init__(self, writable=None, allow_read=()):
+        self.writable, self.allow_read = writable, allow_read
+        root = markers_root()
+        refuse_home(root, "a confinement marker")
+        root.mkdir(parents=True, exist_ok=True)
+        self.folder = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+        for name in ("mark", "control"):
+            (self.folder / name).write_bytes(b"")
+        # Resolved once, now: the sweep never looks the paths up again.
+        self._mark, self._control = (str(real_path(self.folder / n)).encode() for n in ("mark", "control"))
+        self.signalled = []  # (pid, start time) of every process this run's sweep killed
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def argv(self, argv):
+        return confine(argv, allow_read=self.allow_read, writable=self.writable, mark=self.folder)
+
+    def _marked(self, check, pid):
+        return check(pid, None) == 1 and check(pid, self._mark) == 1 and check(pid, self._control) == 0
+
+    def processes(self):
+        """[(pid, start time)] of the run's processes still alive (macOS); [] elsewhere."""
+        if sys.platform != "darwin":
+            return []
+        for path in (self._mark, self._control):  # without both files every unsandboxed process would look marked
+            if not os.path.isfile(path):
+                raise RuntimeError(f"confinement marker {path.decode()} is gone")
+        check = _sandbox_check()
+        return [(pid, started) for pid, started in _own_processes() if pid != os.getpid() and self._marked(check, pid)]
+
+    def kill_all(self, timeout_s=30):
+        """SIGKILL every process of the run until none is left; raise if some survive. Just before each signal
+        the target is tested again: same pid, same start time, still marked; anything else is left alone."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            alive = self.processes()
+            if not alive:
+                return
+            check = _sandbox_check()
+            for pid, started in alive:
+                if _start_time(pid) == started and self._marked(check, pid):
+                    try:
+                        os.kill(pid, 9)
+                        self.signalled.append((pid, started))
+                    except ProcessLookupError:
+                        pass
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"processes of a confined run survived SIGKILL: {alive}")
+            time.sleep(0.05)
+
+    def run(self, argv, timeout=None, input=None, **kwargs):
+        """Run `argv` confined in its own session; when it exits (or times out), kill everything of the run and
+        wait until nothing is left, then return a CompletedProcess. Output is read until the direct child exits,
+        so a detached descendant holding the pipes cannot keep the caller waiting."""
+        kwargs = dict({"text": True, "encoding": "utf-8", "errors": "replace"}, **kwargs)
+        proc = subprocess.Popen(self.argv(argv), stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=os.name != "nt", **kwargs)
+        chunks = {"out": [], "err": []}
+        readers = [threading.Thread(target=lambda s, k: chunks[k].append(s.read()), args=(stream, key), daemon=True)
+                   for stream, key in ((proc.stdout, "out"), (proc.stderr, "err"))]
+        for r in readers:
+            r.start()
+        if input is not None:
+            proc.stdin.write(input)
+            proc.stdin.close()
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            if sys.platform != "darwin" and os.name != "nt":  # leader alive and unreaped: its group id is ours
+                os.killpg(proc.pid, 9)
+        self.kill_all()
+        proc.wait()
+        for r in readers:
+            r.join(timeout=10)
+        if timed_out:
+            raise subprocess.TimeoutExpired(argv, timeout, output="".join(chunks["out"]))
+        return subprocess.CompletedProcess(argv, proc.returncode, "".join(chunks["out"]), "".join(chunks["err"]))
+
+
+def _own_processes():
+    """[(pid, start time)] of the user's processes."""
+    rows = subprocess.run(["/bin/ps", "-axo", "pid=,uid=,lstart="], capture_output=True, text=True).stdout
+    found = []
+    for line in rows.splitlines():
+        pid, uid, started = line.split(None, 2)
+        if int(uid) == os.getuid():
+            found.append((int(pid), started.strip()))
+    return found
+
+
+def _start_time(pid):
+    """The process's start time as ps prints it, or None when it is gone."""
+    out = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return out.strip() or None
+
+
+def _sandbox_check():
+    """check(pid, path or None) -> 1 denied / 0 allowed; with None, 1 when the process is sandboxed at all.
+    sandbox_check's path is a variadic argument, which Apple's arm64 ABI passes on the stack: the five unused
+    argument registers are filled so the path lands there (x86_64 reads it from the next register, also filled)."""
+    import ctypes
+    fn = ctypes.CDLL("/usr/lib/libSystem.B.dylib").sandbox_check
+    fn.restype = ctypes.c_int
+    no_report, path_filter = 0x40000000, 1
+
+    def check(pid, path):
+        if path is None:
+            return fn(ctypes.c_int(pid), None, ctypes.c_int(0))
+        if platform_machine() == "arm64":
+            return fn(ctypes.c_int(pid), b"file-read-data", ctypes.c_int(path_filter | no_report),
+                      *([ctypes.c_long(0)] * 5), ctypes.c_char_p(path))
+        return fn(ctypes.c_int(pid), b"file-read-data", ctypes.c_int(path_filter | no_report), ctypes.c_char_p(path))
+    return check
+
+
+def platform_machine():
+    import platform
+    return platform.machine()
+
+
+def launcher(exe):
+    """The command line that starts opencode: inside Seatbelt on macOS, as is elsewhere."""
+    return confine([exe])
+
+
+def _identity(path):
+    st = os.stat(path)
+    return st.st_dev, st.st_ino
+
+
+def real_path(path):
+    """The path the filesystem reaches: symlinks resolved component by component before any `..` is applied
+    (os.path.abspath would apply `..` to the text first and land somewhere else). Components that do not exist
+    yet are kept as written below their nearest existing ancestor."""
+    return Path(os.path.realpath(os.path.join(os.getcwd(), os.fspath(path))))
+
+
+def under_home(path, home=None):
+    """True when `path` (existing or not) lies in the user's home, whatever spelling reaches it: a symlink (also one
+    followed by `..`), a different letter case on a case-insensitive disk, or a firmlink such as
+    /System/Volumes/Data/Users/<name>. Decided on the real path only: it and each existing ancestor are compared
+    with the real home folder by file identity."""
+    home_id = _identity(real_path(home or Path.home()))
+    real = real_path(path)
+    for folder in (real, *real.parents):
+        try:
+            if _identity(folder) == home_id:
+                return True
+        except OSError:  # not created yet: its parents decide
+            continue
+    return False
+
+
+def refuse_home(path, what):
+    if under_home(path):
+        raise RuntimeError(f"refusing {what} at {path}: it is inside the user's home, which OpenCode searches for "
+                           f"skills and instruction files")
 
 
 class RateLimited(RuntimeError):
@@ -70,7 +302,7 @@ class Options:
     effort: str = ""            # OpenCode's model variant (provider/model#variant); empty for the default
     timeout_s: int = DEFAULT_TIMEOUT_S
     max_budget_usd: float = 0.0  # free models: no cost; kept so callers can treat every driver alike
-    transcript: object = None    # a file path: each turn's raw JSON events are written there
+    transcript: object = None    # a file path or a callable taking the text: each turn's raw JSON events
     improve_data_dir: object = None  # IMPROVE_DATA_DIR for the session (default: <project>/.improve-data)
     allow_dirs: list = field(default_factory=list)  # folders outside the project the file tools may read
     expand_skill: bool = True    # send `/improve ...` expanded, as Claude Code does (False: literal, model finds it)
@@ -136,13 +368,13 @@ def new_sandbox(files=None, parent=None, scaffold=None):
     The skill goes in afterwards and is kept out of git through .git/info/exclude, so the case's history and
     `git status` show only what the case planted."""
     base = Path(parent) if parent else sandbox_root()
+    refuse_home(base, "a sandbox")  # before anything is created
+    leaks = foreign_context(base / "improve-oc-x" / "project")
+    if leaks:
+        raise RuntimeError(f"refusing a sandbox under {base}: OpenCode would also load {leaks}")
     base.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="improve-oc-", dir=base))
     sandbox = root / "project"
-    leaks = foreign_context(sandbox)
-    if leaks:
-        shutil.rmtree(root, ignore_errors=True)
-        raise RuntimeError(f"refusing a sandbox under {base}: OpenCode would also load {leaks}")
     sandbox.mkdir()
     home_for(sandbox).mkdir()
     if scaffold:
@@ -158,7 +390,7 @@ def new_sandbox(files=None, parent=None, scaffold=None):
     for rel, content in (files or {}).items():
         target = sandbox / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content.encode("utf-8"))  # LF on every OS; write_text has no newline= before 3.10
+        target.write_bytes(content.encode("utf-8"))
     (sandbox / ".improve-data").mkdir()
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
     made_history = (sandbox / ".git").exists()  # the scaffold made the history; keep the driver's files out of it
@@ -173,7 +405,7 @@ def new_sandbox(files=None, parent=None, scaffold=None):
 
 
 def bash():
-    """Git Bash for the case scaffolds (not WSL's bash.exe in System32)."""
+    """bash for the case scaffolds: on Windows Git Bash (not WSL's bash.exe in System32), elsewhere the one on PATH."""
     git = shutil.which("git")
     if git:
         for rel in ("../bin/bash.exe", "../../bin/bash.exe", "../usr/bin/bash.exe"):
@@ -252,7 +484,8 @@ def loaded_improve(tool_calls):
 
 
 def opencode_exe():
-    """opencode.exe itself, so arguments skip cmd.exe (OPENCODE_BIN overrides)."""
+    """The opencode binary (OPENCODE_BIN overrides). On Windows opencode.exe itself rather than the .cmd shim, so
+    arguments skip cmd.exe."""
     if os.environ.get("OPENCODE_BIN"):
         return os.environ["OPENCODE_BIN"]
     shim = shutil.which("opencode")
@@ -298,6 +531,7 @@ def expand_skill(message, sandbox):
 
 def _run(message, sandbox, options, session=None):
     sandbox = Path(sandbox)
+    refuse_home(sandbox, "a turn")  # every turn, before anything is read or run
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
     leaks = foreign_context(sandbox)
@@ -305,11 +539,16 @@ def _run(message, sandbox, options, session=None):
         raise RuntimeError(f"refusing to run: OpenCode would also load {leaks}")
     sent, expanded = expand_skill(message, sandbox) if options.expand_skill else (message, False)
     began = time.monotonic()
-    proc = subprocess.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
-                          env=environment(sandbox, options.improve_data_dir, options.allow_dirs), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=options.timeout_s)
+    # Confined in its own session; when opencode exits, everything it started (a shell job the model left
+    # running, however detached) is killed before the turn returns and the project is read.
+    with Confinement() as confinement:
+        proc = confinement.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
+                               env=environment(sandbox, options.improve_data_dir, options.allow_dirs),
+                               timeout=options.timeout_s)
     wall = time.monotonic() - began
-    if options.transcript:
+    if callable(options.transcript):  # a runner's writer (eval_quality writes through its output root)
+        options.transcript(proc.stdout)
+    elif options.transcript:
         Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
     try:
         parsed = parse_events(proc.stdout.splitlines())

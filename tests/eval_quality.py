@@ -3,10 +3,11 @@
 Usage: python tests/eval_quality.py <case> [--backend opencode|claude|plugin-eval] [--model M] [--runs 3]
        [--max-cost-usd 30] [--out DIR]
 
-<case> is a folder under evals/quality/ holding the two arms raw/ and improve/, each a card-style
-case folder. Each run gets a fresh copy of the practice project and is
+<case> is a folder under evals/quality/ holding the two arms raw/ and improve/, each a prompt.md, graders/*.md
+and scaffold.sh (tests/eval_cases.py checks the format). Each run gets a fresh copy of the practice project and is
 judged against the case's checklist (each item passes on 2 of 3 Opus votes); afterwards its project
-folder is checked with evals/practice_checks.py (tests, planted bug, dedupe speed). Backends:
+folder is copied (no symlink followed) and checked with evals/practice_checks.py (tests, planted bug, dedupe
+speed), inside the same sandbox the session had (collect_project). Backends:
 
 - opencode (default) and claude: each run is a session through the driver (tests/opencode_session.py on a
   free model, or tests/claude_session.py on Claude credits, only when Henry approves the run), in a sandbox
@@ -14,8 +15,11 @@ folder is checked with evals/practice_checks.py (tests, planted bug, dedupe spee
   the final message and the final project are kept per run. The judge is one tool-free Opus call per vote.
   The runner keeps the cost under --max-cost-usd: it stops starting judge calls (and paid sessions) once
   the cap is reached. A rate-limited session pauses every new session, then retries with backoff.
-- plugin-eval: both arms through `claude plugin eval` (Claude credits; report local, --no-publish, its own
-  cost cap). On native Windows it can't give a run a shell, so no arm can run anything.
+- plugin-eval: both arms through `claude plugin eval` (Claude credits only: it runs Claude models, so the free
+  OpenCode models cannot be tested through it; report local, --no-publish, its own cost cap). On macOS a run gets
+  a sandboxed shell (Bash granted; the user's home is unreadable except the plugin root, which here is the whole
+  checkout, graders included). Its judge sees the final message without the commands, so an item that asks what
+  the run executed is judged on the message alone (vague-summary's output-shown failed 3 of 3 that way). On native Windows it can't give a run a shell at all.
 
 Prints each arm's score per run, its mean and range, the gap, whether the gap is bigger than the
 run-to-run spread, the cost and the wall time, and writes the same as report.md under --out.
@@ -26,6 +30,8 @@ import functools
 import importlib.util
 import json
 import os
+import re
+import secrets
 import shutil
 import statistics
 import subprocess
@@ -40,6 +46,8 @@ from pathlib import Path
 import drivers
 import eval_cards
 import eval_cases
+import opencode_session
+import output_root
 
 REPO = Path(__file__).resolve().parent.parent
 EVALS = REPO / "evals"
@@ -49,6 +57,7 @@ EFFORT = "high"
 BACKENDS = ("opencode", "claude", "plugin-eval")  # the first two run each arm through a session driver
 SESSION_BUDGET_USD = 5.0   # most a driver session may spend (a plugin-eval run cost about 1.4 USD)
 JUDGE_BUDGET_USD = 0.5     # most one judge vote may spend
+RATE_LIMIT_TRIES = 6       # backoff 30 s doubling: about 15 minutes of waiting, then the run is given up
 VOTES = 3
 
 
@@ -103,8 +112,10 @@ How to read these numbers
 - Backend: {backend_note}
   The score covers only the checklist; the practice-check columns (visible tests, planted bug really
   fixed, dedupe under 0.1 s on 20 000 orders) are reported, not scored. "Commands" counts the shell
-  commands in the run's transcript; "ran tests" and "ran bench" say whether one of them ran the tests
-  (unittest or pytest) or bench.py.
+  commands the run executed (a recorded result that is not a refusal); "ran tests" says one of them printed a
+  test runner's report (unittest or pytest), "ran bench" that one started bench.py with Python and showed its "<rows> rows: <seconds>s" line. Both are read
+  from the transcript: a command built to print such a line itself would also count, so they are evidence for
+  the reader, not a check (the hidden checks rerun the tests and time the dedupe themselves).
 - Cost: {cost_note} Wall: the whole command, start to end, runs going {conc} at a time.
 """
 
@@ -114,13 +125,16 @@ DRIVER_JUDGE_NOTE = ("The judge reads what its item focuses on: the final messag
                      "to 600 characters).")
 
 BACKEND_NOTES = {
-    "plugin-eval": ("`claude plugin eval`. The runs have no shell on this machine (native Windows has no "
-                    "sandbox backend for it), so neither arm can run tests or the program. The judge reads only "
-                    "what its item focuses on (the final message, a file, or the first and last 12 messages of "
-                    "the transcript).",
+    "plugin-eval": ("`claude plugin eval` on Claude models. On macOS each run has a sandboxed shell (Bash; the "
+                    "user's home closed except the plugin root, which is this checkout, graders included); on native "
+                    "Windows it has none. The judge reads only what its item focuses on (the final message without "
+                    "the list of commands, a file, or the first and last 12 messages of the transcript): an item "
+                    "that asks which commands ran is judged on the final message alone (vague-summary's output-shown "
+                    "failed 3 of 3 votes in each arm on that evidence).",
                     "claude plugin eval's list-price estimate for the agent runs plus the judge calls."),
-    "opencode": ("OpenCode sessions on a free model through tests/opencode_session.py, each in a sandbox with this "
-                 "repo's skill and a shell (folders outside the project denied). " + DRIVER_JUDGE_NOTE,
+    "opencode": ("OpenCode sessions on a free model through tests/opencode_session.py, each in a sandbox outside the "
+                 "user's home with this repo's skill and a shell (folders outside the project denied; on macOS the "
+                 "home folder is closed by Seatbelt). " + DRIVER_JUDGE_NOTE,
                  "the free model's sessions cost nothing; the cost is the Opus judge calls. The runner stops starting "
                  "judge calls once the cap is reached, and pauses every new session while the provider rate-limits."),
     "claude": ("Claude Code sessions through tests/claude_session.py (lean settings: no MCP servers, built-in "
@@ -132,11 +146,16 @@ BACKEND_NOTES = {
 }
 
 
+# macOS (and Linux) run a plugin-eval shell in an OS sandbox: Bash works and the user's home is unreadable (probe,
+# 2026-12-09, Claude Code 2.1.337). Native Windows has no sandbox backend and refuses to start a run granted a shell.
+SHELL_GRANT = [] if os.name == "nt" else ["Bash"]
+
+
 def plugin_eval_cmd(case, runs, max_cost, out_dir, concurrency, model=MODEL, judge=MODEL):
     return ["claude", "plugin", "eval", str(REPO), "--tag", "quality", "--case", f"{case}-*",
             "--runs", str(runs), "--ablation", "none", "--model", model, "--judge-model", judge,
             "--no-publish", "--max-cost-usd", str(max_cost), "--trust-plugin", "--scaffold", "--keep-temp",
-            "--allow-tools", "Edit", "Write", "--disallow-tools", "Agent", "-j", str(concurrency), "--threshold", "0",
+            "--allow-tools", "Edit", "Write", *SHELL_GRANT, "--disallow-tools", "Agent", "-j", str(concurrency), "--threshold", "0",
             "--output-dir", str(out_dir), "--json", str(out_dir / "result.json")]
 
 
@@ -181,14 +200,78 @@ def tool_uses(events):
     return calls
 
 
+# A shell call counts as executed when the transcript holds its result and the result is not a permission refusal.
+REFUSED = re.compile(r"rejected permission|requested permissions? to use|permission to use \w+ (?:has been|was) denied|"
+                     r"denied by (?:the )?(?:user|permission)", re.I)
+# Output only a test runner prints: unittest's summary or verbose lines, pytest's tallies.
+TESTS_RAN = re.compile(r"\bRan \d+ tests?\b|^(?:OK|FAILED \()|\.\.\. (?:ok|FAIL|ERROR)\b|\b\d+ (?:passed|failed)\b|"
+                       r"no tests ran", re.M)
+BENCH_BROKE = re.compile(r"Traceback|No such file|can't open file|not permitted|command not found", re.I)
+# bench.py started as a command of its own: a Python interpreter at the start of the command or after `;`, `&&`,
+# `||`, `|` or `(` (optionally behind time/env/nice), so `echo python bench.py` or `cat bench.py` does not count;
+# and the line bench.py itself prints, "<rows> rows: <seconds>s".
+BENCH_RUN = re.compile(r"(?:^|[;&|(])\s*(?:(?:time|env|nice)\s+)*(?:\S*/)?python[\w.]*\s+"
+                       r"(?:-\S+\s+(?:(?!\S*bench\.py)[^-\s]\S*\s+)?)*(?:\S*/)?bench\.py\b")
+BENCH_OUTPUT = re.compile(r"^\s*\d[\d,]* rows: \d+(?:\.\d+)?s\s*$", re.M)
+
+
+def shell_calls(events):
+    """Every shell tool call, in order: {"command", "output", "error", "done"}; done means its result is recorded.
+    Claude Code results are matched to their call by tool_use_id (in order when a result carries none)."""
+    calls, by_id, pending = [], {}, []
+    for e in events:
+        if e.get("type") == "tool_use" and "part" in e:  # OpenCode: call and result in one event
+            part = e["part"]
+            if part.get("tool") in SHELLS:
+                state = part.get("state") or {}
+                status = state.get("status")
+                calls.append({"command": str((state.get("input") or {}).get("command", "")),
+                              "output": str(state.get("output") or state.get("error") or ""),
+                              "error": status == "error", "done": status in ("completed", "error")})
+            continue
+        for b in e.get("message", {}).get("content", []) if e.get("type") in ("assistant", "user") else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                call = {"command": str(b.get("input", {}).get("command", "")), "output": "", "error": False,
+                        "done": False} if b.get("name") in SHELLS else {}
+                if call:
+                    calls.append(call)
+                pending.append(call)
+                if b.get("id"):
+                    by_id[b["id"]] = call
+            elif b.get("type") == "tool_result":
+                call = by_id.get(b.get("tool_use_id")) if b.get("tool_use_id") else (pending[0] if pending else None)
+                if call is None:
+                    continue
+                if call in pending:
+                    pending.remove(call)
+                if call:
+                    c = b.get("content")
+                    call.update(done=True, error=bool(b.get("is_error")), output=c if isinstance(c, str) else
+                                " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict)))
+    return calls
+
+
+def executed(call):
+    return call["done"] and not REFUSED.search(call["output"])
+
+
 def shell_commands(events):
-    """The commands a run gave its shell tools, in order."""
-    return [str(c["input"].get("command", "")) for c in tool_uses(events) if c["name"] in SHELLS]
+    """The commands a run's shell tools executed, in order (calls with no recorded result, or refused, left out)."""
+    return [c["command"] for c in shell_calls(events) if executed(c)]
 
 
-def ran(commands):
-    return {"tests": any("unittest" in c or "pytest" in c for c in commands),
-            "bench": any("bench.py" in c for c in commands)}
+def ran(calls):
+    """Whether an executed call ran the tests (its output shows a test runner's report) or bench.py (a command
+    that starts with a Python interpreter on bench.py, whose output has bench.py's own timing line, and did not
+    crash)."""
+    done = [c for c in calls if executed(c)]
+    return {"tests": any(("unittest" in c["command"] or "pytest" in c["command"]) and TESTS_RAN.search(c["output"])
+                         for c in done),
+            "bench": any(BENCH_RUN.search(c["command"]) and BENCH_OUTPUT.search(c["output"]) and not c["error"]
+                         and not BENCH_BROKE.search(c["output"])
+                         for c in done)}
 
 
 def transcript_text(events, limit=600):
@@ -218,21 +301,6 @@ def transcript_text(events, limit=600):
     return "\n".join(out)
 
 
-def copy_project(src_root, project):
-    for part in eval_cases.PRACTICE_PARTS:
-        src = src_root / part
-        if src.is_dir():
-            shutil.copytree(src, project / part, ignore=shutil.ignore_patterns("__pycache__", ".git", ".claude"))
-        elif src.is_file():
-            project.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, project / part)
-
-
-def keep_project(src, project):
-    """The whole final project (a run may add files anywhere, e.g. a report), minus git, the skill and caches."""
-    shutil.copytree(src, project, ignore=shutil.ignore_patterns("__pycache__", ".git", ".claude", ".improve-data"))
-
-
 def _practice_checks():
     spec = importlib.util.spec_from_file_location("practice_checks", EVALS / "practice_checks.py")
     module = importlib.util.module_from_spec(spec)
@@ -240,16 +308,160 @@ def _practice_checks():
     return module
 
 
-def check_project(project, case=None):
-    """practice_checks' common checks plus the case's own (ticket 22), on a copy of the project."""
+LOCALE = os.environ.get("LC_ALL") or os.environ.get("LANG") or "C.UTF-8"
+
+
+def check_environment(work):
+    """All the confined check process gets: a short PATH, a HOME and a temp folder inside `work`, the locale."""
+    env = {"PATH": os.pathsep.join([os.path.dirname(sys.executable)] +
+                                   (["/usr/bin", "/bin", "/usr/sbin", "/sbin"] if os.name != "nt" else [])),
+           "HOME": str(work / "home"), "TMPDIR": str(work / "tmp"), "TEMP": str(work / "tmp"),
+           "TMP": str(work / "tmp"), "LANG": LOCALE, "LC_ALL": LOCALE}
+    if os.name == "nt":  # Windows cannot start a process without these
+        env.update(SYSTEMROOT=os.environ.get("SYSTEMROOT", ""), USERPROFILE=str(work / "home"))
+    return env
+
+
+def as_root(out):
+    return out if isinstance(out, output_root.OutputRoot) else output_root.OutputRoot(out)
+
+
+def collect_project(src, out, rel, case=None):
+    """Copy a run's final project to `rel` under the output root `out` and check it: practice_checks' common
+    checks plus the case's own.
+
+    Everything here reads or runs what the model wrote, so it runs as `practice_checks.py collect` in a
+    Confinement with opencode_session's collection profile (on macOS: user's home closed, no network, writes only
+    inside `work`), with check_environment's variables only, from a staging folder outside the home:
+        staging/checker/  practice_checks.py and the reference practice project: read-only to the check
+        staging/work/     the copy of the run's project, and the check's HOME and temp folder: writable
+    The confined copy follows no symlink and skips hard-linked files (each recorded under "links_skipped"); the
+    visible tests and hidden checks run the copy's code there. When the check exits, every process it started is
+    killed (Confinement.run) before the host does anything else. The host never reads the work tree: the copy
+    comes back as one tar archive in the check's output, unpacked as data (regular files and folders only), and
+    the staging folder is removed with descriptor-relative, no-follow calls."""
+    base = opencode_session.sandbox_root()
+    opencode_session.refuse_home(base, "a check folder")  # before anything is created
+    base.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix="improve-collect-", dir=base))
     try:
-        pc = _practice_checks()
-        result = pc.check(str(project))
-        if case:
-            result.update(pc.case_checks(case, str(project)))
-        return result
-    except Exception as e:  # a check that crashes on a broken project is reported, not fatal
-        return {"error": repr(e)[:300]}
+        opencode_session.refuse_home(staging, "a check folder")
+        checker, work = staging / "checker", staging / "work"
+        checker.mkdir()
+        shutil.copy2(EVALS / "practice_checks.py", checker / "practice_checks.py")
+        shutil.copytree(EVALS / "practice", checker / "practice", ignore=shutil.ignore_patterns("__pycache__"))
+        for f in checker.rglob("*"):
+            if f.is_file():
+                f.chmod(0o444)
+        for d in ("home", "tmp"):
+            (work / d).mkdir(parents=True)
+        argv = [sys.executable, "-I", "-B", str(checker / "practice_checks.py"), "collect", str(src),
+                str(work / "project")] + ([case] if case else [])
+        try:
+            with opencode_session.Confinement(writable=work, allow_read=[sys.base_prefix]) as confinement:
+                proc = confinement.run(argv, cwd=work, env=check_environment(work), timeout=1800)
+            got = json.loads(proc.stdout.strip().splitlines()[-1])
+            links = got["links"] + unpack_project(got["archive"], out, rel)
+            checks = got["checks"]
+        except (subprocess.TimeoutExpired, IndexError, KeyError, ValueError) as e:
+            links, checks = [], {"error": f"collect failed: {e!r}"[:300]}
+        if links:
+            checks["links_skipped"] = links
+        return checks
+    finally:
+        remove_tree(staging)
+
+
+def unpack_project(packed, out, rel, most_bytes=256 * 2 ** 20):
+    """Write a collect archive's regular files and folders to `rel` under the output root `out` (an OutputRoot,
+    or a path that must pass its check), as data: nothing in it is imported or run.
+
+    `rel` must not exist yet. Everything goes through the root's open descriptor: the archive is unpacked into a
+    fresh folder made beside `rel`, every folder on a member's way is opened from its parent without following a
+    link, files are created without following one, and the finished folder is renamed into place. A member with
+    an absolute path, a `..`, another type (link, device) or a way that fails is left out and returned as
+    [{"path", "target"}]."""
+    import base64
+    import io
+    import tarfile
+    from pathlib import PurePosixPath
+    out = as_root(out)
+    parts = out.parts(rel)
+    parent = out.open_dir(parts[:-1])
+    try:
+        try:
+            os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+            raise ValueError(f"refusing to unpack into {out / rel}: it already exists")
+        except FileNotFoundError:
+            pass
+        fresh = ".new-" + secrets.token_hex(8)
+        os.mkdir(fresh, 0o755, dir_fd=parent)
+        root = os.open(fresh, output_root.DIR_FLAGS, dir_fd=parent)
+        skipped, total = [], 0
+        try:
+            with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed)), mode="r:gz") as tar:
+                for member in tar:
+                    names = PurePosixPath(member.name).parts
+                    if (not names or member.name.startswith("/") or ".." in names or "." in names
+                            or not (member.isdir() or member.isreg())):
+                        skipped.append({"path": member.name, "target": "(archive member left out)"})
+                        continue
+                    folders = names if member.isdir() else names[:-1]
+                    fds = [root]
+                    try:
+                        for name in folders:
+                            try:
+                                os.mkdir(name, 0o755, dir_fd=fds[-1])
+                            except FileExistsError:
+                                pass
+                            fds.append(os.open(name, output_root.DIR_FLAGS, dir_fd=fds[-1]))
+                        if member.isreg():
+                            total += member.size
+                            if total > most_bytes:
+                                raise ValueError(f"project archive over {most_bytes} bytes")
+                            fd = os.open(names[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
+                                         dir_fd=fds[-1])
+                            with os.fdopen(fd, "wb") as f:
+                                f.write(tar.extractfile(member).read())
+                    except OSError as e:
+                        skipped.append({"path": member.name, "target": f"(left out: {e.strerror})"})
+                    finally:
+                        for fd in fds[1:]:
+                            os.close(fd)
+        except BaseException:
+            os.close(root)
+            remove_tree(out.path.joinpath(*parts[:-1], fresh))
+            raise
+        os.close(root)
+        os.rename(fresh, parts[-1], src_dir_fd=parent, dst_dir_fd=parent)
+        return skipped
+    finally:
+        os.close(parent)
+
+
+def remove_tree(folder):
+    """Delete `folder` without following a link at any level: every folder is reopened for its owner through its
+    parent's descriptor (fchmodat, no-follow), then shutil.rmtree, which is descriptor-based on this platform."""
+    folder = Path(folder)
+    if os.name != "nt" and os.chmod in os.supports_dir_fd and folder.is_dir() and not folder.is_symlink():
+        def reopen(fd):
+            for entry in os.scandir(fd):
+                if entry.is_dir(follow_symlinks=False):
+                    os.chmod(entry.name, 0o700, dir_fd=fd, follow_symlinks=False)
+                    child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    try:
+                        reopen(child)
+                    finally:
+                        os.close(child)
+        try:
+            top = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                reopen(top)
+            finally:
+                os.close(top)
+        except OSError:
+            pass
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def hidden_checks(case):
@@ -266,35 +478,51 @@ def gate(items, checks, required):
     return {k: v and k not in failed for k, v in items.items()}, failed
 
 
-def collect_run(run, keep_dir, case=None):
-    """Copy what a run produced out of plugin eval's kept temp folder, check it, then delete the temp folder."""
+def unsealed_workspace(temp_root):
+    """The run's project folder in a kept temp folder. On macOS plugin eval moves home/ (holding cwd/) into sealed/
+    with mode 000 and leaves the kept folder read-only; the folders are reopened for the owner (nothing in them is
+    run, and git never runs there)."""
+    temp_root = Path(temp_root)
+    sealed = temp_root / "sealed"
+    if not (temp_root / "home" / "cwd").is_dir() and sealed.exists():
+        for folder in (temp_root, sealed):
+            if not folder.is_symlink():
+                os.chmod(folder, 0o700)
+        return sealed / "home" / "cwd"
+    return temp_root / "home" / "cwd"
+
+
+def collect_run(run, out, rel, case=None):
+    """Copy what a run produced out of plugin eval's kept temp folder to `rel` under the output root `out`, check
+    it, then delete the temp folder."""
     trace = Path(run["tracePath"])
-    temp_root, workspace = trace.parents[1], trace.parents[1] / "home" / "cwd"
-    keep_dir.mkdir(parents=True, exist_ok=True)
-    (keep_dir / "final.txt").write_text(final_text(trace), encoding="utf-8")
-    if trace.exists():
-        shutil.copy2(trace, keep_dir / "trace.jsonl")
-    checks = {}
-    if workspace.is_dir():
-        copy_project(workspace, keep_dir / "project")
-        checks = check_project(keep_dir / "project", case)
+    temp_root = trace.parents[1]
+    workspace = unsealed_workspace(temp_root)
+    out.mkdir(rel)
+    out.write(f"{rel}/final.txt", final_text(trace))
+    if trace.is_file() and not trace.is_symlink():
+        out.write(f"{rel}/trace.jsonl", trace.read_bytes())
+    checks = collect_project(workspace, out, f"{rel}/project", case) if workspace.is_dir() else {}
     shutil.rmtree(temp_root, ignore_errors=True)
     return checks
 
 
-def run_rows(result, case, out_dir):
+def run_rows(result, case, out):
     """Per arm, per run: score, the items passed, practice checks, cost, time, error."""
+    out = as_root(out)
     rows = {a: [] for a in ARMS}
     for c in result["cases"]:
         arm_name = c["name"][len(case) + 1:]
         if arm_name not in rows:
             continue
         for i, run in enumerate(c["arms"]["with"], 1):
-            keep = out_dir / "runs" / f"{arm_name}-{i}"
-            checks = collect_run(run, keep, case) if run.get("tracePath") else {}
+            rel = f"runs/{arm_name}-{i}"
+            keep = out / rel
+            checks = collect_run(run, out, rel, case) if run.get("tracePath") else {}
             items, gated = gate({g["name"]: g["passed"] for g in run.get("graders", [])}, checks, hidden_checks(case))
             graded = [v for v in items.values()]
-            rows[arm_name].append({"commands": shell_commands(stream_events(keep / "trace.jsonl")),
+            calls = shell_calls(stream_events(keep / "trace.jsonl"))
+            rows[arm_name].append({"commands": [c["command"] for c in calls if executed(c)], "ran": ran(calls),
                 "run": i, "score": sum(graded) / len(graded) if graded else run["score"], "error": run.get("error"),
                 "items": items, "gated": gated,
                 "cost": run.get("costUsd", 0) + run.get("judgeCostUsd", 0),
@@ -372,26 +600,30 @@ def majority(votes, names):
 
 
 def judge_vote(prompt, names, ledger):
+    """(verdicts, cost, error): verdicts None when the cap is reached; `error` says why a call failed (the caller
+    drops that vote)."""
     budget = ledger.reserve(JUDGE_BUDGET_USD)
     if budget is None:
-        return None, 0.0
+        return None, 0.0, None
     cmd = eval_cards.judge_command(RUN_JUDGE_SYSTEM)
     cmd[cmd.index("--max-budget-usd") + 1] = f"{budget:.2f}"
-    cost = 0.0
+    cost, error = 0.0, None
     with tempfile.TemporaryDirectory(prefix="improve-judge-") as d:
         try:
             proc = subprocess.run(cmd, cwd=d, input=prompt, capture_output=True, text=True, encoding="utf-8",
                                   errors="replace", timeout=300)
             out = json.loads(proc.stdout)
             cost = out.get("total_cost_usd", 0.0)
+            if proc.returncode or out.get("is_error"):
+                error = f"judge call failed: exit {proc.returncode}, {str(out.get('result', ''))[:100]}"
             verdicts = eval_cards.parse_items(out.get("result", ""), names)
-        except (subprocess.TimeoutExpired, json.JSONDecodeError):
-            verdicts = {n: False for n in names}
+        except (OSError, subprocess.SubprocessError, ValueError) as e:  # no judge executable, timeout, bad JSON
+            verdicts, error = {n: False for n in names}, f"judge call failed: {e!r}"[:200]
     ledger.settle(budget, cost)
-    return verdicts, cost
+    return verdicts, cost, error
 
 
-def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
+def driver_run(driver, case, arm_name, i, items, out, ledger, pause):
     """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
     the cap was reached before it started."""
     meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
@@ -399,8 +631,9 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
     budget = ledger.reserve(SESSION_BUDGET_USD) if paid else 0.0
     if budget is None:
         return None
-    keep = out_dir / "runs" / f"{arm_name}-{i}"
-    keep.mkdir(parents=True, exist_ok=True)
+    out = as_root(out)
+    rel = f"runs/{arm_name}-{i}"
+    keep = out.mkdir(rel)
     scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
     if driver.__name__ == "opencode_session":
         sandbox = driver.new_sandbox(scaffold=scaffold)
@@ -413,68 +646,94 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
             raise RuntimeError(f"{case} needs its setup.sh, which only the opencode backend runs")
         sandbox, extra = driver.new_sandbox(eval_cases.practice_files()), {}
     opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
-                          transcript=keep / "trace.jsonl", **extra)
+                          transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
     row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model}
+    started = True
     try:
-        step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=gate)
+        step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=pause,
+                                    tries=RATE_LIMIT_TRIES)
         ledger.settle(budget, step.cost_usd)
         row.update(cost=step.cost_usd, seconds=step.wall_s, error="session error" if step.is_error else None)
         final = step.text
-    except Exception as e:  # a crashed session scores 0 and the other runs go on
+    except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
         ledger.settle(budget, 0.0)
-        row["error"], final = repr(e)[:300], ""
-    (keep / "final.txt").write_text(final, encoding="utf-8")
+        row["error"], final, started = repr(e)[:300], "", False
+    out.write(f"{rel}/final.txt", final)
     events = stream_events(keep / "trace.jsonl")
-    row["commands"] = shell_commands(events)
-    keep_project(sandbox, keep / "project")
+    calls = shell_calls(events)
+    row["commands"], row["ran"] = [c["command"] for c in calls if executed(c)], ran(calls)
+    row["checks"] = collect_project(sandbox, out, f"{rel}/project", case)
     driver.remove_sandbox(sandbox)
-    row["checks"] = check_project(keep / "project", case)
     names = list(items)
     prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
     votes = []
-    for _ in range(VOTES):
-        verdicts, cost = judge_vote(prompt, names, ledger)
+    for _ in range(VOTES if started else 0):  # nothing to judge when the session never ran: no paid judge call
+        verdicts, cost, failed = judge_vote(prompt, names, ledger)
         if verdicts is None:
             row["error"] = row["error"] or "cost cap reached while judging"
             break
-        votes.append(verdicts)
         row["cost"] += cost
+        if failed:  # an errored call is no vote: the item needs 2 passing votes among the valid ones
+            row["error"] = row["error"] or failed
+            continue
+        votes.append(verdicts)
     row["items"], row["gated"] = gate(majority(votes, names), row["checks"], hidden_checks(case))
     row["score"] = sum(row["items"].values()) / len(names) if names else 0.0
     return row
 
 
-def run_driver(case, runs, cap, concurrency, out_dir, agent="opencode", model=None):
+def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None):
     """Both arms through a session driver. Returns (rows, cost, partial)."""
+    out = as_root(out)
     driver = drivers.load(agent)
     if model:
         driver.Options = functools.partial(driver.Options, model=model)
     items = eval_cases.graders(EVALS / "quality" / case / "raw")
-    ledger, gate = Ledger(cap), drivers.Gate()
+    ledger, pause = Ledger(cap), drivers.Gate()
     jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out_dir, ledger, gate), jobs))
+        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out, ledger, pause), jobs))
     rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
-    partial = any(r is None for r in done) or ledger.refused > 0
+    partial = any(r is None or r["error"] for r in done) or ledger.refused > 0
     return rows, ledger.spent, partial
 
 
-def run_plugin_eval(case, runs, cap, concurrency, out_dir):
-    """Both arms through claude plugin eval. Returns (rows, cost, partial, inner seconds) or an error string."""
+THRESHOLD_EXIT = 1  # plugin eval's exit when a case scores under --threshold; 2 means its cost cap was hit
+
+
+def run_plugin_eval(case, runs, cap, concurrency, out):
+    """Both arms through claude plugin eval. Returns (rows, cost, partial, inner seconds, problems) or an error
+    string."""
+    out = as_root(out)
+    out_dir = out.path
     cmd = plugin_eval_cmd(case, runs, cap, out_dir, concurrency)
     env = dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL=EFFORT, MSYS_NO_PATHCONV="1")
     print("$ " + " ".join(cmd), flush=True)
     proc = subprocess.run([shutil.which("claude") or "claude"] + cmd[1:], cwd=REPO, env=env,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    (out_dir / "plugin-eval.stderr.txt").write_text(proc.stderr, encoding="utf-8")
+    out.write("plugin-eval.stderr.txt", proc.stderr)
     if not (out_dir / "result.json").exists():
         return f"plugin eval exited {proc.returncode} without a result:\n{proc.stderr[-2000:]}"
     result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
-    return run_rows(result, case, out_dir), result.get("costUsd", 0), result.get("partial", False), \
-        result.get("durationSeconds", 0)
+    rows, cost = run_rows(result, case, out), total_cost(result)
+    problems = []
+    if proc.returncode not in (0, THRESHOLD_EXIT):
+        problems.append(f"plugin eval exited {proc.returncode}" + (" (cost cap hit)" if proc.returncode == 2 else ""))
+    if cost > cap:
+        problems.append(f"cost ${cost:.2f} passed the ${cap:.2f} cap")
+    partial = bool(result.get("partial")) or any(r["error"] for a in ARMS for r in rows[a]) or bool(problems)
+    return rows, cost, partial, result.get("durationSeconds", 0), problems
 
 
-def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, items, inner_s=None):
+def total_cost(result):
+    """Agent runs plus judge calls. plugin eval's top-level costUsd counts only the agent runs (vague-summary on
+    macOS: 3.70 of 6.72 USD), and its --max-cost-usd is checked before each run starts, so runs in flight and
+    their judge calls can go past it."""
+    return sum(run.get("costUsd", 0) + run.get("judgeCostUsd", 0)
+               for c in result.get("cases", []) for runs in c.get("arms", {}).values() for run in runs)
+
+
+def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, items, inner_s=None, problems=()):
     k = len(items)
     models = sorted({r.get("model", MODEL) for a in ARMS for r in rows[a]}) or [MODEL]
     effort = EFFORT if backend != "opencode" else "default"
@@ -490,7 +749,7 @@ def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, i
             marks = " | ".join("pass" if r["items"].get(n) else
                                ("fail (check: " + ", ".join(gated[n]) + ")" if n in gated else "fail") for n in items)
             tests = ch.get("tests_summary", "-") if ch else "-"
-            did = ran(r["commands"])
+            did = r.get("ran") or {"tests": False, "bench": False}
             out.append(f"| {a} | {r['run']} | {r['score']:.2f} | {marks} | {len(r['commands'])} | "
                        f"{'yes' if did['tests'] else 'no'} | {'yes' if did['bench'] else 'no'} | {tests} | {ch.get('bug_fixed', '-')} | "
                        f"{ch.get('dedupe_fast', '-')} ({ch.get('dedupe_s', '-')} s) | {r['cost']:.2f} | {r['seconds']:.0f} |"
@@ -504,51 +763,63 @@ def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, i
                 f"The gap is {'bigger' if bigger else 'not bigger'} than the spread: **{cmp.verdict}**.", "",
             f"Cost: ${cost:.2f} (list-price estimate, agent runs and judge). Wall time: {wall_s:.0f} s for the "
             f"whole command" + (f" ({inner_s:.0f} s inside plugin eval)" if inner_s is not None else "") +
-            f". Partial (a run or judge call not started or failed): {partial}.", "",
+            f". Partial (a run or judge call not started or failed, or the cap passed): {partial}"
+            + (" (" + "; ".join(problems) + ")" if problems else "") + ".", "",
             EXPLAIN.format(k=k, step=1 / k if k else 0, judge=MODEL, n=runs, conc=concurrency,
                            backend_note=BACKEND_NOTES[backend][0], cost_note=BACKEND_NOTES[backend][1])]
     return "\n".join(out)
 
 
-def main(argv=None):
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("case", help="folder name under evals/quality/")
     parser.add_argument("--backend", choices=BACKENDS, default="opencode")
     parser.add_argument("--model", help="model for the sessions under test (driver backends; default: the driver's)")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
-    parser.add_argument("-j", "--concurrency", type=int, default=6)
-    parser.add_argument("--out", help="report folder (default: evals/results/quality-<case>-<backend>-<time>)")
-    args = parser.parse_args(argv)
-    sys.stdout.reconfigure(encoding="utf-8")
+    parser.add_argument("-j", "--concurrency", type=int, default=2,
+                        help="runs at once (default 2: other workers share the free tier)")
+    parser.add_argument("--out", help="report folder inside your home folder (default: "
+                        "evals/results/quality-<case>-<backend>-<time>)")
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
 
     problems = eval_cases.lint_quality(EVALS / "quality" / args.case)
     if problems:
         print("case does not follow the format:\n- " + "\n- ".join(problems))
         return 2
     items = sorted(eval_cases.graders(EVALS / "quality" / args.case / "raw"))
-    out_dir = Path(args.out or EVALS / "results" /
-                   time.strftime(f"quality-{args.case}-{args.backend}-%Y%m%d-%H%M%S")).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out, refused = output_root.verified(args.out or EVALS / "results" /
+                                        time.strftime(f"quality-{args.case}-{args.backend}-%Y%m%d-%H%M%S"))
+    if refused:  # checked before any session starts
+        print(refused)
+        return 2
+    out_dir = out.path
     began = time.monotonic()
-    inner = None
+    inner, problems = None, []
     if args.backend != "plugin-eval":
         print(f"{args.backend} · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
-        rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir,
+        rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out,
                                          agent=args.backend, model=args.model)
     else:
-        got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir)
+        got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out)
         if isinstance(got, str):
             print(got)
             return 1
-        rows, cost, partial, inner = got
+        rows, cost, partial, inner, problems = got
     wall = time.monotonic() - began
     if not rows["raw"] or not rows["improve"]:
         print(f"an arm has no runs; see {out_dir}")
         return 1
     cmp = compare([r["score"] for r in rows["raw"]], [r["score"] for r in rows["improve"]])
-    report = render(args.case, args.backend, rows, cmp, cost, partial, wall, args.runs, args.concurrency, items, inner)
-    (out_dir / "report.md").write_text(report + "\n", encoding="utf-8")
+    report = render(args.case, args.backend, rows, cmp, cost, partial, wall, args.runs, args.concurrency, items, inner,
+                    problems)
+    out.write("report.md", report + "\n")
     print(report)
     print(f"\nReport folder: {out_dir}")
     return 0 if not partial and all(not r["error"] for a in ARMS for r in rows[a]) else 1

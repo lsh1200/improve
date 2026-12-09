@@ -38,7 +38,7 @@ DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep",
                          "PowerShell(python *)", "PowerShell(git *)"]
 
 
-# Lean session flags (they halve the tokens per card): per-machine text
+# Lean session flags (measured: about half the tokens per card): per-machine text
 # moves out of the system prompt so fresh sessions share a cached prefix, no MCP servers, and only the built-in
 # tools a card or a practice run uses.
 LEAN_ARGS = ["--exclude-dynamic-system-prompt-sections", "--strict-mcp-config",
@@ -54,7 +54,7 @@ class Options:
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     lean: bool = True       # False: the full configuration, for numbers that must describe real use
     plugin_dirs: list = field(default_factory=list)   # e.g. pstack's folder; user plugins are off otherwise
-    transcript: object = None  # a file path: each turn's raw stream-json output is written there
+    transcript: object = None  # a file path or a callable taking the text: each turn's raw stream-json output
 
 
 @dataclass
@@ -116,7 +116,7 @@ def new_sandbox(files=None, parent=None):
     for rel, content in (files or {}).items():
         target = sandbox / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content.encode("utf-8"))  # LF on every OS; write_text has no newline= before 3.10
+        target.write_bytes(content.encode("utf-8"))
     (sandbox / ".improve-data").mkdir()
     # Commit the starting files so a run can show its diff as proof.
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
@@ -197,7 +197,9 @@ def _run(message, sandbox, options, resume=None):
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
-    if options.transcript:
+    if callable(options.transcript):  # a runner's writer (eval_quality writes through its output root)
+        options.transcript(proc.stdout)
+    elif options.transcript:
         Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
     try:
         parsed = parse_stream(proc.stdout.splitlines())

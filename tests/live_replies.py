@@ -22,6 +22,7 @@ from pathlib import Path
 
 import claude_session as cs
 import drivers
+import output_root
 
 HERE = Path(__file__).resolve().parent
 
@@ -249,7 +250,7 @@ CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_num
                                      case_pstack_present, case_pstack_absent, case_send_yourself]}
 
 
-def run_case(name, out_dir):
+def run_case(name, out, run_rel):
     c = Case(name)
     c.sandbox = cs.new_sandbox(PROJECT)
     # The skill digest covers only improve's own folder, so an extra project skill is safe to add.
@@ -257,28 +258,32 @@ def run_case(name, out_dir):
         CASES[name](c)
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
         c.expect("case completed", False, repr(e))
-    case_dir = out_dir / name
-    case_dir.mkdir(parents=True, exist_ok=True)
+    case_dir = f"{run_rel}/{name}"
     for i, (label, card, passed, report) in enumerate(c.cards, 1):
-        (case_dir / f"card-{i}.txt").write_text(card, encoding="utf-8")
-        (case_dir / f"card-{i}.check.txt").write_text(report + "\n", encoding="utf-8")
-    (case_dir / "steps.json").write_text(json.dumps([
+        out.write(f"{case_dir}/card-{i}.txt", card)
+        out.write(f"{case_dir}/card-{i}.check.txt", report + "\n")
+    out.write(f"{case_dir}/steps.json", json.dumps([
         {"message": s.message, "text": s.text, "session_id": s.session_id, "wall_s": round(s.wall_s, 1),
          "duration_ms": s.duration_ms, "usage": s.usage, "cost_usd": s.cost_usd,
-         "permission_denials": getattr(s, "permission_denials", [])} for s in c.steps], indent=2), encoding="utf-8")
+         "permission_denials": getattr(s, "permission_denials", [])} for s in c.steps], indent=2))
     cs.remove_sandbox(c.sandbox)
     return c
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
     parser.add_argument("--model", help="the driver's model (default: the driver's own default)")
     parser.add_argument("--runs", type=int, default=1)
-    parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "evals" / "results" / "live-replies"))
+    parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "evals" / "results" / "replies"),
+                        help="report folder inside your home folder (default: evals/results/replies)")
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
+    out, refused = output_root.verified(args.out)
+    if refused:  # checked before any session starts
+        print(refused)
+        return 2
     global cs
     cs = drivers.load(args.agent)
     if args.model:  # every Options() the driver makes for a case gets this model
@@ -288,10 +293,11 @@ def main():
     print(f"{args.agent} · model {opts.model} · effort {opts.effort} · cap ${opts.max_budget_usd}/step · cases {', '.join(names)}")
     all_ok = True
     for run in range(1, args.runs + 1):
-        out_dir = Path(args.out) / time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
+        run_rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
+        out_dir = out / run_rel
         began = time.monotonic()
         with ThreadPoolExecutor(max_workers=len(names)) as pool:
-            cases = list(pool.map(lambda n: run_case(n, out_dir), names))
+            cases = list(pool.map(lambda n: run_case(n, out, run_rel), names))
         wall = time.monotonic() - began
         run_ok, cost, cards = True, 0.0, []
         print(f"\n=== run {run} ({out_dir})")
