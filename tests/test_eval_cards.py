@@ -4,7 +4,13 @@ Tickets 17, 18 and 19 accept or reject their work on this table, so a wrong tota
 read off the wrong field would pass a bad skill or fail a good one.
 """
 
+import io
+import os
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import eval_cards as ec
 
@@ -93,6 +99,102 @@ class Expectations(unittest.TestCase):
         # without `/improve` and its flags; without it they silently check nothing.
         args = ec.checker_args({"shape": 4}, "/improve !go 帮我修好\nsecond line")
         self.assertEqual(args.prompt, "帮我修好\nsecond line")
+
+
+class FakeDriver:
+    """A driver whose sessions return a fixed card at once; `fail` names cases whose session crashes."""
+
+    class Options:
+        model, effort = "fake", None
+
+    class RateLimited(Exception):
+        pass
+
+    def __init__(self, out=None, fail=()):
+        self.out, self.fail, self.started, self.seen_on_disk = out, set(fail), [], []
+
+    def new_sandbox(self, files):
+        return None
+
+    def remove_sandbox(self, sandbox):
+        pass
+
+    def start(self, message, sandbox, options):
+        if self.out is not None:  # what was already saved when this session began
+            self.seen_on_disk.append(sorted(p.name for p in self.out.glob("*.json")))
+        self.started.append(message)
+        case = next(c for c in CASES if c in message.replace(" ", "-") or CASE_WORDS[c] in message)
+        if case in self.fail:
+            raise RuntimeError("Free usage limit reached")
+        shape = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / case).expect["shape"]
+        text = f"/improve · Shape ({shape}) · runner-up: none · Skill: none\n\nWhy: x"
+        return mock.Mock(text=text, wall_s=1.0, tokens=10, cost_usd=0.0)
+
+
+CASES = ["w-cleanup", "w-strong"]
+CASE_WORDS = {"w-cleanup": "old and clunky", "w-strong": "--top N"}
+
+
+class SavedAsItGoes(unittest.TestCase):
+    """A stop or a rate limit mid-set must not lose the cards that already came back, and a rerun with the same
+    --out runs only what is missing."""
+
+    def setUp(self):
+        results = ec.REPO / "evals" / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        self.out = Path(tempfile.mkdtemp(prefix="test-eval-cards-", dir=results))
+        self.addCleanup(shutil.rmtree, self.out, True)
+
+    def run_main(self, driver, runs=1):
+        with mock.patch.object(ec.drivers, "load", return_value=driver), \
+             mock.patch.object(ec.drivers, "with_backoff", side_effect=lambda d, call, *a, **k: call(*a, **k)), \
+             mock.patch.object(ec, "judge", return_value=({}, 0.0, "")), \
+             mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
+            return ec.main(["--only", *CASES, "--runs", str(runs), "-j", "1", "--out", str(self.out)])
+
+    def test_each_card_is_saved_when_its_session_returns(self):
+        driver = FakeDriver(out=self.out)
+        self.run_main(driver)
+        self.assertEqual(driver.seen_on_disk, [[], ["card-w-cleanup-run1.json"]])
+
+    def test_a_rerun_skips_saved_cards_and_reports_them_all(self):
+        self.run_main(FakeDriver())
+        again = FakeDriver()
+        self.run_main(again)
+        self.assertEqual(again.started, [])
+        report = (self.out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| card-w-cleanup | 1 |", report)
+        self.assertIn("| card-w-strong | 1 |", report)
+
+    def test_a_crashed_session_is_reported_and_run_again(self):
+        self.run_main(FakeDriver(fail={"w-strong"}))
+        self.assertIn("card-w-strong run 1 error", (self.out / "report.md").read_text(encoding="utf-8"))
+        again = FakeDriver()
+        self.run_main(again)
+        self.assertEqual(len(again.started), 1)
+        self.assertIn("--top N", again.started[0])
+
+    def test_a_stop_file_starts_no_new_session_and_a_rerun_finishes_the_set(self):
+        (self.out / "STOP").write_text("", encoding="utf-8")
+        stopped = FakeDriver()
+        self.assertEqual(self.run_main(stopped), 1)
+        self.assertEqual(stopped.started, [])
+        self.assertIn("2 cards not run", (self.out / "report.md").read_text(encoding="utf-8"))
+        (self.out / "STOP").unlink()
+        again = FakeDriver()
+        self.run_main(again)
+        self.assertEqual(len(again.started), 2)
+
+    def test_the_runner_records_its_own_process_id(self):
+        self.run_main(FakeDriver())
+        self.assertEqual((self.out / "runner.pid").read_text(encoding="utf-8").strip(), str(os.getpid()))
+
+    def test_more_runs_later_adds_only_the_new_runs(self):
+        self.run_main(FakeDriver())
+        again = FakeDriver()
+        self.run_main(again, runs=2)
+        self.assertEqual(len(again.started), 2)
+        self.assertIn("| card-w-cleanup | 2 |", (self.out / "report.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

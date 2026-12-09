@@ -11,7 +11,11 @@ retried with backoff), the card through tests/check_card.py with the case's
 expect.json, and the judge items (graders/*.md of type llm) put to Opus in one tool-free call per card.
 
 Prints an accuracy table (case x run: expected shape against the card's, the checker's failed rules,
-the judge items) with totals, the cost and the time, and writes it to --out. Exits 1 if any card fails.
+the judge items) with totals, the cost and the time, and writes it to --out. Each card and its result row (<case>-run<n>.txt and .json) are saved
+in --out as soon as its session returns, and the report is built from what is saved: a rerun with the same --out
+runs only the cards not saved yet (or whose session crashed), so a stop or a rate limit loses no finished session. The runner writes its process id to --out/runner.pid;
+a STOP file in --out stops it starting new sessions.
+Exits 1 if any card fails.
 """
 
 import argparse
@@ -25,7 +29,7 @@ import tempfile
 import time
 from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import check_card
@@ -143,6 +147,34 @@ def run_one(driver, case, run, practice, options=None):
                       step.tokens, step.cost_usd, card, judge_cost_usd=judge_cost, judge_text=answer)
 
 
+def row_name(case, run):
+    return f"{case}-run{run}"
+
+
+def save(out, result):
+    """The card (or the error) and its result row, written as soon as the session returns. The row goes last, so
+    a row on disk means its card is complete."""
+    name = row_name(result.case, result.run)
+    out.write(f"{name}.txt", result.card or result.error)
+    if result.judge_text:
+        out.write(f"{name}.judge.txt", result.judge_text)
+    out.write(f"{name}.json", json.dumps(asdict(result), ensure_ascii=False, indent=1))
+
+
+def load_saved(folder):
+    """{(case, run): CardResult} for every result row in `folder`; a row whose session crashed is left out, so it
+    runs again."""
+    saved = {}
+    for p in Path(folder).glob("*.json"):
+        try:
+            r = CardResult(**json.loads(p.read_text(encoding="utf-8")))
+        except (ValueError, TypeError):
+            continue
+        if not r.error:
+            saved[(r.case, r.run)] = r
+    return saved
+
+
 def totals(results):
     n = len(results)
     items = [v for r in results for v in r.judge.values()]
@@ -200,25 +232,42 @@ def main(argv=None):
     print(f"{args.agent} · model {opts.model} · effort {opts.effort or 'default'} · judge {JUDGE_MODEL} (one call per card) · "
           f"{len(cases)} cases x {args.runs} runs", flush=True)
     began = time.monotonic()
-    jobs = [(c, run) for c in cases for run in range(1, args.runs + 1)]
+    saved = load_saved(out.path)
+    wanted = [(c, run) for c in cases for run in range(1, args.runs + 1)]
+    jobs = [(c, run) for c, run in wanted if (c.name, run) not in saved]
+    if len(jobs) < len(wanted):
+        print(f"{len(wanted) - len(jobs)} cards already saved in {out.path}; running the other {len(jobs)}", flush=True)
+
+    out.write("runner.pid", f"{os.getpid()}\n")
+    print(f"To stop: create {out / 'STOP'} (no new session starts; running ones finish and are saved)", flush=True)
+
+    def run_and_save(job):
+        if (out / "STOP").exists():
+            return None
+        result = run_one(driver, job[0], job[1], practice, opts)
+        save(out, result)
+        return result
+
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-        results = list(pool.map(lambda job: run_one(driver, job[0], job[1], practice, opts), jobs))
+        fresh = {(r.case, r.run): r for r in pool.map(run_and_save, jobs) if r}
     wall = time.monotonic() - began
 
-    for r in results:
-        out.write(f"{r.case}-run{r.run}.txt", r.card or r.error)
-        if r.judge_text:
-            out.write(f"{r.case}-run{r.run}.judge.txt", r.judge_text)
+    results = [fresh.get((c.name, run)) or saved.get((c.name, run)) for c, run in wanted]
+    not_run = sum(r is None for r in results)
+    results = [r for r in results if r]
     cost = sum(r.cost_usd + r.judge_cost_usd for r in results)
     report = (render(results) + f"\n\nCost: ${cost:.2f} (cards ${sum(r.cost_usd for r in results):.2f}, judge "
-              f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s, {args.concurrency} at a time.")
+              f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s for the {len(jobs)} sessions this time, "
+              f"{args.concurrency} at a time.")
     for r in results:
         if r.error:
             report += f"\n{r.case} run {r.run} error: {r.error[:300]}"
+    if not_run:
+        report += f"\n{not_run} cards not run (stopped); rerun with the same --out to finish the set."
     out.write("report.md", report + "\n")
     print(report)
     print(f"\nCards and report: {out.path}")
-    return 0 if all(r.passed for r in results) else 1
+    return 0 if results and not not_run and all(r.passed for r in results) else 1
 
 
 if __name__ == "__main__":
