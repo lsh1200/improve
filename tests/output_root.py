@@ -8,8 +8,10 @@ host write goes through that descriptor: each folder on the way is opened from i
 and files are created without following one.
 """
 
+import errno
 import os
 import secrets
+import stat
 from pathlib import Path, PurePosixPath
 
 import opencode_session
@@ -78,13 +80,28 @@ class OutputRoot:
         return self / rel
 
     def write(self, rel, data):
-        """Create or replace the file `rel` (str is written as UTF-8)."""
+        """Create or replace the file `rel` (str is written as UTF-8): written to a temp file in the same folder, then swapped in."""
         parts = self.parts(rel)
         folder = self.open_dir(parts[:-1])
+        tmp = ".write-" + secrets.token_hex(8)
         try:
-            fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644, dir_fd=folder)
-            with os.fdopen(fd, "wb") as f:
-                f.write(data.encode("utf-8") if isinstance(data, str) else data)
+            try:  # a link in the file's place is refused, never replaced or followed
+                if stat.S_ISLNK(os.stat(parts[-1], dir_fd=folder, follow_symlinks=False).st_mode):
+                    raise OSError(errno.ELOOP, "refusing to write over a link", parts[-1])
+            except FileNotFoundError:
+                pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data.encode("utf-8") if isinstance(data, str) else data)
+                # written whole beside the old file, then swapped in: an interruption leaves the old file readable
+                os.replace(tmp, parts[-1], src_dir_fd=folder, dst_dir_fd=folder)
+            except BaseException:
+                try:
+                    os.unlink(tmp, dir_fd=folder)
+                except FileNotFoundError:
+                    pass
+                raise
         finally:
             os.close(folder)
         return self / rel

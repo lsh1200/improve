@@ -171,7 +171,7 @@ class Unjudged(unittest.TestCase):
 
 class RunnerLock(unittest.TestCase):
     """runner.pid is claimed atomically with its content (pid and process start time), never read as stale while
-    empty or unreadable, and taken over only from a runner that is gone."""
+    empty or unreadable, and never renamed or removed by a runner that does not hold it."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="lock-"))
@@ -195,7 +195,7 @@ class RunnerLock(unittest.TestCase):
             self.assertTrue(ec.take_lock(self.dir)[0])
         self.assertTrue(seen and seen[0].strip())
 
-    def test_an_empty_lock_is_not_stale(self):
+    def test_an_empty_lock_is_refused(self):
         # the interleaving the reviewer used: a second claimant meets the first one's lock before it has content
         self.lock.write_text("", encoding="utf-8")
         ok, why = ec.take_lock(self.dir)
@@ -203,7 +203,7 @@ class RunnerLock(unittest.TestCase):
         self.assertIn(str(self.lock), why)
         self.assertEqual(self.lock.read_text(encoding="utf-8"), "")
 
-    def test_an_unreadable_lock_is_not_stale(self):
+    def test_an_unreadable_lock_is_refused(self):
         self.lock.write_text("not a pid", encoding="utf-8")
         self.assertFalse(ec.take_lock(self.dir)[0])
         self.assertEqual(self.lock.read_text(encoding="utf-8"), "not a pid")
@@ -214,33 +214,28 @@ class RunnerLock(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn(str(self.lock), why)
 
-    def test_a_dead_runner_or_a_reused_pid_is_stale(self):
-        for content in ("999999 Thu Jan  1 00:00:00 1970\n", f"{os.getpid()} Thu Jan  1 00:00:00 1970\n"):
-            self.lock.write_text(content, encoding="utf-8")
-            ok, why = ec.take_lock(self.dir)
-            self.assertTrue(ok, why)
-            self.assertEqual(self.lock.read_text(encoding="utf-8").split()[0], str(os.getpid()))
-            ec.release_lock(self.dir)
+    def test_a_lock_left_by_a_dead_runner_is_refused_and_left_in_place(self):
+        dead = "999999 Thu Jan  1 00:00:00 1970\n"
+        self.lock.write_text(dead, encoding="utf-8")
+        ok, why = ec.take_lock(self.dir)
+        self.assertFalse(ok)
+        self.assertIn("looks dead", why)
+        self.assertIn(f"delete {self.lock} by hand", why)
+        self.assertEqual(self.lock.read_text(encoding="utf-8"), dead)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["runner.pid"])
 
-    def test_a_stale_lock_replaced_by_a_live_one_meanwhile_is_not_taken(self):
-        stale = "999999 Thu Jan  1 00:00:00 1970\n"
-        live = f"{os.getpid()} {ec.process_start(os.getpid())}\n"
-        self.lock.write_text(stale, encoding="utf-8")
-        real_read = ec.read_lock
+    def test_a_refusal_says_when_the_recorded_runner_looks_alive(self):
+        self.assertTrue(ec.take_lock(self.dir)[0])
+        ok, why = ec.take_lock(self.dir)
+        self.assertFalse(ok)
+        self.assertIn("looks alive", why)
 
-        swapped = []
-
-        def read_then_swap(path):
-            content = real_read(path)
-            if not swapped:  # another runner takes it over right after this claimant read it
-                swapped.append(True)
-                self.lock.unlink()
-                self.lock.write_text(live, encoding="utf-8")
-            return content
-        with mock.patch.object(ec, "read_lock", side_effect=read_then_swap):
-            ok, why = ec.take_lock(self.dir)
-        self.assertFalse(ok, why)
-        self.assertEqual(self.lock.read_text(encoding="utf-8"), live)
+    def test_the_runner_never_renames_or_removes_an_existing_lock(self):
+        self.lock.write_text("999999 Thu Jan  1 00:00:00 1970\n", encoding="utf-8")
+        with mock.patch.object(ec.os, "rename", side_effect=AssertionError("renamed")), \
+             mock.patch.object(ec.os, "replace", side_effect=AssertionError("replaced")):
+            self.assertFalse(ec.take_lock(self.dir)[0])
+        self.assertTrue(self.lock.exists())
 
     def test_release_removes_only_its_own_lock(self):
         self.lock.write_text("999999 x\n", encoding="utf-8")
@@ -337,12 +332,38 @@ class SavedAsItGoes(unittest.TestCase):
         self.assertEqual(self.run_main(blocked), 2)
         self.assertEqual(blocked.started, [])
 
-    def test_a_lock_left_by_a_dead_runner_is_taken_over_and_removed_at_the_end(self):
+    def test_a_lock_left_by_a_dead_runner_is_refused_and_kept(self):
         (self.out / "runner.pid").write_text("999999 Thu Jan  1 00:00:00 1970\n", encoding="utf-8")
         driver = FakeDriver()
-        self.run_main(driver)
-        self.assertEqual(len(driver.started), 2)
+        self.assertEqual(self.run_main(driver), 2)
+        self.assertEqual(driver.started, [])
+        self.assertTrue((self.out / "runner.pid").exists())
+
+    def test_the_lock_is_removed_on_a_normal_exit(self):
+        self.run_main(FakeDriver())
         self.assertFalse((self.out / "runner.pid").exists())
+
+    def test_a_stop_made_while_the_sandbox_is_prepared_starts_no_session(self):
+        driver = FakeDriver()
+        driver.new_sandbox = lambda files: (self.out / "STOP").write_text("", encoding="utf-8")
+        removed = []
+        driver.remove_sandbox = removed.append
+        self.run_main(driver)
+        self.assertEqual(driver.started, [])
+        self.assertEqual(len(removed), 1)
+
+    def test_finishing_a_checkpoint_replaces_it_whole(self):
+        # an interruption while the finished row is written leaves the checkpoint readable
+        self.run_main(FakeDriver())
+        row = self.out / "card-s06-bed-run1.json"
+        before = row.read_text(encoding="utf-8")
+        result = ec.CardResult(**json.loads(before))
+        with ec.output_root.OutputRoot(self.out) as out, \
+             mock.patch.object(ec.output_root.os, "replace", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                ec.save(out, dataclasses.replace(result, judged=True, judge={"item": True}))
+        self.assertEqual(row.read_text(encoding="utf-8"), before)
+        self.assertEqual([p.name for p in self.out.iterdir() if p.name.startswith(".")], [])
 
     def test_the_card_is_saved_before_its_sandbox_is_removed(self):
         driver = FakeDriver(out=self.out)
@@ -380,7 +401,7 @@ class SavedAsItGoes(unittest.TestCase):
             self.assertIn("dead code", again.started[0])
             self.assertEqual(judge.call_count, 2)
             report = (self.out / "report.md").read_text(encoding="utf-8")
-            self.assertIn("for the 1 sessions run this time", report)
+            self.assertIn("for 1 completed sessions this time", report)
             self.assertNotIn("not judged", report)
 
     def test_the_report_names_what_the_driver_left_under_the_home_folder(self):

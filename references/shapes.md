@@ -11,7 +11,7 @@ Check the rows top to bottom and note every row whose signal the prompt carries.
 | 1 | The agent repeated something the user already corrected | "you did X again", "I told you twice", "third time" | a result that is still not good enough (row 2) | 7 |
 | 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
-| 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is | 11 |
+| 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is, unless checking that figure is itself the ask | 11 |
 | 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask stated plainly beside the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
 | 6 | Asks why or how, no change asked | "why does…", "how does…", "don't change anything" | "why, and fix it" (the fix wins) | 3 |
 | 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |

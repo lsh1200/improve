@@ -200,6 +200,9 @@ def run_one(driver, case, run, practice, options=None, out=None, stopped=lambda:
     options = options or driver.Options()
     meta = provenance(driver, case, options)
     sandbox = driver.new_sandbox(practice)
+    if stopped():  # a STOP made while the sandbox was prepared starts no session
+        driver.remove_sandbox(sandbox)
+        return None
     try:
         step = drivers.with_backoff(driver, driver.start, case.message, sandbox, options,
                                     sleep=lambda s: stoppable_sleep(stopped, s))
@@ -289,57 +292,43 @@ def read_lock(path):
         return None
 
 
-def _stale(owner):
-    """A lock is stale only when its process is gone or the pid now belongs to a process started at another time."""
+def _alive(owner):
+    """Whether the lock's recorded process looks alive: its pid runs and was started at the recorded time."""
     pid, start = owner
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
-        return True
+        return False
     except PermissionError:
         pass
-    return process_start(pid) != start
+    return process_start(pid) == start
 
 
 def take_lock(folder):
     """Claim runner.pid for this process: (True, "") or (False, why). The content (pid and start time) is written to
     a private file first and hard-linked into place, so the lock never exists empty and two claimants cannot both
-    win (link fails when the name exists). An empty, unreadable or live lock refuses; a stale one is first renamed
-    aside, which only one claimant can do, and checked to still be the stale one before the claim is retried."""
+    win (link fails when the name exists). The runner never renames or removes a lock it does not hold: an existing
+    lock refuses, says whether its recorded runner looks alive, and names the file to delete by hand."""
     folder = Path(folder)
     path = folder / "runner.pid"
-    mine = f"{os.getpid()} {process_start(os.getpid())}\n"
     fd, tmp = tempfile.mkstemp(prefix=".runner-", dir=folder)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(mine)
-        for _ in range(2):
-            try:
-                os.link(tmp, path)
-                return True, ""
-            except FileExistsError:
-                pass
-            owner = read_lock(path)
-            if owner is None or not _stale(owner):
-                held = f"pid {owner[0]}" if owner else "an empty or unreadable lock"
-                return False, (f"another runner holds {path} ({held}); if no runner is using this folder, "
-                               f"remove {path} by hand")
-            aside = folder / f".runner-stale-{os.getpid()}"
-            try:
-                os.rename(path, aside)
-            except FileNotFoundError:
-                continue  # someone else moved it: try the claim again
-            if read_lock(aside) != owner:  # it was replaced by a live claim meanwhile: put it back and refuse
-                try:
-                    os.link(aside, path)
-                except FileExistsError:
-                    pass
-                os.unlink(aside)
-                return False, f"another runner claimed {path} at the same moment; refusing"
-            os.unlink(aside)
-        return False, f"could not take {path}; remove it by hand if no runner is using this folder"
+            f.write(f"{os.getpid()} {process_start(os.getpid())}\n")
+        try:
+            os.link(tmp, path)
+            return True, ""
+        except FileExistsError:
+            pass
     finally:
         os.unlink(tmp)
+    owner = read_lock(path)
+    if owner is None:
+        state = "it is empty or unreadable"
+    else:
+        state = f"its runner, pid {owner[0]}, looks {'alive' if _alive(owner) else 'dead'}"
+    return False, (f"another runner holds {path} ({state}); if no runner is using this folder, "
+                   f"delete {path} by hand")
 
 
 def release_lock(folder):
@@ -451,7 +440,7 @@ def run_set(driver, cases, practice, opts, args, out):
     results = [r for r in results if r]
     cost = sum(r.cost_usd + r.judge_cost_usd for r in results)
     report = (render(results) + f"\n\nCost: ${cost:.2f} (cards ${sum(r.cost_usd for r in results):.2f}, judge "
-              f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s for the {sum(r.ran_session for r in results)} sessions run this time, "
+              f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s for {sum(r.ran_session for r in results)} completed sessions this time, "
               f"{args.concurrency} at a time.")
     for r in results:
         if r.error:
