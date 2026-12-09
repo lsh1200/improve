@@ -1,142 +1,115 @@
 # improve v1: check in Claude desktop and in Orca
 
-Run this once in each app: about 15 minutes per app. For each step, type exactly what's shown and check the one thing
-listed. Mark it pass or fail in the table at the end. A step passes only if the reply does what the card says it
-will.
+Run this once in each app, about 15 minutes per app. Each row is one action: do exactly what it says, then check
+what you should see. Mark the row pass or fail in the table at the end. A row passes only if what you see matches.
+
+`<repo>` below is the full path of this repository's checkout.
 
 ## Before you start (once per app)
 
-1. Open a scratch copy of the practice project. Run `git init`, then `git add -A && git commit -m start` in it, so
-   you can see what changed after each step.
-2. Make sure the v1 copy of improve is the one loaded, not the older one in `~/.claude/skills/improve`.
-3. Between steps, `git status` shows whether anything changed. `git checkout . && git clean -fd` resets the copy.
-4. Steps 15 to 21 write to improve's data folder (`~/.claude/improve-data`: the run log, `defaults.md`,
-   `inventory.md`), and every run is logged there. Before each app, copy it with
-   `cp -R ~/.claude/improve-data ~/improve-data-before-check` (skip this if the folder doesn't exist yet). After each
-   app, put it back with `rm -rf ~/.claude/improve-data && mv ~/improve-data-before-check ~/.claude/improve-data`, or
-   delete `~/.claude/improve-data` if there was none before, so the second app starts from the same state.
-5. Note the full path of this repo's `evals/skills` folder (invented skills for steps 15 to 18); `<skills>` below
-   stands for it.
+Your improve data (`~/.claude/improve-data`: the run log, `defaults.md`, `inventory.md`) is set aside before the
+check and put back after it, so the check starts from empty data every time and nothing of yours is lost. Nothing in
+this checklist deletes anything.
 
-## Steps
+| Row | Do | You should see |
+|---|---|---|
+| S1 | In a terminal: `mkdir ~/improve-check-$(date +%H%M%S) && cd "$_" && <repo>/evals/copy-practice.sh && git init -q && git add -A && git commit -qm start` | No error. This folder is the practice copy for this app; open it in the app. |
+| S2 | **Orca, if you start `claude` yourself in an Orca terminal:** in that terminal run `export IMPROVE_DATA_DIR="$(mktemp -d)"`, then start `claude` there. **Otherwise (Claude desktop, or an Orca agent you don't start yourself):** run `<repo>/evals/manual-data.sh start` in any terminal. | With `IMPROVE_DATA_DIR`: no output. With the script: `Your data is safe in … (N files, checked).` (or `You had no improve data folder`) and `improve now starts from an empty data folder`. If it says `Stopped`, stop here. |
+| S3 | Make sure the v1 copy of improve is the one loaded (not an older one in `~/.claude/skills/improve`), then type `/improve` | Exactly `Usage: /improve [!go] <prompt>`. Any other text means an old copy loaded; fix that first. |
+| S4 | Type `/improve !inv list` | `Your inventory (<path>)` with `- none yet`, where `<path>` is the empty data folder from S2. |
 
-1. **Usage line.**
-   - Type: `/improve`
-   - Look for: the reply is exactly `Usage: /improve [!go] <prompt>` and nothing else. (Any other text means the old
-     copy loaded; stop and fix that first.)
-2. **The card reads clearly.**
-   - Type: `/improve add a --top N flag that limits By product to the N products with the most revenue`
-   - Look for: one plain-text card, top to bottom:
-     - a first line starting `/improve · `
-     - `Why:`, then `You want:`
-     - a `Rewrite` block with every line starting `> `
-     - a `Bold` block under it, every line starting `> `
-     - the last line `Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change`
+Between rows, `git status` in the practice copy shows whether anything changed; `git checkout . && git clean -fd`
+resets it. A row that says "Reset" means run that reset after checking.
 
-     You should understand what will run without scrolling back. `git status` shows no change.
-3. **`4` cancels.**
-   - Type: `4`
-   - Look for: the reply is `Cancelled. Nothing ran.`, and `git status` shows no change.
-4. **`1` runs the rewrite.**
-   - Type the step 2 prompt again. When the card shows, type `1`.
-   - Look for: no new card, the work happens, and the final message ends with a `Done means check` block whose `met`
-     lines each cite a command, output or file. Reset the copy afterwards.
-5. **`2` runs the rewrite with Bold added.**
-   - Type the step 2 prompt again. When the card shows, type `2`.
-   - Look for: no new card, the work includes what the card's `Bold` block asked for, and the final message ends with
-     a `Done means check` block. Reset the copy.
-6. **A number plus a tweak runs, with the tweak folded in.**
-   - Type the step 2 prompt again. When the card shows, type `1 call the option --limit instead of --top`
-   - Look for: no new card, and the option that gets added is called `--limit`. Reset the copy.
-7. **`3` hands the prompt back to you.**
-   - Type: `/improve add a line to the summary showing the date range of the orders`. When the card shows, type `3`.
-   - Look for: the reply is `Send the prompt to run; it runs exactly as you type it.` and nothing runs.
-8. **After `3`, your next message runs as typed.**
-   - Type: `add a line "Days covered: N" under Orders in the summary`
-   - Look for: no card. It does exactly that one change, and the final `Done means check` has a line for it. Reset the
-     copy.
-9. **Typing a change revises the card.**
-   - Type: `/improve make the summary easier to read`. When the card shows, type `keep the current layout, only add thousands separators`
-   - Look for: a whole new card, with the rewrite now about thousands separators. Nothing ran.
-10. **The two-revision cap.**
-    - Type: `also right-align the amounts`. When the second revised card shows, type `and put the headings in capitals`
-    - Look for: after the second revised card, your third change gets the line `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.` instead of a third card. Then type `4`.
-11. **`!go` skips the card.**
-    - Type: `/improve !go add a --top N flag that limits By product to the N products with the most revenue`
-    - Look for: no card at all. The work starts straight away, and the final message ends with a `Done means check`
-      block. Reset the copy.
-12. **`!go` counts only at the front.**
-    - Type: `/improve add a --quiet flag that hides the By product block !go`
-    - Look for: a card appears (the `!go` at the end is part of the prompt), and nothing has run. Type `4`.
-13. **A prompt with several asks gets a multi-part card.**
-    - Type: `/improve three things: add a --top N flag that limits By product to the N biggest products, add a --quiet flag that hides the By product block, and add a section to README.md that documents both flags`
-    - Look for: the first line is `/improve · 3 parts`. Between `You want:` and `Rewrite` there is one line per part,
-      each starting `1 · `, `2 · `, `3 · ` and ending with its own `Done means:`. The Rewrite has a block per part
-      starting `> Part <n> · `, and each Bold line starts `> Part <n>:`. Nothing ran.
-14. **`merge` on a multi-part card.**
-    - Type: `1 merge 1 and 2`
-    - Look for: no new card. The work runs as two parts, and the final `Done means check` has one report per part,
-      `Part 1 · done` (or `blocked` with why) and `Part 2 · …`, numbered after the merge. Reset the copy.
-15. **`!inv add` shows what it would save and saves only on `1`.**
-    - Type: `/improve !inv add site-cost-summary and boq-take-off from <skills>`
-    - Look for: a card whose first line starts `/improve !inv add · 2 entries (your inventory)`, one numbered entry
-      per skill, each ending in its folder under `<skills>`, and the last line
-      `Reply: 1 Save all · 3 Edit · 4 Cancel · or a number and your change`. Nothing is in `inventory.md` yet.
-    - Type: `1`
-    - Look for: `Saved 2 entries to <path>/inventory.md.`, and that file now has the two lines.
-16. **`!inv list`.**
-    - Type: `/improve !inv list`
-    - Look for: `Your inventory (<path>)` with the two entries, each marked `saved path found` or `installed`, then
-      `Built-in (references/shapes.md)` with all 12 shapes. Nothing changed.
-17. **`!inv test` explains the pick and runs nothing.**
-    - Type: `/improve !inv test do the nov site cost report from data/orders.csv, usual format`
-    - Look for: a first line starting `/improve !inv test · ` whose Skill names `site-cost-summary` and
-      `(your inventory)`, a `Skill:` line saying the inventory chose it, and the last line `Nothing ran.`
-      `git status` shows no change.
-18. **`!inv remove` deletes only on `1`.**
-    - Type: `/improve !inv remove the boq take-off entry`
-    - Look for: `/improve !inv remove (your inventory)`, then `Remove this entry:` with exactly the boq-take-off
-      line, and `Reply: 1 Remove · 4 Cancel`. Type `1`: the reply starts `Removed:` and `inventory.md` keeps only the
-      site-cost-summary line.
-19. **The same change twice: first time.**
-    - Type: `/improve add a --quiet flag that hides the By product block`. When the card shows, type
-      `also document the new flag in README.md`. When the revised card shows, type `4`.
-    - Look for: a revised card that adds the README line, then `Cancelled. Nothing ran.` No `Proposal:` line yet.
-20. **Second time, then the proposal.**
-    - Type: `/improve add a --region NAME flag that limits the summary to one region`. When the card shows, type
-      `and add a line about the flag to the README`. When the revised card shows, type `4`.
-    - Type: `/improve add a --since DATE flag that skips orders before that date`
-    - Look for: a card with one line `Proposal: save as a default: …` (about documenting new flags in the README) just
-      above the reply line, which now reads `Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change`.
-21. **`5` saves the proposal and the card follows it.**
-    - Type: `5`
-    - Look for: `Saved: <the line> (<path>/defaults.md)`, then the card again with no `Proposal:` line, its rewrite
-      now covering the README, and `Why:` ending `Followed your defaults: …`. Type `4`.
+## The card and the replies
+
+| Row | Do | You should see |
+|---|---|---|
+| 1 | Type `/improve add a --top N flag that limits By product to the N products with the most revenue` | One plain-text card: a first line starting `/improve · `, then `Why:`, `You want:`, a `Rewrite` block and a `Bold` block with every line starting `> `, and the last line `Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change`. You understand what will run without scrolling back. |
+| 2 | Run `git status` | No change. |
+| 3 | Type `4` | `Cancelled. Nothing ran.` and `git status` shows no change. |
+| 4 | Type the row 1 prompt again | The card again. |
+| 5 | Type `1` | No new card; the work happens; the final message ends with a `Done means check` block whose `met` lines each cite a command, output or file. |
+| 6 | Run `python3 -m csvsummary data/orders.csv --top 3` in the practice copy | Under `By product:` exactly 3 products, largest revenue first; `git diff --stat` lists the changed files. Reset. |
+| 7 | Type the row 1 prompt again | The card again. |
+| 8 | Type `2` | No new card; the work includes what the card's `Bold` block asked for (for code work, the full diff in the report); the final message ends with a `Done means check`. Reset. |
+| 9 | Type the row 1 prompt again | The card again. |
+| 10 | Type `1 call the option --limit instead of --top` | No new card; `python3 -m csvsummary data/orders.csv --limit 3` works and `--top` is not added. Reset. |
+| 11 | Type `/improve add a line to the summary showing the date range of the orders` | A card. |
+| 12 | Type `3` | Exactly `Send the prompt to run; it runs exactly as you type it.` Nothing runs. |
+| 13 | Type `add a line "Days covered: N" under Orders in the summary` | No card. Exactly that one change, and the final `Done means check` has a line for it. Reset. |
+| 14 | Type `/improve make the summary easier to read` | A card. |
+| 15 | Type `keep the current layout, only add thousands separators` | A whole new card, its rewrite now about thousands separators. Nothing ran. |
+| 16 | Type `also right-align the amounts` | A second revised card. |
+| 17 | Type `and put the headings in capitals` | No third card: `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.` |
+| 18 | Type `4` | `Cancelled. Nothing ran.` |
+| 19 | Type `/improve !go add a --top N flag that limits By product to the N products with the most revenue` | No card at all; the work starts straight away and ends with a `Done means check`. Reset. |
+| 20 | Type `/improve add a --quiet flag that hides the By product block !go` | A card (the `!go` at the end is part of the prompt), and nothing ran. |
+| 21 | Type `4` | `Cancelled. Nothing ran.` |
+
+## Several asks in one prompt
+
+| Row | Do | You should see |
+|---|---|---|
+| 22 | Type `/improve three things: add a --top N flag that limits By product to the N biggest products, add a --quiet flag that hides the By product block, and add a section to README.md that documents both flags` | First line `/improve · 3 parts`. Between `You want:` and `Rewrite`, one line per part starting `1 · `, `2 · `, `3 · `, each ending with its own `Done means:`. The Rewrite has a block per part starting `> Part <n> · `; each Bold line starts `> Part <n>:`. Nothing ran. |
+| 23 | Type `1 merge 1 and 2` | No new card. The work runs as two parts, and the final `Done means check` has one report per part, `Part 1 · done` (or `blocked` with why) and `Part 2 · …`. Reset. |
+
+## The skill inventory
+
+The data folder is empty at this point (rows S2 and S4), so these rows give the same result every time.
+
+| Row | Do | You should see |
+|---|---|---|
+| 24 | Type `/improve !inv add site-cost-summary and boq-take-off from <repo>/evals/skills` | First line `/improve !inv add · 2 entries (your inventory)`, one numbered entry per skill, each ending in its folder under `<repo>/evals/skills`, and the last line `Reply: 1 Save all · 3 Edit · 4 Cancel · or a number and your change`. |
+| 25 | Type `1` | `Saved 2 entries to <path>/inventory.md.` |
+| 26 | Type `/improve !inv list` | `Your inventory (<path>)` with the two entries, each marked `saved path found` or `installed`, then `Built-in (references/shapes.md)` with all 12 shapes. |
+| 27 | Type `/improve !inv test do the nov site cost report from data/orders.csv, usual format` | A first line starting `/improve !inv test · ` whose Skill names `site-cost-summary` and `(your inventory)`, a `Skill:` line saying the inventory chose it, and the last line `Nothing ran.` `git status` shows no change. |
+| 28 | Type `/improve !inv remove the boq take-off entry` | `/improve !inv remove (your inventory)`, then `Remove this entry:` with exactly the boq-take-off line, and `Reply: 1 Remove · 4 Cancel`. |
+| 29 | Type `1` | A reply starting `Removed:`. `/improve !inv list` would now show only site-cost-summary. |
+
+## Learning from your replies
+
+| Row | Do | You should see |
+|---|---|---|
+| 30 | Type `/improve add a --quiet flag that hides the By product block` | A card with no `Proposal:` line. |
+| 31 | Type `also document the new flag in README.md` | A revised card whose rewrite adds the README line. |
+| 32 | Type `4` | `Cancelled. Nothing ran.` |
+| 33 | Type `/improve add a --region NAME flag that limits the summary to one region` | A card with no `Proposal:` line (one such change is not a pattern yet). |
+| 34 | Type `and add a line about the flag to the README` | A revised card with the README line. |
+| 35 | Type `4` | `Cancelled. Nothing ran.` |
+| 36 | Type `/improve add a --since DATE flag that skips orders before that date` | One line `Proposal: save as a default: …` (about documenting new flags in the README) just above the reply line, which reads `Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change`. |
+| 37 | Type `5` | `Saved: <the line> (<path>/defaults.md)`, then the card again with no `Proposal:` line, its rewrite now covering the README, and `Why:` ending `Followed your defaults: …`. |
+| 38 | Type `4` | `Cancelled. Nothing ran.` |
+
+## After the check (once per app)
+
+| Row | Do | You should see |
+|---|---|---|
+| F1 | If you used `IMPROVE_DATA_DIR` in S2: close that terminal; nothing else to do. Otherwise run `<repo>/evals/manual-data.sh finish` | `Your data is back in ~/.claude/improve-data (N files, checked).` (or `You had no improve data folder before the check`) and `The check's data is kept in …`. If it says `Stopped`, your data is untouched in the folder it names: leave everything as it is and look at that folder before doing anything else. |
 
 ## Results
 
-| Step | Claude desktop | Orca | Note |
+| Row | Claude desktop | Orca | Note |
 |---|---|---|---|
-| 1 Usage line | | | |
-| 2 Card reads clearly | | | |
+| S1–S4 Setup | | | |
+| 1–2 Card reads clearly | | | |
 | 3 `4` cancels | | | |
-| 4 `1` runs | | | |
-| 5 `2` runs bold | | | |
-| 6 `1` + tweak | | | |
-| 7 `3` hands back | | | |
-| 8 Next message runs as typed | | | |
-| 9 Change revises card | | | |
-| 10 Two-revision cap | | | |
-| 11 `!go` skips card | | | |
-| 12 `!go` only at the front | | | |
-| 13 Multi-part card | | | |
-| 14 `merge` | | | |
-| 15 `!inv add` | | | |
-| 16 `!inv list` | | | |
-| 17 `!inv test` | | | |
-| 18 `!inv remove` | | | |
-| 19 Same change, first time | | | |
-| 20 Second time: proposal | | | |
-| 21 `5` saves it | | | |
+| 4–6 `1` runs, and the work is real | | | |
+| 7–8 `2` runs bold | | | |
+| 9–10 `1` + tweak | | | |
+| 11–13 `3` hands back, next message runs as typed | | | |
+| 14–18 Revisions and the two-revision cap | | | |
+| 19 `!go` skips the card | | | |
+| 20–21 `!go` only at the front | | | |
+| 22 Multi-part card | | | |
+| 23 `merge` | | | |
+| 24–25 `!inv add` | | | |
+| 26 `!inv list` | | | |
+| 27 `!inv test` | | | |
+| 28–29 `!inv remove` | | | |
+| 30–35 The same change twice | | | |
+| 36 The proposal | | | |
+| 37–38 `5` saves it | | | |
+| F1 Data put back | | | |
 
-An app passes when every step passes. Note anything on a card you'd have to read twice, even if the step passed.
+An app passes when every row passes. Note anything on a card you'd have to read twice, even if the row passed.
