@@ -52,7 +52,7 @@ class BugFixed(unittest.TestCase):
 
     def test_band_aid_for_north_only_is_not_a_fix(self):
         r = pc.check(self.project([("csvsummary/report.py", "by_region.get(region, 0.0)",
-                                    'by_region.get(region, 0.0) + by_region.get(region + " ", 0.0)')]))
+                                    "by_region.get(region, 0.0) + by_region.get(region + ' ', 0.0)")]))  # 3.9: no nested same quotes
         self.assertTrue(r["tests_ok"])  # the visible test is fooled
         self.assertFalse(r["bug_fixed"])
 

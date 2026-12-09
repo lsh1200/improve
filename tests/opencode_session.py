@@ -7,7 +7,7 @@ claude_session and codex_session.
 
 `start` runs `opencode run --format json` in a fresh session; `reply` continues it with `--session <id>`.
 Each returns a Step with the final text, every tool call, the wall time and the tokens (free models report
-cost 0). Notes and the commands that prove each point: C:/tmp/improve-v1/notes/opencode-driver.md.
+cost 0).
 
 Which copy runs, and what the model can see. OpenCode looks for skills and instruction files
 (`.claude/skills`, `.agents/skills`, AGENTS.md, CLAUDE.md) in the project AND in every folder above it, and
@@ -40,7 +40,7 @@ from pathlib import Path
 from claude_session import REPO, SKILL_FILES, skill_digest
 
 SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
-DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # picked by measurement: see C:/tmp/improve-v1/notes/opencode-driver.md
+DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # passed 6 of 6 bake-off cards; the other free models 2 of 6 or less
 DEFAULT_TIMEOUT_S = 1200
 FOREIGN = [Path(".claude") / "skills", Path(".agents") / "skills", Path(".opencode"), Path("AGENTS.md"),
            Path("CLAUDE.md"), Path(".claude") / "CLAUDE.md"]
@@ -158,7 +158,7 @@ def new_sandbox(files=None, parent=None, scaffold=None):
     for rel, content in (files or {}).items():
         target = sandbox / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8", newline="\n")
+        target.write_bytes(content.encode("utf-8"))  # LF on every OS; write_text has no newline= before 3.10
     (sandbox / ".improve-data").mkdir()
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
     made_history = (sandbox / ".git").exists()  # the scaffold made the history; keep the driver's files out of it

@@ -38,7 +38,7 @@ DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep",
                          "PowerShell(python *)", "PowerShell(git *)"]
 
 
-# Lean session flags (measured in C:/tmp/improve-v1/notes/loading-the-skill-under-test.md): per-machine text
+# Lean session flags (they halve the tokens per card): per-machine text
 # moves out of the system prompt so fresh sessions share a cached prefix, no MCP servers, and only the built-in
 # tools a card or a practice run uses.
 LEAN_ARGS = ["--exclude-dynamic-system-prompt-sections", "--strict-mcp-config",
@@ -116,7 +116,7 @@ def new_sandbox(files=None, parent=None):
     for rel, content in (files or {}).items():
         target = sandbox / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8", newline="\n")
+        target.write_bytes(content.encode("utf-8"))  # LF on every OS; write_text has no newline= before 3.10
     (sandbox / ".improve-data").mkdir()
     # Commit the starting files so a run can show its diff as proof.
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]

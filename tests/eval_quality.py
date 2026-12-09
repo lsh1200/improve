@@ -3,8 +3,8 @@
 Usage: python tests/eval_quality.py <case> [--backend opencode|claude|plugin-eval] [--model M] [--runs 3]
        [--max-cost-usd 30] [--out DIR]
 
-<case> is a folder under evals/quality/ holding the two arms raw/ and improve/ (see
-C:/tmp/improve-v1/notes/eval-case-format.md). Each run gets a fresh copy of the practice project and is
+<case> is a folder under evals/quality/ holding the two arms raw/ and improve/, each a card-style
+case folder. Each run gets a fresh copy of the practice project and is
 judged against the case's checklist (each item passes on 2 of 3 Opus votes); afterwards its project
 folder is checked with evals/practice_checks.py (tests, planted bug, dedupe speed). Backends:
 

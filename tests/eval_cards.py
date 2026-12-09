@@ -3,7 +3,7 @@
 Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--agent opencode|claude|codex]
        [--model M] [-j 6] [--out DIR]
 
-CASES_DIR (default evals/cards) holds one folder per case (C:/tmp/improve-v1/notes/eval-case-format.md).
+CASES_DIR (default evals/cards) holds one folder per case (a case is a folder: prompt.md (front matter, then the message), expect.json, graders/*.md, optional scaffold.sh).
 For each case and run: a fresh sandbox with the practice project and this repo's skill, the case's
 `/improve ...` message through the driver (OpenCode on a free model by default; a rate-limited session is
 retried with backoff), the card through tests/check_card.py with the case's

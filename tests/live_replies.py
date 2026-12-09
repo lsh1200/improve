@@ -275,7 +275,7 @@ def main():
     parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
     parser.add_argument("--model", help="the driver's model (default: the driver's own default)")
     parser.add_argument("--runs", type=int, default=1)
-    parser.add_argument("--out", default=str(Path(r"C:\tmp\improve-v1\reports\ticket-15")))
+    parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "evals" / "results" / "live-replies"))
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
