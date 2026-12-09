@@ -247,8 +247,8 @@ def case_edit_twice_save(c):
     c.expect_card("card after the hand edit", fresh, shape=4)
     c.expect("hand edit: the card follows the edited file", has(HAND_WORDS, rewrite_and_bold(fresh.text))
              and has(HAND_WORDS, followed(fresh.text)), (followed(fresh.text), rewrite_and_bold(fresh.text)[:300]))
-    c.expect("hand edit: the removed default is no longer followed", not has(seed.COMMIT_WORDS, followed(fresh.text)),
-             followed(fresh.text))
+    c.expect("hand edit: the removed default is no longer followed",  # judged on what would run: Why may say it was dropped
+             not has(seed.COMMIT_WORDS, rewrite_and_bold(fresh.text)), rewrite_and_bold(fresh.text)[:300])
     c.expect("hand edit: the saved pattern is not proposed again", not proposals(fresh.text), proposals(fresh.text))
 
 

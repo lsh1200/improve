@@ -181,6 +181,19 @@ class FaultsFail(unittest.TestCase):
         self.assertIn("hand edit: the card follows the edited file", failed(c))
         self.assertIn("hand edit: the removed default is no longer followed", failed(c))
 
+    def test_why_may_say_the_removed_default_was_dropped(self):
+        class Says(Agent):
+            def card(self, sandbox, prompt, proposal):
+                text = super().card(sandbox, prompt, proposal)
+                return text.replace("You want:", "The unstaged default is gone from defaults.md, so not followed.\n\n"
+                                    "You want:") if "CHANGELOG" in text else text
+        d = tli.fake_driver(Says())
+        try:
+            c = ll.li.run_case("edit-twice-save", d, tli.FakeOptions(), cases=ll.CASES, case_class=ll.LearningCase)
+        finally:
+            d.cleanup()
+        self.assertEqual(failed(c), [])
+
     def test_an_entry_not_in_the_inv_add_format(self):
         self.assert_fails("inventory-proposal", "bad_entry", "an inventory-entry proposal for the named skill")
 
