@@ -497,8 +497,16 @@ def run_plugin_eval(case, runs, cap, concurrency, out_dir):
     if not (out_dir / "result.json").exists():
         return f"plugin eval exited {proc.returncode} without a result:\n{proc.stderr[-2000:]}"
     result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
-    return run_rows(result, case, out_dir), result.get("costUsd", 0), result.get("partial", False), \
+    return run_rows(result, case, out_dir), total_cost(result), result.get("partial", False), \
         result.get("durationSeconds", 0)
+
+
+def total_cost(result):
+    """Agent runs plus judge calls. plugin eval's top-level costUsd counts only the agent runs (vague-summary on
+    macOS: 3.70 of 6.72 USD), and its --max-cost-usd is checked before each run starts, so runs in flight and
+    their judge calls can go past it."""
+    return sum(run.get("costUsd", 0) + run.get("judgeCostUsd", 0)
+               for c in result.get("cases", []) for runs in c.get("arms", {}).values() for run in runs)
 
 
 def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, items, inner_s=None):

@@ -66,6 +66,14 @@ class PluginEvalCommand(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--max-cost-usd") + 1], "30")
 
 
+class PluginEvalCost(unittest.TestCase):
+    def test_total_counts_the_judge_too(self):
+        result = {"costUsd": 3.70, "cases": [
+            {"name": "c-raw", "arms": {"with": [{"costUsd": 2.06, "judgeCostUsd": 1.70}]}},
+            {"name": "c-improve", "arms": {"with": [{"costUsd": 1.64, "judgeCostUsd": 1.32}]}}]}
+        self.assertAlmostEqual(q.total_cost(result), 6.72)
+
+
 class SealedWorkspace(unittest.TestCase):
     """On macOS plugin eval keeps a run's folder read-only with home/cwd moved into a mode-000 sealed/ folder; the
     practice checks once came out empty and region-fix failed on a check that never ran."""
