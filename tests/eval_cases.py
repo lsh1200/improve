@@ -120,13 +120,42 @@ def lint_card(case_dir):
         problems.append(f"{case_dir.name}: the message must start with /improve")
     try:
         expect = json.loads(read(case_dir / "expect.json"))
-        if not isinstance(expect.get("shape"), int) or not 1 <= expect["shape"] <= 12:
+        if "asks" in expect:
+            problems += [f"{case_dir.name}: {m}" for m in lint_split(expect)]
+        elif not isinstance(expect.get("shape"), int) or not 1 <= expect["shape"] <= 12:
             problems.append(f"{case_dir.name}: expect.json needs a shape from 1 to 12")
     except (OSError, ValueError) as e:
         problems.append(f"{case_dir.name}: expect.json unreadable: {e}")
     shown = graders(case_dir).get("card-shown")
     if not shown or shown[0].get("type") != "regex":
         problems.append(f"{case_dir.name}: needs graders/card-shown.md (regex on the card header)")
+    return problems
+
+
+def lint_split(expect):
+    """A split case's labels (the checker's part rules read them): `asks` {name: pattern found in the part
+    carrying it}, `groups` (the asks of each expected part, every ask once), `parts`, and optional `after`
+    [[needed, needing]], `shapes` {ask: shape}, `why_fix` [cause, fix] and `excluded` {name: pattern}."""
+    problems = []
+    asks = expect.get("asks")
+    if not isinstance(asks, dict) or not asks:
+        return ["expect.json asks must map each ask's name to a pattern"]
+    for name, pattern in list(asks.items()) + list((expect.get("excluded") or {}).items()):
+        try:
+            re.compile(pattern)
+        except (re.error, TypeError) as e:
+            problems.append(f"pattern for {name!r} does not compile: {e}")
+    groups = expect.get("groups") or []
+    placed = [a for g in groups for a in g]
+    if sorted(placed) != sorted(asks):
+        problems.append("groups must hold every ask exactly once")
+    if expect.get("parts") != len(groups):
+        problems.append(f"parts is {expect.get('parts')!r} but groups make {len(groups)}")
+    named = [a for pair in expect.get("after", []) for a in pair] + list(expect.get("shapes", {})) + \
+        list(expect.get("why_fix", []))
+    unknown = sorted(set(named) - set(asks))
+    if unknown:
+        problems.append(f"after, shapes or why_fix name unknown asks: {unknown}")
     return problems
 
 

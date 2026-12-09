@@ -40,7 +40,7 @@ class RealSuite(unittest.TestCase):
                          [("vague", "vague-summary")])
 
     def test_every_card_case_is_well_formed(self):
-        cases = sorted(p for d in ("cards", "model-pick") for p in (EVALS / d).iterdir() if p.is_dir())
+        cases = sorted(p for d in ("cards", "model-pick", "parts") for p in (EVALS / d).iterdir() if p.is_dir())
         self.assertGreaterEqual(len(cases), 8)
         for case in cases:
             self.assertEqual(ec.lint_card(case), [], case.name)
@@ -120,6 +120,53 @@ class LintCatchesBrokenCases(unittest.TestCase):
         p = case / "prompt.md"
         p.write_text(p.read_text(encoding="utf-8").replace("tags: [card]", "tags: [card]\nshape: 4"), encoding="utf-8")
         self.assertTrue(any("shape" in m for m in ec.lint_card(case)))
+
+
+class LabelledSplits(unittest.TestCase):
+    """The 10 multi-part prompts (ticket 19): each labels its asks, how they group into parts and the order."""
+
+    def test_ten_cases_cover_the_required_kinds(self):
+        cases = {p.name: ec.load_card(p) for p in sorted((EVALS / "parts").iterdir()) if p.is_dir()}
+        self.assertEqual(len(cases), 10)
+        expects = [c.expect for c in cases.values()]
+        # a mega prompt with 4 asks and one dependency
+        self.assertTrue(any(e["parts"] == 4 and len(e.get("after", [])) == 1 for e in expects))
+        # an ask only a paste carries, which the user's words don't point to
+        self.assertTrue(any(e.get("excluded") for e in expects))
+        # two asks one check proves: one part holding two asks
+        self.assertTrue(any(e["parts"] == 1 and len(e["groups"][0]) == 2 for e in expects))
+        # "find out why X and fix it", and 7 or more parts
+        self.assertTrue(any(e.get("why_fix") for e in expects))
+        self.assertTrue(any(e["parts"] >= 7 for e in expects))
+
+    def test_mega_case_is_the_approved_quality_prompt(self):
+        _, quality = ec.split_frontmatter(ec.read(EVALS / "quality" / "mega-prompt" / "raw" / "prompt.md"))
+        self.assertEqual(ec.load_card(EVALS / "parts" / "m01-mega").message, "/improve " + quality)
+
+    def broken(self, **change):
+        case = copy_tree(EVALS / "parts" / "m01-mega")
+        expect = json.loads((case / "expect.json").read_text(encoding="utf-8"))
+        expect.update(change)
+        (case / "expect.json").write_text(json.dumps(expect), encoding="utf-8")
+        return ec.lint_card(case)
+
+    def test_lint_passes_a_split_case_without_a_shape(self):
+        self.assertEqual(self.broken(), [])
+
+    def test_groups_must_cover_every_ask_once(self):
+        self.assertTrue(any("groups" in m for m in self.broken(groups=[["region option"], ["totals fix"], ["csv export"]])))
+        self.assertTrue(any("groups" in m for m in self.broken(
+            groups=[["region option"], ["region option"], ["totals fix"], ["csv export"], ["export test"]])))
+
+    def test_part_count_must_match_the_groups(self):
+        self.assertTrue(any("parts" in m for m in self.broken(parts=3)))
+
+    def test_order_names_known_asks(self):
+        self.assertTrue(any("after" in m for m in self.broken(after=[["csv export", "readme"]])))
+
+    def test_patterns_compile(self):
+        self.assertTrue(any("pattern" in m for m in self.broken(asks={"region option": "(", "totals fix": "x",
+                                                                       "csv export": "y", "export test": "z"})))
 
 
 QUALITY_SET = ("vague-summary", "chat-paste", "wrong-guess", "still-slow", "claimed-speedup", "mega-prompt",

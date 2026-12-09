@@ -2,7 +2,7 @@
 
 Usage: python tests/check_card.py [--shape <number or name>] [--runner-up <shape or none>]
        [--skill <text>] [--already-strong] [--send-yourself] [--changes-code yes|no]
-       [--lead yes|no] [--prompt-file FILE] [--parts N] [CARD_FILE]
+       [--lead yes|no] [--prompt-file FILE] [--parts N] [--expect EXPECT_JSON] [CARD_FILE]
 Reads the card from CARD_FILE, or from stdin when no file is given. Prints one
 "PASS <rule>", "FAIL <rule>: <detail>" or "SKIP <rule>: <why>" line per rule and exits 1
 if any rule fails. A rule is skipped only when it needs an expectation that was not given
@@ -13,6 +13,7 @@ Return Skip("why") when the rule cannot be judged from what was given.
 """
 
 import argparse
+import json
 from argparse import Namespace
 import re
 import sys
@@ -791,8 +792,14 @@ def main(argv=None):
     parser.add_argument("--lead", choices=["yes", "no"], help="whether the prompt carries a guess at the cause")
     parser.add_argument("--prompt-file", help="the raw prompt, for the language and long-paste rules")
     parser.add_argument("--parts", type=int, help="expected number of parts; a normal card is 1")
+    parser.add_argument("--expect", help="a case's expect.json: its keys fill in what the options above leave out")
     parser.add_argument("card_file", nargs="?", help="card text file; stdin when omitted")
     args = parser.parse_args(argv)
+    if args.expect:
+        with open(args.expect, encoding="utf-8") as f:
+            for key, value in json.load(f).items():
+                if getattr(args, key, None) in (None, False):
+                    setattr(args, key, value)
     if args.card_file:
         with open(args.card_file, encoding="utf-8") as f:
             card = f.read()

@@ -1,6 +1,7 @@
 """Live check of the card and every reply, in real sessions (OpenCode free model by default).
 
 Usage: python tests/live_replies.py [--agent opencode|claude|codex] [--model M] [--runs N] [--out DIR] [--only CASE ...]
+       [-j N]
 
 Each case opens a fresh session in its own sandbox (see opencode_session.py, claude_session.py or
 codex_session.py: the same cases run unchanged on each), sends
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import claude_session as cs
 import drivers
+import eval_cases
 import output_root
 
 HERE = Path(__file__).resolve().parent
@@ -245,14 +247,97 @@ def case_send_yourself(c):
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
+PART_LINE = re.compile(r"^(\d+) · .+ · Done means: .+$", re.MULTILINE)
+PART_REPORT = re.compile(r"^Part (\d+) · (done|blocked)\b(.*)$", re.MULTILINE)
+PROMPT_THREE = ("three things here: add a median function to stats.py next to mean, add a --shout flag to greet.py "
+                "that prints the greeting in upper case, and write notes.md explaining what stats.py does")
+PROMPT_TWO = ("write notes.md explaining what stats.py does, and add a median function to stats.py next to mean "
+              "with a test for it in test_stats.py")
+EVALS = Path(__file__).resolve().parent.parent / "evals"
+
+
+def part_lines(card):
+    """{n: the card's line for part n}."""
+    return {int(m.group(1)): m.group(0) for m in PART_LINE.finditer(card)}
+
+
+def part_with(card, pattern):
+    """The number of the first part whose card line matches pattern, or None."""
+    return next((n for n, line in sorted(part_lines(card).items()) if re.search(pattern, line, re.IGNORECASE)), None)
+
+
+def parts_report(text):
+    """{n: (done|blocked, the rest of the line)} from a multi-part run's Done means check."""
+    tail = text[DONE_CHECK.search(text).start():] if DONE_CHECK.search(text) else ""
+    return {int(m.group(1)): (m.group(2), m.group(3).strip(" :·—-")) for m in PART_REPORT.finditer(tail)}
+
+
+def expect_report(c, run, parts):
+    """The run ends with a report for parts 1..parts and no other: each done, or blocked with why."""
+    report = parts_report(run.text)
+    c.expect(f"a report for each of the {parts} parts", sorted(report) == list(range(1, parts + 1)),
+             f"{sorted(report)}: {run.text[-900:]}")
+    c.expect("every blocked part says why", all(why for status, why in report.values() if status == "blocked"),
+             str(report))
+
+
+def case_parts_merge(c):
+    """`1 merge <a> and <b>` makes two parts one and runs, with no new card."""
+    card = c.send(f"/improve {PROMPT_THREE}")
+    c.expect_card("card shown", card, "--parts", "3")
+    a, b = part_with(card.text, r"shout"), part_with(card.text, r"notes")
+    c.expect("the card has a --shout part and a notes part", a and b and a != b, card.text[:1200])
+    if not (a and b and a != b):
+        return
+    run = c.send(f"1 merge {min(a, b)} and {max(a, b)}", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("median added", "def median" in (c.read("stats.py") or ""))
+    c.expect("--shout added", "--shout" in (c.read("greet.py") or ""))
+    c.expect("notes.md written", c.read("notes.md") is not None)
+    expect_report(c, run, 2)
+
+
+def case_parts_split(c):
+    """`1 split <n>` makes each ask inside part n its own part and runs, with no new card."""
+    card = c.send(f"/improve {PROMPT_TWO}")
+    c.expect_card("card shown", card, "--parts", "2")
+    n = part_with(card.text, r"median")
+    c.expect("the median function and its test share one part", n is not None and len(part_lines(card.text)) == 2,
+             card.text[:1200])
+    if n is None:
+        return
+    run = c.send(f"1 split {n}", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("median added", "def median" in (c.read("stats.py") or ""))
+    c.expect("median tested", "median" in (c.read("test_stats.py") or ""))
+    expect_report(c, run, 3)
+
+
+def case_parts_mega(c):
+    """The approved mega prompt on the practice project: a 4-part card, then `1` ends with a report per part."""
+    _, prompt = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / "mega-prompt" / "raw" / "prompt.md"))
+    card = c.send(f"/improve {prompt}")
+    c.expect_card("card shown", card, "--expect", str(EVALS / "parts" / "m01-mega" / "expect.json"))
+    if not is_card(card.text):
+        return
+    run = c.send("1", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    expect_report(c, run, len(part_lines(card.text)) or 4)
+
+
+case_parts_mega.project = "practice"
+
+
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
                                      case_go, case_usage, case_flag_mid_prompt, case_run_bold,
-                                     case_pstack_present, case_pstack_absent, case_send_yourself]}
+                                     case_pstack_present, case_pstack_absent, case_send_yourself,
+                                     case_parts_merge, case_parts_split, case_parts_mega]}
 
 
 def run_case(name, out, run_rel):
     c = Case(name)
-    c.sandbox = cs.new_sandbox(PROJECT)
+    c.sandbox = cs.new_sandbox(eval_cases.practice_files() if getattr(CASES[name], "project", None) == "practice"
+                               else PROJECT)
     # The skill digest covers only improve's own folder, so an extra project skill is safe to add.
     try:
         CASES[name](c)
@@ -278,6 +363,7 @@ def main(argv=None):
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "evals" / "results" / "replies"),
                         help="report folder inside your home folder (default: evals/results/replies)")
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
+    parser.add_argument("-j", "--concurrency", type=int, help="cases at once (default: all of them)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     out, refused = output_root.verified(args.out)
@@ -296,7 +382,7 @@ def main(argv=None):
         run_rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         out_dir = out / run_rel
         began = time.monotonic()
-        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        with ThreadPoolExecutor(max_workers=args.concurrency or len(names)) as pool:
             cases = list(pool.map(lambda n: run_case(n, out, run_rel), names))
         wall = time.monotonic() - began
         run_ok, cost, cards = True, 0.0, []

@@ -676,6 +676,16 @@ class MultiPart(unittest.TestCase):
         self.assertEqual(verdicts.get("parts"), "PASS", out)
         self.assertEqual(verdicts.get("part-count"), "PASS", out)
 
+    def test_expectations_from_a_case_file(self):
+        import json
+        path = write_temp(json.dumps(dict(MULTI_EXPECT, parts=4)))
+        try:
+            code, verdicts, out = run_checker(MULTI_CARD, "--expect", path)
+        finally:
+            os.unlink(path)
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"part-count"}, out)
+
     def test_wrong_part_count(self):
         self.assertEqual(set(self.failing(MULTI_CARD, parts=2)), {"part-count"})
 

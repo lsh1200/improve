@@ -1,0 +1,19 @@
+{
+ "parts": 2,
+ "changes_code": true,
+ "asks": {
+  "explain dedupe": "dedupe|keeps?|repeated|duplicate|copy",
+  "top option": "--top"
+ },
+ "groups": [
+  [
+   "explain dedupe"
+  ],
+  [
+   "top option"
+  ]
+ ],
+ "shapes": {
+  "explain dedupe": 3
+ }
+}

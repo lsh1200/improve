@@ -11,7 +11,9 @@ retried with backoff), the card through tests/check_card.py with the case's
 expect.json, and the judge items (graders/*.md of type llm) put to Opus in one tool-free call per card.
 
 Prints an accuracy table (case x run: expected shape against the card's, the checker's failed rules,
-the judge items) with totals, the cost and the time, and writes it to --out. Exits 1 if any card fails.
+the judge items) with totals, the cost and the time, and writes it to --out. A set whose cases label their
+asks (evals/parts) shows expected parts against the card's, and whether the merges and the order are right.
+Exits 1 if any card fails.
 """
 
 import argparse
@@ -43,6 +45,29 @@ def card_shape(text):
     """The shape number in the card header's first field, or None when no card came back."""
     m = HEADER_SHAPE.search(text or "")
     return int(m.group(1)) if m else None
+
+
+HEADER_PARTS = re.compile(r"^/improve · (\d+) parts\s*$", re.MULTILINE)
+
+
+def card_parts(text):
+    """The card's number of parts: N for '/improve · N parts', 1 for a normal card, None when no card came back."""
+    m = HEADER_PARTS.search(text or "")
+    if m:
+        return int(m.group(1))
+    return 1 if re.search(r"^/improve · ", text or "", re.MULTILINE) else None
+
+
+SPLIT_RULES = {"count": "part-count", "merges": "part-merges", "order": "part-order"}
+
+
+def split_scores(expect, failed_rules):
+    """{count, merges, order: right?} for a case that labels its asks (evals/parts); {} for any other case."""
+    if "asks" not in expect:
+        return {}
+    if "session" in failed_rules:
+        return {k: False for k in SPLIT_RULES}
+    return {k: rule not in failed_rules for k, rule in SPLIT_RULES.items()}
 
 
 def checker_args(expect, message=None):
@@ -122,6 +147,9 @@ class CardResult:
     error: str = ""
     judge_cost_usd: float = 0.0
     judge_text: str = ""
+    expected_parts: object = None
+    actual_parts: object = None
+    split: dict = field(default_factory=dict)
 
     @property
     def passed(self):
@@ -134,38 +162,60 @@ def run_one(driver, case, run, practice, options=None):
         step = drivers.with_backoff(driver, driver.start, case.message, sandbox, options or driver.Options())
     except Exception as e:  # a crashed session is a failed card; keep the others
         driver.remove_sandbox(sandbox)
-        return CardResult(case.name, run, case.expect["shape"], None, ["session"], {}, 0.0, 0, 0.0, "", repr(e))
+        return CardResult(case.name, run, case.expect.get("shape"), None, ["session"], {}, 0.0, 0, 0.0, "", repr(e),
+                          expected_parts=case.expect.get("parts"), split=split_scores(case.expect, ["session"]))
     driver.remove_sandbox(sandbox)
     card = step.text
-    failed = [name for name, detail in check_card.check(card, checker_args(case.expect, case.message)) if detail is not None]
+    # A Skip is a rule that had nothing to judge, never a failure.
+    failed = [name for name, detail in check_card.check(card, checker_args(case.expect, case.message))
+              if detail is not None and not isinstance(detail, check_card.Skip)]
     verdicts, judge_cost, answer = judge(case.judge_items, card) if case.judge_items else ({}, 0.0, "")
-    return CardResult(case.name, run, case.expect["shape"], card_shape(card), failed, verdicts, step.wall_s,
-                      step.tokens, step.cost_usd, card, judge_cost_usd=judge_cost, judge_text=answer)
+    return CardResult(case.name, run, case.expect.get("shape"), card_shape(card), failed, verdicts, step.wall_s,
+                      step.tokens, step.cost_usd, card, judge_cost_usd=judge_cost, judge_text=answer,
+                      expected_parts=case.expect.get("parts"), actual_parts=card_parts(card),
+                      split=split_scores(case.expect, failed))
 
 
 def totals(results):
     n = len(results)
     items = [v for r in results for v in r.judge.values()]
+    shaped = [r for r in results if r.expected_shape is not None]
+    split = [r for r in results if r.split]
     return {
-        "shape": (sum(r.actual_shape == r.expected_shape for r in results), n),
+        "shape": (sum(r.actual_shape == r.expected_shape for r in shaped), len(shaped)),
+        "split": (sum(all(r.split.values()) for r in split), len(split)),
         "checker": (sum(not r.failed_rules and not r.error for r in results), n),
         "judge": (sum(items), len(items)),
         "cards": (sum(r.passed for r in results), n),
     }
 
 
+def _yes(ok):
+    return "yes" if ok else "no"
+
+
 def render(results):
-    lines = ["| case | run | expected shape | card's shape | checker | judge | time s | tokens |",
-             "|---|---|---|---|---|---|---|---|"]
+    split = any(r.split for r in results)
+    if split:
+        lines = ["| case | run | expected parts | card's parts | merges | order | checker | judge | time s | tokens |",
+                 "|---|---|---|---|---|---|---|---|---|---|"]
+    else:
+        lines = ["| case | run | expected shape | card's shape | checker | judge | time s | tokens |",
+                 "|---|---|---|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: (r.case, r.run)):
         checker = "PASS" if not r.failed_rules else "FAIL " + ", ".join(r.failed_rules)
         judged = ", ".join(f"{k} {'pass' if v else 'fail'}" for k, v in r.judge.items()) or "-"
-        lines.append(f"| {r.case} | {r.run} | {r.expected_shape} | {r.actual_shape if r.actual_shape else 'no card'}"
-                     f" | {checker} | {judged} | {r.wall_s:.0f} | {r.tokens} |")
+        if split:
+            middle = (f"{r.expected_parts} | {r.actual_parts if r.actual_parts else 'no card'} | "
+                      f"{_yes(r.split.get('merges'))} | {_yes(r.split.get('order'))}")
+        else:
+            middle = f"{r.expected_shape} | {r.actual_shape if r.actual_shape else 'no card'}"
+        lines.append(f"| {r.case} | {r.run} | {middle} | {checker} | {judged} | {r.wall_s:.0f} | {r.tokens} |")
     t = totals(results)
     lines.append("")
+    first = ("count, merges and order right", t["split"]) if split else ("shape", t["shape"])
     lines.append("Totals: " + " · ".join(f"{label} {a}/{b}" for label, (a, b) in
-                                         (("shape", t["shape"]), ("checker", t["checker"]),
+                                         (first, ("checker", t["checker"]),
                                           ("judge items", t["judge"]), ("cards passing", t["cards"]))))
     return "\n".join(lines)
 
