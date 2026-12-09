@@ -124,12 +124,12 @@ Give one line per criterion in the run's Done means; for a `3` run, one line per
 
 ## The inventory command
 
-`/improve !inv <words>` (or `!inventory`) manages the user's entries. It never runs a prompt. The words say which of these to do; with no words, or words that fit none, reply with exactly `Usage: /improve !inv add <which skills, where> · list · remove <entry> · test <prompt>` and stop. Nothing is written to `inventory.md` until the user replies a plain `1` to a card that shows exactly that change. To save, read `inventory.md` again, apply only the approved change to what it holds now, keep every other line as it is, and write the file once. Find the data folder as in Picking the skill. Write each reply below as plain text, not inside a code block.
+`/improve !inv <words>` (or `!inventory`) manages the user's entries. It never runs a prompt. The words say which of these to do; with no words, or words that fit none, reply with exactly `Usage: /improve !inv add <which skills, where> · list · remove <entry> · test <prompt>` and stop. Nothing is written to `inventory.md` until the user replies a plain `1` to a card that shows exactly that change. To save, read `inventory.md` again immediately before the one write. If it changed since the card was shown, write nothing and show a fresh card from what it holds now; otherwise apply only the approved change, keep every other line as it is, and write the file once. Find the data folder as in Picking the skill. Write each reply below as plain text, not inside a code block.
 
 **add** (for example "add all my QS skills in ~/.claude/skills"):
-1. Find the skills: with a folder given, search its `<folder>/*/SKILL.md` files for `^(name|description):` with your file-search tool (Grep), not a shell command, and read nothing else of them; without a folder, use this session's skill list. Search no other folder.
+1. Find the skills: with a folder given, list its `<folder>/*/SKILL.md` files with your file tools (Glob), never a shell command, and read only each file's frontmatter block, from its first `---` line to the next: Read it with `limit` 5, and read on 5 lines at a time only while the closing `---` hasn't appeared. Take the name and description from that block. Without a folder, use this session's skill list. Search no other folder.
 2. Keep the skills the user's words ask for; the others go on the Left out line.
-3. Draft one entry per kept skill in the format above: the kind of task from the user's words and the description, the skill's folder as an absolute path, and a fallback line only when the description gives the steps.
+3. Draft one entry per kept skill in the format above: the kind of task from the user's words and the description, for a skill from the given folder its folder as an absolute path (`· found in session list` for one from the session list), and a fallback line only when the description gives the steps.
 4. Flag a clash under an entry when a saved entry or another drafted entry covers the same kind of task, so that one request would fit both; two skills for related but different tasks don't clash. Saving replaces the clashing saved entry. Two drafted entries that clash each get `Clash: entry <the other's number>; say which to keep.` instead, and the card offers no `1` until the user has said which to keep. Read `references/shapes.md` and flag a built-in override when a request for the entry's kind of task would get a shape whose built-in skill is named there, since the entry will then win over it.
 5. Show this card and end your turn:
 
@@ -160,7 +160,7 @@ Built-in (references/shapes.md)
 - <shape name> (<number>) → <skill> · fallback: <the fallback line>
 ```
 
-Write `- none yet` when there are no entries, and list all 12 shapes under Built-in.
+Find each entry's status with the file tools only (the session's skill list, then a Read of `<saved path>/SKILL.md` with `limit` 5), never a shell command. Write `- none yet` when there are no entries, and list all 12 shapes under Built-in.
 
 **remove <words>:** find the saved entry the words point to and show:
 

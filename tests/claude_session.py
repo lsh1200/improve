@@ -63,7 +63,8 @@ class Options:
     denied_tools: list = field(default_factory=list)  # deny rules, e.g. Read(//abs/path/**); deny beats allow
     guard: bool = True      # the session_guard.py hook: no tool touches PROTECTED, writes only inside the sandbox
     shell_only: list = None  # with the guard: the only exact Bash commands that may run (None: any not naming PROTECTED)
-    shell_patterns: list = None  # with the guard: regexes a whole Bash command may match instead of shell_only
+    log_command: dict = None  # with the guard: {"script", "data"}, the improve log command it also allows (see the hook)
+    read_only: list = None   # with the guard: folders inside the sandbox no tool may write to
 
 
 @dataclass
@@ -155,7 +156,8 @@ def parse_stream(lines):
                 if block.get("type") == "text" and block.get("text", "").strip():
                     texts.append(block["text"])
                 elif block.get("type") == "tool_use":
-                    calls.append({"name": block.get("name", ""), "input": block.get("input", {})})
+                    calls.append({"id": block.get("id", ""), "name": block.get("name", ""),
+                                  "input": block.get("input", {})})
         elif kind == "result":
             result = event
     if not result:
@@ -198,12 +200,19 @@ def guard_dir(sandbox):
 def write_guard_config(sandbox, options):
     d = guard_dir(sandbox)
     d.mkdir(parents=True, exist_ok=True)
+    tools = list(options.tools) if options.tools else LEAN_ARGS[-1].split(",")
     cfg = {"sandbox": str(Path(sandbox).resolve()), "home": str(Path.home()), "log": str(d / "log.jsonl"),
-           "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only,
-           "shell_patterns": options.shell_patterns}
+           "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only, "tools": tools,
+           "log_command": options.log_command, "read_only": options.read_only}
     path = d / f"config-{time.time_ns()}.json"
     path.write_text(json.dumps(cfg), encoding="utf-8")
     return path
+
+
+def unjudged(tool_calls, guard):
+    """The turn's tool calls with no guard decision for the same tool-call id and tool."""
+    judged = {(g.get("tool_use_id"), g.get("tool")) for g in guard if g.get("event", "PreToolUse") == "PreToolUse"}
+    return [c for c in tool_calls if (c.get("id"), c.get("name")) not in judged]
 
 
 def settings(guard_config=None):
@@ -212,8 +221,10 @@ def settings(guard_config=None):
     out = {"permissions": {"blockWritesOutsideWorkingDirectories": True}}
     if guard_config:
         hook = " ".join(shlex.quote(str(a)) for a in (sys.executable, GUARD, guard_config))
-        out["hooks"] = {"PreToolUse": [{"matcher": "*", "hooks": [
-            {"type": "command", "command": hook, "timeout": 30, "onFailure": "block"}]}]}
+        handler = {"type": "command", "command": hook, "timeout": 30, "onFailure": "block"}
+        # PreToolUse does not see shell commands a skill injects while loading; PreSkillShellCommand does.
+        out["hooks"] = {"PreToolUse": [{"matcher": "*", "hooks": [handler]}],
+                        "PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [handler]}]}
     return json.dumps(out)
 # Writes outside the working directory are refused in every permission mode (Claude Code permissions docs); a deny
 # rule could not leave the sandbox open, because deny always beats allow.
@@ -282,7 +293,7 @@ def _run(message, sandbox, options, resume=None):
         with open(log, "rb") if log.exists() else open(os.devnull, "rb") as f:
             f.seek(seen if log.exists() else 0)
             parsed["guard"] = [json.loads(l) for l in f.read().decode("utf-8").splitlines() if l.strip()]
-        if parsed["tool_calls"] and not parsed["guard"]:
+        if parsed["tool_calls"] and not parsed["guard"]:  # the hook never ran: the session was not guarded
             raise RuntimeError(f"the guard hook judged none of the turn's {len(parsed['tool_calls'])} tool calls")
     if not resume:
         if "improve" not in init.get("skills", []):

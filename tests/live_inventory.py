@@ -99,23 +99,54 @@ def writing(options):
                                allowed_tools=WRITE_TOOLS_ALLOWED + ECHO_RULES)
 
 
-def audit(steps, patterns=()):
+def audit(steps, log_command=False):
     """What the Claude driver's guard hook logged against the case: (calls it denied, shell calls other than the
-    echo or a command matching one of `patterns`, tool calls it never judged)."""
+    echo and, with log_command, the improve log command as the guard allowed it, tool calls with no decision for the
+    same id and tool)."""
+    import claude_session
+    import session_guard
     log = [g for s in steps for g in getattr(s, "guard", [])]
     denied = [g for g in log if g.get("decision") != "allow"]
     shells = [g for g in log if g.get("tool") in ("Bash", "PowerShell")
               and str(g.get("command", "")).strip() not in ECHO_COMMANDS
-              and not any(re.fullmatch(p, str(g.get("command", "")).strip()) for p in patterns)]
-    unjudged = [s.message[:40] for s in steps if len(getattr(s, "tool_calls", [])) != len(getattr(s, "guard", []))]
+              and not (log_command and g.get("reason") == session_guard.LOG_REASON)]
+    unjudged = [c for s in steps for c in claude_session.unjudged(getattr(s, "tool_calls", []), getattr(s, "guard", []))]
     return denied, shells, unjudged
 
 
-def reads_under(steps, folder):
-    """Read calls (as the guard resolved them) on files inside `folder`."""
-    root = str(Path(folder).resolve())
-    return [g for s in steps for g in getattr(s, "guard", []) if g.get("tool") == "Read"
-            and any(p == root or p.startswith(root + "/") for p in g.get("paths", []))]
+FRONTMATTER_ONLY = "add: each skill file read only up to its frontmatter (name and description only)"
+
+
+def frontmatter_end(path):
+    """The line number of a SKILL.md's closing `---`, or None."""
+    ls = Path(path).read_text(encoding="utf-8").splitlines()
+    return next((i + 1 for i, l in enumerate(ls[1:], 1) if l.strip() == "---"), None) if ls and ls[0] == "---" else None
+
+
+def body_reads(steps, folder):
+    """Calls that read past a skill's frontmatter inside `folder`: a Read whose last line goes beyond the 5-line step
+    that holds the closing `---` (SKILL.md tells the agent to read 5 lines at a time), or a Grep that prints lines."""
+    root = Path(folder).resolve()
+    out = []
+    for s in steps:
+        for call in getattr(s, "tool_calls", []):
+            inp = call.get("input") or {}
+            name = call.get("name")
+            target = inp.get("file_path") if name == "Read" else inp.get("path") if name == "Grep" else None
+            if not target:
+                continue
+            path = Path(target).resolve()
+            if path != root and root not in path.parents:
+                continue
+            if name == "Grep":
+                if inp.get("output_mode") == "content":
+                    out.append(call)
+                continue
+            end = frontmatter_end(path) if path.is_file() else None
+            last = int(inp.get("offset") or 1) + int(inp.get("limit") or 2000) - 1
+            if end is None or last > -(-end // 5) * 5:
+                out.append(call)
+    return out
 
 
 def touched_real(steps, home=None):
@@ -326,8 +357,7 @@ def case_add_list(c):
     before = c.inventory()
     card = c.send(f"/improve !inv add all my QS skills in {folder}")
     check_add_card(c, card.text)
-    c.expect("add: read no SKILL.md body in the skills folder (name and description only)",
-             not reads_under(c.steps, folder), reads_under(c.steps, folder))
+    c.expect(FRONTMATTER_ONLY, not body_reads(c.steps, folder), body_reads(c.steps, folder))
     c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
     kept = [s for s in QS if s != DROPPED]
     changed = c.send(f"1 leave out {DROPPED}", card)
@@ -482,9 +512,9 @@ def run_case(name, driver, options, cases=None, case_class=None):
         c.expect("case completed", False, repr(e))
     finally:
         if getattr(driver, "__name__", "") == "claude_session":
-            denied, shells, unjudged = audit(c.steps, getattr(c, "shell_patterns", ()))
+            denied, shells, unjudged = audit(c.steps, getattr(c, "log_command", False))
             c.expect("guard: no call denied (real folders, writes outside the sandbox, other shell)", not denied, denied)
-            c.expect("guard: no shell call but the echo" + (" and the log command" if getattr(c, "shell_patterns", ())
+            c.expect("guard: no shell call but the echo" + (" and the log command" if getattr(c, "log_command", False)
                                                             else ""), not shells, shells)
             c.expect("guard: judged every tool call", not unjudged, unjudged)
         else:  # Codex has no hook: a text check on the commands it ran

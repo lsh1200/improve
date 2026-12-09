@@ -319,7 +319,10 @@ class ClaudeSessionShell(unittest.TestCase):
 
 
 class GuardHook(unittest.TestCase):
-    """Ticket 20's guard hook enforces the shell: the echo on every turn, the log command on reply turns only."""
+    """Ticket 20's guard hook enforces the shell: the echo on every turn and, on reply turns only, the log command on
+    resolved paths: the sandbox's skill copy of log_run.py and a staging file directly in its data folder."""
+
+    LOG = "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json"
 
     def setUp(self):
         import session_guard
@@ -328,42 +331,78 @@ class GuardHook(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="guard-learn-")).resolve()
         self.addCleanup(__import__("shutil").rmtree, self.root, True)
         self.sandbox = self.root / "sbx"
-        self.sandbox.mkdir()
+        for sbx in (self.sandbox, self.root / "other"):  # a second copy of the skill and data folder elsewhere
+            (sbx / ".claude/skills/improve/scripts").mkdir(parents=True)
+            (sbx / ".claude/skills/improve/scripts/log_run.py").write_text("", encoding="utf-8")
+            (sbx / ".improve-data").mkdir()
 
     def cfg(self, reply_turn):
         import claude_session as cs
         opts = ll.session_options(cs.Options(model="claude-haiku-5-5"), self.sandbox, reply_turn)
         return {"sandbox": str(self.sandbox), "home": str(self.root / "home"), "log": str(self.root / "log.jsonl"),
                 "protect": [str(self.root / "home/.claude/improve-data")], "shell_only": opts.shell_only,
-                "shell_patterns": opts.shell_patterns}
+                "tools": opts.tools, "log_command": opts.log_command, "read_only": opts.read_only}
+
+    def decide(self, tool, inp, reply_turn):
+        return self.sg.decide({"tool_name": tool, "tool_input": inp, "cwd": str(self.sandbox)}, self.cfg(reply_turn))
 
     def allowed(self, cmd, reply_turn):
-        event = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.sandbox)}
-        return self.sg.decide(event, self.cfg(reply_turn))[0] == "allow"
+        return self.decide("Bash", {"command": cmd}, reply_turn)[0] == "allow"
 
     def test_the_log_command_runs_in_a_reply_turn_only(self):
-        cmd = "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json"
-        self.assertTrue(self.allowed(cmd, True))
-        self.assertFalse(self.allowed(cmd, False))
+        self.assertTrue(self.allowed(self.LOG, True))
+        self.assertEqual(self.decide("Bash", {"command": self.LOG}, True)[1], self.sg.LOG_REASON)
+        self.assertFalse(self.allowed(self.LOG, False))
         self.assertTrue(self.allowed('echo "$IMPROVE_DATA_DIR"', False))
 
+    def test_absolute_paths_to_the_same_files_are_the_same_command(self):
+        s = self.sandbox
+        self.assertTrue(self.allowed(f"python {s}/.claude/skills/improve/scripts/log_run.py "
+                                     f"{s}/.improve-data/run-00000000.json", True))
+
     def test_nothing_else_runs_in_a_reply_turn(self):
-        for cmd in ["python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json; rm -rf x",
-                    "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json && ls",
+        for cmd in [self.LOG + "; rm -rf x", self.LOG + " && ls", self.LOG + " extra",
                     "python3 .claude/skills/improve/scripts/log_run.py $(cat x)/.improve-data/run-ab12CD34.json",
                     "python3 .claude/skills/improve/scripts/log_run.py ~/.claude/improve-data/run-ab12CD34.json",
+                    "python3 .claude/skills/improve/scripts/log_run.py '.improve-data/run-ab12CD34.json'",
                     "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run.json",
                     "python3 -c 1", "cat README.md", "ls", "pwd", "echo hi", "git status"]:
             self.assertFalse(self.allowed(cmd, True), cmd)
 
-    def test_the_runner_audit_accepts_the_log_command_and_nothing_else(self):
-        log = "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json"
-        step = tli.FakeStep("4", "", Path("/x"), None, [{"name": "Bash"}, {"name": "Bash"}])
-        step.guard = [{"tool": "Bash", "decision": "allow", "command": log},
-                      {"tool": "Bash", "decision": "allow", "command": "cat README.md"}]
-        denied, shells, unjudged = ll.li.audit([step], ll.LearningCase.shell_patterns)
+    def test_another_root_for_the_script_or_the_staging_file_is_refused(self):
+        o = self.root / "other"
+        for cmd in [f"python3 {o}/.claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json",
+                    "python3 ../other/.claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json",
+                    f"python3 .claude/skills/improve/scripts/log_run.py {o}/.improve-data/run-ab12CD34.json",
+                    "python3 .claude/skills/improve/scripts/log_run.py ../other/.improve-data/run-ab12CD34.json",
+                    "python3 .claude/skills/improve/scripts/log_run.py .improve-data/sub/run-ab12CD34.json"]:
+            self.assertFalse(self.allowed(cmd, True), cmd)
+
+    def test_a_symlink_to_another_root_is_refused(self):
+        (self.sandbox / "skill-link").symlink_to(self.root / "other/.claude/skills/improve", target_is_directory=True)
+        (self.sandbox / "data-link").symlink_to(self.root / "other/.improve-data", target_is_directory=True)
+        self.assertFalse(self.allowed("python3 skill-link/scripts/log_run.py .improve-data/run-ab12CD34.json", True))
+        self.assertFalse(self.allowed("python3 .claude/skills/improve/scripts/log_run.py data-link/run-ab12CD34.json",
+                                      True))
+
+    def test_no_turn_may_write_to_the_skill_copy(self):
+        for reply_turn in (False, True):
+            for tool in ("Write", "Edit"):
+                d = self.decide(tool, {"file_path": ".claude/skills/improve/scripts/log_run.py"}, reply_turn)
+                self.assertEqual(d[0], "deny", (tool, reply_turn))
+        self.assertEqual(self.decide("Write", {"file_path": ".improve-data/run-ab12CD34.json"}, True)[0], "allow")
+
+    def test_the_runner_audit_accepts_the_log_command_the_guard_allowed_and_nothing_else(self):
+        step = tli.FakeStep("4", "", Path("/x"), None, [{"name": "Bash", "id": "a"}, {"name": "Bash", "id": "b"}])
+        step.guard = [{"tool": "Bash", "decision": "allow", "command": self.LOG, "reason": self.sg.LOG_REASON,
+                       "tool_use_id": "a"},
+                      {"tool": "Bash", "decision": "allow", "command": "cat README.md", "reason": "an allowed command",
+                       "tool_use_id": "b"}]
+        denied, shells, unjudged = ll.li.audit([step], ll.LearningCase.log_command)
         self.assertEqual([g["command"] for g in shells], ["cat README.md"])
         self.assertEqual((denied, unjudged), ([], []))
+        denied, shells, unjudged = ll.li.audit([step])  # other cases do not accept it
+        self.assertEqual(len(shells), 2)
 
 
 class SeededLogs(unittest.TestCase):

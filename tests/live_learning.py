@@ -44,7 +44,9 @@ CODE_TASK = "add a --top N option to csvsummary that prints only the N regions w
 REVISION = "make the Done means also name the test file that covers it"
 READ_ONLY = ("which function in csvsummary/stats.py works out the median, and what does it do with an empty list? "
              "dont change anything")
-# The log command SKILL.md asks for, as a session may spell its paths: what the shell allow rules and the audit accept.
+# The log command SKILL.md asks for, as a session may spell its paths: the shape the shell allow rules accept. The
+# guard decides on resolved paths (session_guard.log_command): the sandbox's skill copy of log_run.py and a staging
+# file directly in the sandbox's data folder.
 LOG_COMMAND = re.compile(r"python3? (?:[\w./-]*/)?\.claude/skills/improve/scripts/log_run\.py "
                          r"(?:[\w./-]*/)?\.improve-data/run-[A-Za-z0-9]{8}\.json")
 NOV_NAMED = "use site-cost-summary for the nov site cost report from data/costs-2026-11.csv"
@@ -110,8 +112,10 @@ class Learning:
 
 # Claude Code sessions run under ticket 20's guard hook (tests/session_guard.py), which judges every tool call: no
 # tool touches the real ~/.claude/improve-data or ~/.claude/skills, writes land only inside the sandbox, and the shell
-# runs only the two echo commands and, in reply turns, a command matching LOG_COMMAND. The permission rules below are
-# a second layer; run_case audits the guard's log (any denied call, any other shell call, any unjudged call fails).
+# runs only the two echo commands and, in reply turns, the log command (the skill copy's own script on a staging file
+# in the data folder, both by realpath). No turn may write to the skill copy, so the script that runs is the one
+# installed. The permission rules below are a second layer; run_case audits the guard's log (any denied call, any
+# other shell call, any unjudged call fails).
 ECHO_RULES = li.ECHO_RULES
 CARD_TOOLS = li.CARD_TOOLS
 REPLY_TOOLS = li.WRITE_TOOLS_ALLOWED
@@ -133,17 +137,20 @@ def session_options(options, sandbox, reply_turn):
     """The Options for a card turn (read only, plus printing the data folder) or a reply turn (also Edit and Write
     inside the sandbox, and logging the run). Drivers without these fields keep their own options."""
     fields = getattr(type(options), "__dataclass_fields__", {})
-    if "shell_patterns" not in fields:
+    if "log_command" not in fields:
         return options
+    sandbox = Path(sandbox).resolve()
+    skill = sandbox / ".claude" / "skills" / "improve"
     tools = REPLY_TOOLS if reply_turn else CARD_TOOLS
     allowed = tools + ECHO_RULES + (log_rules(sandbox) if reply_turn else [])
+    log = {"script": str(skill / "scripts" / "log_run.py"), "data": str(sandbox / ".improve-data")}
     return dataclasses.replace(options, tools=tools + ["Bash"], allowed_tools=allowed, denied_tools=li.guard_rules(),
                                persist=True, guard=True, shell_only=list(li.ECHO_COMMANDS),
-                               shell_patterns=[LOG_COMMAND.pattern] if reply_turn else None)
+                               log_command=log if reply_turn else None, read_only=[str(skill)])
 
 
 class LearningCase(li.Case):
-    shell_patterns = (LOG_COMMAND.pattern,)  # what run_case's guard audit accepts besides the echo
+    log_command = True  # run_case's guard audit also accepts the log command the guard allowed
 
     def send(self, message, previous=None):
         if previous is not None and dataclasses.is_dataclass(previous):
