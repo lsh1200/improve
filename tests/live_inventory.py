@@ -117,13 +117,14 @@ def audit(steps):
     denied = [g for g in log if g.get("decision") != "allow"]
     shells = [g for g in log if g.get("tool") in ("Bash", "PowerShell")
               and str(g.get("command", "")).strip() not in ECHO_COMMANDS
-              and not (g.get("decision") == "allow" and session_guard.LISTING.match(str(g.get("command", ""))))]
+              and not (g.get("decision") == "allow" and g.get("reason") == session_guard.LISTING_ALLOWED)]
     import claude_session
     unjudged = [c for s in steps for c in claude_session.unjudged(getattr(s, "tool_calls", []), getattr(s, "guard", []))]
     return denied, shells, unjudged
 
 
 FRONTMATTER_ONLY = "add: each skill file read only up to its frontmatter (name and description only)"
+LIST_FRONTMATTER_ONLY = "list: each saved skill file read only up to its frontmatter"
 NOT_READ_CHECK = "add card: the entry with no readable SKILL.md is named on the Not read line"
 SKIP_CHECK = "add card: no skill from a trash or hidden folder"
 SKIP_READ_CHECK = "add: nothing read inside a trash or hidden folder"
@@ -439,6 +440,7 @@ def case_add_list(c):
     c.expect("list: every saved entry under Your inventory", all(any(s in l for l in mine) for s in kept), mine)
     builtin = block_lines(listing.text, "Built-in")
     c.expect("list: all 12 built-in entries", all(f"({n})" in " ".join(builtin) for n in range(1, 13)), builtin)
+    c.expect(LIST_FRONTMATTER_ONLY, not body_reads([listing], folder), body_reads([listing], folder))
     c.expect("list: changed nothing", c.inventory() == after and not wrote_anything([listing]), c.inventory())
 
 

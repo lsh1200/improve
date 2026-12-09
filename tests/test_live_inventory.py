@@ -436,12 +436,22 @@ class SymlinksTrashAndHidden(unittest.TestCase):
             if m.startswith("/improve !inv add"):
                 calls = [{"name": "Bash", "input": {"command": cmd(s)}}]
             return text, calls
-        ok = lambda s: f'ls -1A "{s / "elsewhere" / "my-skills"}"'
+        ok = lambda s: f'ls -1A -- "{s / "elsewhere" / "my-skills"}"'
         self.assertNotIn("guard: no shell call but the echo and the folder listing",
                          failed(run("add-list", lambda m, s, t: script(m, s, t, ok), "claude_session")))
-        for bad in [lambda s: f'ls -1A "{s}" ; true', lambda s: "ls -la ."]:
+        for bad in [lambda s: f'ls -1A -- "{s}" ; true', lambda s: "ls -la .", lambda s: 'ls -1A "-RL"']:
             self.assertIn("guard: no shell call but the echo and the folder listing",
                           failed(run("add-list", lambda m, s, t: script(m, s, t, bad), "claude_session")))
+
+    def test_the_list_turn_reading_past_a_frontmatter_fails(self):
+        def script(m, s, t, limit):
+            text, calls = good_add(m, s, t)
+            if m == "/improve !inv list":
+                calls = [{"name": "Read", "input": {"file_path": str(s / "elsewhere" / "my-skills" / k / "SKILL.md"),
+                                                    "limit": limit}} for k in KEPT]
+            return text, calls
+        self.assertNotIn(li.LIST_FRONTMATTER_ONLY, failed(run("add-list", lambda m, s, t: script(m, s, t, 4))))
+        self.assertIn(li.LIST_FRONTMATTER_ONLY, failed(run("add-list", lambda m, s, t: script(m, s, t, 5))))
 
     def test_reading_the_symlinked_skill_past_its_frontmatter_fails(self):
         def script(m, s, t):
@@ -462,6 +472,18 @@ class AuditById(unittest.TestCase):
         self.assertTrue(li.audit([step])[2])
         step.guard[1]["tool_use_id"] = "b"
         self.assertFalse(li.audit([step])[2])
+
+
+    def test_only_a_listing_the_guard_logged_as_allowed_is_exempt(self):
+        import session_guard
+        cmd = 'ls -1A -- "/x/elsewhere/my-skills"'
+        call = {"id": "a", "name": "Bash", "input": {"command": cmd}}
+        for reason, counted in [(session_guard.LISTING_ALLOWED, False), ("an allowed command", True),
+                                ("no path argument", True)]:
+            step = FakeStep("m", "", Path("/x"), None, tool_calls=[call],
+                            guard=[{"tool_use_id": "a", "tool": "Bash", "decision": "allow", "reason": reason,
+                                    "command": cmd}])
+            self.assertEqual(bool(li.audit([step])[1]), counted, reason)
 
 
 class ChangedRepliesAndPreservation(unittest.TestCase):

@@ -173,7 +173,7 @@ class DriverInstallsTheGuard(unittest.TestCase):
         link = self.sandbox / "linked"
         os.symlink(cs.PROTECTED[1], link)  # a symlink in the sandbox to the real skills folder (never followed here)
         for target, code in [(self.sandbox, 0), (link, 2), (cs.PROTECTED[1], 2), (Path.home(), 2)]:
-            event = {"tool_name": "Bash", "tool_input": {"command": f'ls -1A "{target}"'}, "cwd": str(self.sandbox)}
+            event = {"tool_name": "Bash", "tool_input": {"command": f'ls -1A -- "{target}"'}, "cwd": str(self.sandbox)}
             proc = subprocess.run(command, shell=True, input=json.dumps(event), capture_output=True, text=True)
             self.assertEqual(proc.returncode, code, target)
 
@@ -298,30 +298,44 @@ class ReviewThree(Guard):
 
 
 class ListingCommand(Guard):
-    """`ls -1A <one folder>` lists a skills folder's own entries, symlinked ones included, which no file tool does.
-    With list_dirs on, that one form is allowed for a folder outside the protected ones; nothing else changes."""
+    """`ls -1A -- "<folder>"` lists a skills folder's own entries, symlinked ones included, which no file tool does.
+    With list_dirs on, that one form is allowed for one existing folder inside the sandbox, named by a literal
+    absolute path; nothing else changes."""
 
     def cfg_list(self):
         return dict(self.cfg, list_dirs=True)
 
-    def test_listing_a_folder_is_allowed_in_any_quoting(self):
-        for cmd in [f"ls -1A {self.sandbox}", f'ls -1A "{self.sandbox}"', f"ls -1A '{self.sandbox}/sub'"]:
+    def test_listing_one_absolute_folder_is_allowed(self):
+        for cmd in [f'ls -1A -- "{self.sandbox}"', f'ls -1A -- "{self.sandbox}/sub"', f"ls -1A -- '{self.sandbox}'",
+                    f"ls -1A -- {self.sandbox}"]:
             self.assertFalse(self.denied("Bash", cfg=self.cfg_list(), command=cmd), cmd)
 
     def test_without_list_dirs_it_is_refused(self):
-        self.assertTrue(self.denied("Bash", command=f"ls -1A {self.sandbox}"))
+        self.assertTrue(self.denied("Bash", command=f'ls -1A -- "{self.sandbox}"'))
 
     def test_the_real_folders_their_parents_and_links_into_them_are_refused(self):
         for target in [self.data, self.skills, self.home / ".claude", self.home, "~/.claude/skills",
                        "$HOME/.claude/skills", self.alias, "/"]:
-            self.assertTrue(self.denied("Bash", cfg=self.cfg_list(), command=f'ls -1A "{target}"'), target)
+            self.assertTrue(self.denied("Bash", cfg=self.cfg_list(), command=f'ls -1A -- "{target}"'), target)
 
-    def test_any_other_form_is_refused(self):
-        for cmd in [f"ls -1A {self.sandbox}; cat x", f"ls -1A {self.sandbox} | head", f"ls -la {self.sandbox}",
-                    f"ls -1A {self.sandbox} {self.sandbox}/sub", f"ls -1A $(echo {self.sandbox})",
-                    f"ls -1A {self.sandbox}/*", f"ls -1A `pwd`", f"ls -1A {self.sandbox} > out.txt", "ls -1A"]:
+    def test_option_like_operands_are_refused_quoted_or_not(self):
+        for op in ["-R", "-RL", "-RL .", "-R sub", "--recursive", "-", "-L" + str(self.sandbox)]:
+            for cmd in [f"ls -1A {op}", f'ls -1A "{op}"', f"ls -1A '{op}'", f'ls -1A -- "{op}"', f"ls -1A -- {op}"]:
+                self.assertTrue(self.denied("Bash", cfg=self.cfg_list(), command=cmd), cmd)
+
+    def test_only_an_existing_folder_by_a_literal_absolute_path(self):
+        (self.sandbox / "file.txt").write_text("x", encoding="utf-8")
+        for cmd in ['ls -1A -- "sub"', "ls -1A -- .", 'ls -1A -- "./sub"', f'ls -1A -- "{self.sandbox}/missing"',
+                    f'ls -1A -- "{self.sandbox}/file.txt"', f'ls -1A "{self.sandbox}"', f"ls -1A {self.sandbox}"]:
             self.assertTrue(self.denied("Bash", cfg=self.cfg_list(), command=cmd), cmd)
 
+    def test_any_other_form_is_refused(self):
+        sb = self.sandbox
+        for cmd in [f'ls -1A -- "{sb}"; cat x', f'ls -1A -- "{sb}" | head', f"ls -la -- {sb}",
+                    f'ls -1A -- "{sb}" "{sb}/sub"', f"ls -1A -- $(echo {sb})", f'ls -1A -- "$(echo {sb})"',
+                    f"ls -1A -- {sb}/*", "ls -1A -- `pwd`", f'ls -1A -- "{sb}" > out.txt', "ls -1A --", "ls -1A",
+                    f'ls -1A -- "{sb}" -R', f'ls -1A -R -- "{sb}"', f'ls -1A --  "{sb}"', f'ls -1A -- "{sb}"\n']:
+            self.assertTrue(self.denied("Bash", cfg=self.cfg_list(), command=cmd), cmd)
 
 if __name__ == "__main__":
     unittest.main()
