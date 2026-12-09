@@ -55,8 +55,8 @@ def fake_driver(script, name="fake_session"):
         root = Path(tempfile.mkdtemp(prefix="improve-oc-", dir=tmp))
         sandbox = root / "project"
         (sandbox / d.SKILL_SUBDIR).mkdir(parents=True)
-        shutil.copy2(REPO / "SKILL.md", sandbox / d.SKILL_SUBDIR / "SKILL.md")
-        shutil.copytree(REPO / "references", sandbox / d.SKILL_SUBDIR / "references")
+        for name in li.drivers.SKILL_FILES:
+            (shutil.copytree if (REPO / name).is_dir() else shutil.copy2)(REPO / name, sandbox / d.SKILL_SUBDIR / name)
         for rel, text in (files or {}).items():
             (sandbox / rel).parent.mkdir(parents=True, exist_ok=True)
             (sandbox / rel).write_text(text, encoding="utf-8")

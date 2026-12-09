@@ -109,15 +109,17 @@ def writing(options):
                                allowed_tools=WRITE_TOOLS_ALLOWED + SHELL_RULES)
 
 
-def audit(steps):
+def audit(steps, log_command=False):
     """What the Claude driver's guard hook logged against the case: (calls it denied, shell calls other than the
-    echo and the one-folder listing the guard allowed, tool calls with no decision for the same id and tool)."""
+    echo, the one-folder listing the guard allowed and, with log_command, the improve log command as the guard
+    allowed it, tool calls with no decision for the same id and tool)."""
     import session_guard
     log = [g for s in steps for g in getattr(s, "guard", [])]
     denied = [g for g in log if g.get("decision") != "allow"]
     shells = [g for g in log if g.get("tool") in ("Bash", "PowerShell")
               and str(g.get("command", "")).strip() not in ECHO_COMMANDS
-              and not (g.get("decision") == "allow" and g.get("reason") == session_guard.LISTING_ALLOWED)]
+              and not (g.get("decision") == "allow" and g.get("reason") == session_guard.LISTING_ALLOWED)
+              and not (log_command and g.get("reason") == session_guard.LOG_REASON)]
     import claude_session
     unjudged = [c for s in steps for c in claude_session.unjudged(getattr(s, "tool_calls", []), getattr(s, "guard", []))]
     return denied, shells, unjudged
@@ -309,7 +311,7 @@ class Case:
         skill_dir = self.sandbox / self.driver.SKILL_SUBDIR
         shutil.rmtree(skill_dir)
         skill_dir.mkdir(parents=True)
-        for name in ("SKILL.md", "references"):
+        for name in drivers.SKILL_FILES:
             src = REPO / name
             (shutil.copytree if src.is_dir() else shutil.copy2)(src, skill_dir / name)
 
@@ -552,20 +554,21 @@ CASES = {
 }
 
 
-def run_case(name, driver, options):
-    c = Case(name, driver, options)
+def run_case(name, driver, options, cases=None, case_class=None):
+    c = (case_class or Case)(name, driver, options)
     c.transcripts = []
     if "transcript" in {f.name for f in dataclasses.fields(options)}:  # raw turns, to see each tool's result
         c.options = dataclasses.replace(options, transcript=c.transcripts.append)
     try:
-        CASES[name][0](c)
+        (cases or CASES)[name][0](c)
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
         c.expect("case completed", False, repr(e))
     finally:
         if getattr(driver, "__name__", "") == "claude_session":
-            denied, shells, unjudged = audit(c.steps)
+            denied, shells, unjudged = audit(c.steps, getattr(c, "log_command", False))
             c.expect("guard: no call denied (real folders, writes outside the sandbox, other shell)", not denied, denied)
-            c.expect("guard: no shell call but the echo and the folder listing", not shells, shells)
+            c.expect("guard: no shell call but the echo and the folder listing"
+                     + (" and the log command" if getattr(c, "log_command", False) else ""), not shells, shells)
             c.expect("guard: judged every tool call", not unjudged, unjudged)
         else:  # Codex has no hook: a text check on the commands it ran
             touched = touched_real(c.steps)
@@ -587,27 +590,28 @@ def report(cases):
     return "\n".join(out)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--only", nargs="*", choices=sorted(CASES))
+def cli(doc, cases, default_out, argv=None, case_class=None):
+    """The command line shared by the live case runners: `cases` is {name: (function(case), agent or None)}."""
+    parser = argparse.ArgumentParser(description=doc.splitlines()[0])
+    parser.add_argument("--only", nargs="*", choices=sorted(cases))
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--agent", choices=["opencode", "claude"], default=drivers.DEFAULT,
-                        help="driver for every case but saved-path-codex")
+                        help="driver for every case that does not name its own")
     parser.add_argument("--model", help="model for --agent (default: the driver's own)")
-    parser.add_argument("--codex-model", help="model for saved-path-codex (default: the Codex driver's own)")
+    parser.add_argument("--codex-model", help="model for a case that runs on Codex (default: the Codex driver's own)")
     parser.add_argument("-j", "--concurrency", type=int, default=2)
-    parser.add_argument("--out", default=str(REPO / "evals" / "results" / "inventory"),
-                        help="report folder inside your home folder (default: evals/results/inventory)")
+    parser.add_argument("--out", default=str(REPO / "evals" / "results" / default_out),
+                        help=f"report folder inside your home folder (default: evals/results/{default_out})")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     out, refused = output_root.verified(args.out)
     if refused:  # checked before any session starts
         print(refused)
         return 2
-    names = args.only or list(CASES)
+    names = args.only or list(cases)
     plan = {}
     for name in names:
-        agent = CASES[name][1] or args.agent
+        agent = cases[name][1] or args.agent
         driver = drivers.load(agent)
         model = args.codex_model if agent == "codex" else args.model
         plan[name] = (driver, session_options(driver, model))
@@ -618,9 +622,9 @@ def main(argv=None):
         rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         began = time.monotonic()
         with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            cases = list(pool.map(lambda n: run_case(n, *plan[n]), names))
+            done = list(pool.map(lambda n: run_case(n, *plan[n], cases=cases, case_class=case_class), names))
         wall = time.monotonic() - began
-        for c in cases:
+        for c in done:
             for i, (label, text, _, check) in enumerate(c.cards, 1):
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.txt", text)
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.check.txt", check + "\n")
@@ -630,16 +634,20 @@ def main(argv=None):
                  "permission_denials": getattr(s, "permission_denials", [])} for s in c.steps], indent=2))
             for i, raw in enumerate(getattr(c, "transcripts", []), 1):
                 out.write(f"{rel}/{c.name}/turn-{i}.jsonl", raw)
-        text = report(cases)
-        tokens = sum(s.tokens for c in cases for s in c.steps)
-        cost = sum(s.cost_usd for c in cases for s in c.steps)
-        summary = (f"=== run {run}: {sum(c.passed for c in cases)}/{len(cases)} cases pass · "
-                   f"{sum(len(c.steps) for c in cases)} turns · {tokens} tokens · cost USD {cost:.3f} · wall {wall:.0f}s")
+        text = report(done)
+        tokens = sum(s.tokens for c in done for s in c.steps)
+        cost = sum(s.cost_usd or 0 for c in done for s in c.steps)
+        summary = (f"=== run {run}: {sum(c.passed for c in done)}/{len(done)} cases pass · "
+                   f"{sum(len(c.steps) for c in done)} turns · {tokens} tokens · cost USD {cost:.3f} · wall {wall:.0f}s")
         out.write(f"{rel}/report.md", text + "\n\n" + summary + "\n")
         print(text + "\n" + summary)
-        all_ok &= all(c.passed for c in cases)
+        all_ok &= all(c.passed for c in done)
     print(f"\nCards and reports: {out.path}")
     return 0 if all_ok else 1
+
+
+def main(argv=None):
+    return cli(__doc__, CASES, "inventory", argv)
 
 
 if __name__ == "__main__":

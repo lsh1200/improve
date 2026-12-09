@@ -10,6 +10,8 @@ import importlib
 import threading
 import time
 
+SKILL_FILES = ["SKILL.md", "references", "scripts"]  # what an install copies into skills/improve
+
 DRIVERS = {"opencode": "opencode_session", "claude": "claude_session", "codex": "codex_session"}
 DEFAULT = "opencode"
 

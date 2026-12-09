@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SKILL_FILES = ["SKILL.md", "references"]
+from drivers import SKILL_FILES
 SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -71,6 +71,8 @@ class Options:
     guard: bool = True      # the session_guard.py hook: no tool touches PROTECTED, writes only inside the sandbox
     shell_only: list = None  # with the guard: the only exact Bash commands that may run (None: no shell, unless...)
     sandboxed_shell: bool = False  # ...this: any shell command, confined by Claude Code's Bash sandbox (quality runs)
+    log_command: dict = None  # with the guard: {"script", "data"}, the improve log command it also allows (see the hook)
+    read_only: list = None   # with the guard: folders inside the sandbox no tool may write to
     list_dirs: bool = False  # with the guard: also `ls -1A -- "<one folder inside the sandbox>"` (session_guard.LISTING)
 
 
@@ -257,7 +259,8 @@ def write_guard_config(sandbox, options):
     tools = list(options.tools) if options.tools else LEAN_ARGS[-1].split(",")
     cfg = {"sandbox": str(Path(sandbox).resolve()), "home": str(Path.home()), "log": str(d / "log.jsonl"),
            "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only, "tools": tools,
-           "sandboxed_shell": options.sandboxed_shell, "list_dirs": options.list_dirs}
+           "sandboxed_shell": options.sandboxed_shell, "list_dirs": options.list_dirs,
+           "log_command": options.log_command, "read_only": options.read_only}
     path = d / f"config-{time.time_ns()}.json"
     path.write_text(json.dumps(cfg), encoding="utf-8")
     return path
@@ -321,6 +324,8 @@ def command(options, resume=None, sandbox=None, guard_config=None):
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
            "--allowedTools", *allow_rules(options.allowed_tools, sandbox)]
+    if options.denied_tools:
+        cmd += ["--disallowedTools", *options.denied_tools]
     if options.lean:
         cmd += LEAN_ARGS[:-1] + [",".join(options.tools)] if options.tools else LEAN_ARGS
     if not options.persist:
