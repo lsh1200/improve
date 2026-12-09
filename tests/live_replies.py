@@ -209,14 +209,15 @@ def case_run_bold(c):
 
 def case_pstack_present(c):
     """With pstack loaded, a repeated correction names pstack:correct as the skill."""
-    if cs.__name__ == "claude_session":
+    if cs.__name__ == "claude_session" and PSTACK.is_dir():
         c.options = cs.Options(plugin_dirs=[str(PSTACK)])
-    else:  # OpenCode and Codex load no Claude plugins: an invented stand-in with the same name and job
+    else:  # no pstack here, or a driver without Claude plugins: an invented stand-in with the same name and job
         (c.sandbox / ".claude" / "skills" / "pstack-correct").mkdir(parents=True)
         (c.sandbox / ".claude" / "skills" / "pstack-correct" / "SKILL.md").write_text(CORRECT_STUB, encoding="utf-8")
     card = c.send(f"/improve {PROMPT_AGAIN}")
     if hasattr(card, "skills"):
-        c.expect("pstack was loaded", "pstack:correct" in card.skills, str(card.skills)[:300])
+        # Claude Code lists a project skill by its folder name, so the stand-in shows as pstack-correct
+        c.expect("pstack was loaded", {"pstack:correct", "pstack-correct"} & set(card.skills), str(card.skills)[:300])
     c.expect_card("card shown", card, "--shape", "7", "--skill", "pstack:correct (built-in)")
     c.expect("rewrite hands work to the skill", "pstack:correct" in section(card.text, "Rewrite"), card.text[:900])
     cancel = c.send("4", card)
