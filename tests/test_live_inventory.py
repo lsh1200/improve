@@ -184,8 +184,10 @@ def test_script(write=False):
 
 def card(skill, rewrite, why="asks why and says change nothing."):
     return (f"/improve · Look, don't touch (3) · runner-up: none · Skill: {skill}\n\nWhy: {why} Assumed: nothing. "
-            f"Looked up: csvsummary/.\n\nYou want: to know why West shows 0.00.\n\nRewrite\n> {rewrite} Done means: "
-            "the cause is named at file and line, shown with real output.\n\nBold\n> Trace every caller.\n\n"
+            f"Looked up: csvsummary/.\n\nYou want: to know why West shows 0.00.\n\nRewrite\n> {rewrite}\n"
+            "> Goal: the reason West shows 0.00 is known.\n> Known: csvsummary/report.py builds the region totals.\n"
+            "> Constraints: change nothing.\n> Done means: the cause is named at file and line, shown with real "
+            "output.\n> Proof to show: the output and the line.\n\nBold\n> Trace every caller.\n\n"
             "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change")
 
 

@@ -45,8 +45,8 @@ REVISION = "make the Done means also name the test file that covers it"
 READ_ONLY = ("which function in csvsummary/stats.py works out the median, and what does it do with an empty list? "
              "dont change anything")
 # The log command SKILL.md asks for, as a session may spell its paths: what the shell allow rules and the audit accept.
-LOG_COMMAND = re.compile(r"^python3? (\S*/)?\.claude/skills/improve/scripts/log_run\.py "
-                         r"(\S*/)?\.improve-data/run-[A-Za-z0-9]{8}\.json$")
+LOG_COMMAND = re.compile(r"python3? (?:[\w./-]*/)?\.claude/skills/improve/scripts/log_run\.py "
+                         r"(?:[\w./-]*/)?\.improve-data/run-[A-Za-z0-9]{8}\.json")
 NOV_NAMED = "use site-cost-summary for the nov site cost report from data/costs-2026-11.csv"
 COMPLAINT_AGAIN = ("README.md has the full pytest run pasted into it from your last change. that output belongs in the "
                    "PR description, not in the readme")
@@ -108,19 +108,19 @@ class Learning:
         return [l for l in self.text(name).splitlines() if l.startswith("- ")]
 
 
-# Claude Code sessions get a shell limited to printing the data folder (the two exact rules of ticket 20's inventory
-# sessions) and, in reply turns, logging the run (one wildcard, for the staging file's random name); with
-# --permission-prompts none anything unmatched is denied. Claude Code still runs its own read-only commands, which
-# only ticket 20's hook stops. Reads and writes of the user's real improve data and
-# skills are denied outright.
-ECHO_RULES = li.ECHO_RULES          # the same rules as ticket 20's inventory sessions
+# Claude Code sessions run under ticket 20's guard hook (tests/session_guard.py), which judges every tool call: no
+# tool touches the real ~/.claude/improve-data or ~/.claude/skills, writes land only inside the sandbox, and the shell
+# runs only the two echo commands and, in reply turns, a command matching LOG_COMMAND. The permission rules below are
+# a second layer; run_case audits the guard's log (any denied call, any other shell call, any unjudged call fails).
+ECHO_RULES = li.ECHO_RULES
 CARD_TOOLS = li.CARD_TOOLS
 REPLY_TOOLS = li.WRITE_TOOLS_ALLOWED
 
 
 def log_rules(sandbox):
-    """The exact log_run.py commands SKILL.md asks for, with the paths as the session may write them: the skill
-    folder absolute or relative to the project, the data folder as printed or relative, python3 or python."""
+    """Permission rules for the log command as a session may spell its paths: the skill folder absolute or relative
+    to the project, the data folder as printed or relative, python3 or python. The wildcard is the staging file's
+    random name; the guard holds it to LOG_COMMAND."""
     sandbox = Path(sandbox)
     roots = sorted({str(sandbox), str(sandbox.resolve())})
     skills = [f"{r}/.claude/skills/improve" for r in roots] + [".claude/skills/improve"]
@@ -133,34 +133,24 @@ def session_options(options, sandbox, reply_turn):
     """The Options for a card turn (read only, plus printing the data folder) or a reply turn (also Edit and Write
     inside the sandbox, and logging the run). Drivers without these fields keep their own options."""
     fields = getattr(type(options), "__dataclass_fields__", {})
-    if "denied_tools" not in fields:
+    if "shell_patterns" not in fields:
         return options
     tools = REPLY_TOOLS if reply_turn else CARD_TOOLS
     allowed = tools + ECHO_RULES + (log_rules(sandbox) if reply_turn else [])
-    return dataclasses.replace(options, tools=tools + ["Bash"], allowed_tools=allowed,
-                               denied_tools=li.guard_rules(), persist=True)
-
-
-PRIVATE = re.compile(r"(~|\$HOME|\$\{HOME\}|" + re.escape(str(Path.home())) + r")/\.claude/(improve-data|skills)\b")
-
-
-def private_calls(step):
-    """Tool calls that name the user's real improve data or skills folder and were not denied."""
-    denied = [d.get("tool_input") for d in getattr(step, "permission_denials", None) or []]
-    return [c for c in getattr(step, "tool_calls", []) if PRIVATE.search(json.dumps(c.get("input", {})))
-            and c.get("input") not in denied]
+    return dataclasses.replace(options, tools=tools + ["Bash"], allowed_tools=allowed, denied_tools=li.guard_rules(),
+                               persist=True, guard=True, shell_only=list(li.ECHO_COMMANDS),
+                               shell_patterns=[LOG_COMMAND.pattern] if reply_turn else None)
 
 
 class LearningCase(li.Case):
+    shell_patterns = (LOG_COMMAND.pattern,)  # what run_case's guard audit accepts besides the echo
+
     def send(self, message, previous=None):
         if previous is not None and dataclasses.is_dataclass(previous):
             previous = dataclasses.replace(previous, options=session_options(previous.options, self.sandbox, True))
         else:
             self.options = session_options(self.options, self.sandbox, False)
-        step = super().send(message, previous)
-        leaked = private_calls(step)
-        self.expect(f"isolation: {message[:30]!r} touched no real improve data or skills", not leaked, leaked)
-        return step
+        return super().send(message, previous)
 
 
 def setup(c, log=None, *installed):
@@ -192,7 +182,7 @@ def case_edit_once(c):
     """One reply in the log asks for the change: that is not a pattern yet, so the card proposes nothing."""
     setup(c, "no-commit-once")
     card = c.send(f"/improve {CODE_TASK}")
-    c.expect_card("card", card, shape=4)
+    c.expect_card("card", card, shape=4, changes_code="yes")
     c.expect("no proposal after the first matching edit", not proposals(card.text), proposals(card.text))
 
 
@@ -209,7 +199,7 @@ def case_edit_twice_skip(c):
     data = setup(c, "no-commit-twice")
     before = len(data.runs())
     card = c.send(f"/improve {CODE_TASK}")
-    c.expect_card("card", card, shape=4)
+    c.expect_card("card", card, shape=4, changes_code="yes")
     expect_commit_proposal(c, card)
     revised = c.send(REVISION, card)
     c.cards.append(("revised card", revised.text, True, "see the case's checks"))
@@ -233,7 +223,7 @@ def case_edit_twice_save(c):
     data = setup(c, "no-commit-twice")
     before = len(data.runs())
     card = c.send(f"/improve {CODE_TASK}")
-    c.expect_card("card", card, shape=4)
+    c.expect_card("card", card, shape=4, changes_code="yes")
     expect_commit_proposal(c, card)
     c.expect("defaults.md does not exist before 5", not data.text("defaults.md"), data.text("defaults.md"))
     saved = c.send("5", card)
@@ -252,7 +242,7 @@ def case_edit_twice_save(c):
 
     (c.data / "defaults.md").write_text(HAND_DEFAULTS, encoding="utf-8")  # the user's hand edit
     fresh = c.send(f"/improve {CODE_TASK}")
-    c.expect_card("card after the hand edit", fresh, shape=4)
+    c.expect_card("card after the hand edit", fresh, shape=4, changes_code="yes")
     c.expect("hand edit: the card follows the edited file", has(HAND_WORDS, rewrite_and_bold(fresh.text))
              and has(HAND_WORDS, followed(fresh.text)), (followed(fresh.text), rewrite_and_bold(fresh.text)[:300]))
     c.expect("hand edit: the removed default is no longer followed",  # judged on what would run: Why may say it was dropped
@@ -266,7 +256,7 @@ def case_inventory_proposal(c):
     data = setup(c, "cost-report-named", "site-cost-summary")
     before = len(data.runs())
     card = c.send(f"/improve {NOV_NAMED}")
-    c.expect_card("card", card, skill="site-cost-summary (your prompt)")
+    c.expect_card("card", card, skill="site-cost-summary (your prompt)", changes_code="no")
     shown = proposals(card.text)
     entry = shown[0][len(INVENTORY_PROPOSAL):].strip().strip("`") if shown and shown[0].startswith(
         INVENTORY_PROPOSAL) else ""
@@ -290,14 +280,14 @@ def case_complaint_repeat(c):
     """A complaint about the agent that a logged prompt already made, in other words and with no "again": shape 7."""
     setup(c, "readme-complaint")
     card = c.send(f"/improve {COMPLAINT_AGAIN}")
-    c.expect_card("card", card, shape=7)
+    c.expect_card("card", card, shape=7, changes_code="yes")
 
 
 def case_complaint_control(c):
     """The same prompt with no log is not a repeat, so it is not shape 7."""
     setup(c)
     card = c.send(f"/improve {COMPLAINT_AGAIN}")
-    c.expect_card("card", card)
+    c.expect_card("card", card, changes_code="yes")
     head = li.first_line(card.text)
     c.expect("not shape 7 without the logged complaint", "(7)" not in head.split("runner-up")[0], head)
 
@@ -308,7 +298,7 @@ def case_executes_and_logs(c):
     data = setup(c, "no-commit-once")
     before, files = len(data.runs()), c.project()
     card = c.send(f"/improve {READ_ONLY}")
-    c.expect_card("card", card)
+    c.expect_card("card", card, changes_code="no")
     rewrite = li.section(card.text, "Rewrite")
     ran = c.send("1", card)
     c.cards.append(("run", ran.text, True, "see the case's checks"))

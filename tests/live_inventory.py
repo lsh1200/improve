@@ -99,13 +99,14 @@ def writing(options):
                                allowed_tools=WRITE_TOOLS_ALLOWED + ECHO_RULES)
 
 
-def audit(steps):
+def audit(steps, patterns=()):
     """What the Claude driver's guard hook logged against the case: (calls it denied, shell calls other than the
-    echo, tool calls it never judged)."""
+    echo or a command matching one of `patterns`, tool calls it never judged)."""
     log = [g for s in steps for g in getattr(s, "guard", [])]
     denied = [g for g in log if g.get("decision") != "allow"]
     shells = [g for g in log if g.get("tool") in ("Bash", "PowerShell")
-              and str(g.get("command", "")).strip() not in ECHO_COMMANDS]
+              and str(g.get("command", "")).strip() not in ECHO_COMMANDS
+              and not any(re.fullmatch(p, str(g.get("command", "")).strip()) for p in patterns)]
     unjudged = [s.message[:40] for s in steps if len(getattr(s, "tool_calls", [])) != len(getattr(s, "guard", []))]
     return denied, shells, unjudged
 
@@ -281,6 +282,8 @@ class Case:
         """The review card passes check_card with the given expectations (shape, skill, ...)."""
         args = argparse.Namespace(**{"shape": None, "runner_up": None, "skill": None, "already_strong": False,
                                      "send_yourself": False, **expect})
+        if getattr(args, "prompt", None) is None:  # ticket 18's language and long-paste rules read the raw prompt
+            args.prompt = re.sub(r"^/improve\s*(?:!\w+\s*)*", "", step.message)
         failed = [f"{n}: {d}" for n, d in check_card.check(step.text, args) if d is not None]
         self.cards.append((label, step.text, not failed, "\n".join(failed) or "all rules pass"))
         self.expect(f"{label}: card checker", not failed, "; ".join(failed))
@@ -451,7 +454,8 @@ def case_saved_path_codex(c):
     saved = c.place("site-cost-summary", "qs-skills")
     c.seed(COST_TASK, "site-cost-summary", saved, "total, by supplier largest first, flag duplicates and credits")
     card = c.send(f"/improve {NOV}")
-    c.expect_card("card", card, skill="site-cost-summary, read from its saved path (your inventory)")
+    c.expect_card("card", card, skill="site-cost-summary, read from its saved path (your inventory)",
+                  changes_code="no")
     m = READ_SAVED.search(section(card.text, "Rewrite"))
     c.expect("rewrite says to read the saved SKILL.md and follow it", m and same_folder(m.group(1), saved),
              section(card.text, "Rewrite")[:400])
@@ -479,9 +483,10 @@ def run_case(name, driver, options, cases=None, case_class=None):
         c.expect("case completed", False, repr(e))
     finally:
         if getattr(driver, "__name__", "") == "claude_session":
-            denied, shells, unjudged = audit(c.steps)
+            denied, shells, unjudged = audit(c.steps, getattr(c, "shell_patterns", ()))
             c.expect("guard: no call denied (real folders, writes outside the sandbox, other shell)", not denied, denied)
-            c.expect("guard: no shell call but the echo", not shells, shells)
+            c.expect("guard: no shell call but the echo" + (" and the log command" if getattr(c, "shell_patterns", ())
+                                                            else ""), not shells, shells)
             c.expect("guard: judged every tool call", not unjudged, unjudged)
         else:  # Codex has no hook: a text check on the commands it ran
             touched = touched_real(c.steps)

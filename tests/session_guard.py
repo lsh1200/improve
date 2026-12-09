@@ -5,6 +5,8 @@ Claude Code sends the tool call as JSON on stdin. The config, written by the dri
   sandbox     the project folder; Write, Edit, MultiEdit and NotebookEdit may touch only paths inside it
   protect     folders no tool may touch (the real ~/.claude/improve-data and ~/.claude/skills)
   shell_only  a list of exact Bash commands, the only ones that may run; null: any command not naming a protected folder
+  shell_patterns  regular expressions a whole command may match instead (a staging file's random name); with
+              either list set, a command in neither is refused
   home        the home folder `~` and $HOME mean
   log         a JSONL file: one line per call with the tool, the decision, the reason, the resolved paths, the command
 
@@ -73,10 +75,12 @@ def decide(event, cfg):
 
     if tool in SHELL_TOOLS:
         cmd = str(inp.get("command", ""))
-        if cfg.get("shell_only") is not None:
-            if cmd.strip() in cfg["shell_only"]:
+        only, patterns = cfg.get("shell_only"), cfg.get("shell_patterns") or []
+        if only is not None or patterns:
+            if cmd.strip() in (only or []) or any(re.fullmatch(p, cmd.strip()) for p in patterns):
                 return "allow", "an allowed command", []
-            return "deny", "refused: the only shell commands allowed here are " + " and ".join(cfg["shell_only"]), []
+            return "deny", "refused: the only shell commands allowed here are " + " and ".join(
+                list(only or []) + [f"/{p}/" for p in patterns]), []
         spellings = [s for p in cfg.get("protect", []) for s in
                      (p, os.path.realpath(p), "~/" + os.path.relpath(p, home), "$HOME/" + os.path.relpath(p, home),
                       "${HOME}/" + os.path.relpath(p, home))]

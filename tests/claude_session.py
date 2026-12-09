@@ -63,6 +63,7 @@ class Options:
     denied_tools: list = field(default_factory=list)  # deny rules, e.g. Read(//abs/path/**); deny beats allow
     guard: bool = True      # the session_guard.py hook: no tool touches PROTECTED, writes only inside the sandbox
     shell_only: list = None  # with the guard: the only exact Bash commands that may run (None: any not naming PROTECTED)
+    shell_patterns: list = None  # with the guard: regexes a whole Bash command may match instead of shell_only
 
 
 @dataclass
@@ -198,7 +199,8 @@ def write_guard_config(sandbox, options):
     d = guard_dir(sandbox)
     d.mkdir(parents=True, exist_ok=True)
     cfg = {"sandbox": str(Path(sandbox).resolve()), "home": str(Path.home()), "log": str(d / "log.jsonl"),
-           "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only}
+           "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only,
+           "shell_patterns": options.shell_patterns}
     path = d / f"config-{time.time_ns()}.json"
     path.write_text(json.dumps(cfg), encoding="utf-8")
     return path

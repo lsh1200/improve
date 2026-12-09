@@ -64,21 +64,37 @@ class Agent:
 
     # the card
     def card(self, sandbox, prompt, proposal):
+        """A card that passes ticket 18's checker: the five skeleton parts, the fix-it sentences on code work, and
+        the owner sentence on the Bold of code work in shape 4."""
         data = sandbox / ".improve-data"
         runs = [json.loads(l) for l in self.read(data, log_run.LOG).splitlines()][-30:]
         repeat = any("pytest" in r["prompt"] for r in runs) and "pytest" in prompt
-        shape = 7 if ("always_7" in self.faults or (repeat and "no_shape_7" not in self.faults)) else 4
-        name = "Make the mistake impossible" if shape == 7 else "Just do it"
+        read_only = "dont change anything" in prompt
+        shape = 7 if ("always_7" in self.faults or (repeat and "no_shape_7" not in self.faults)) else \
+            3 if read_only else 4
+        name = {7: "Make the mistake impossible", 3: "Look, don't touch", 4: "Just do it"}[shape]
         named = "site-cost-summary" if "site-cost-summary" in prompt else None
+        code = not read_only and not named
         skill = f"{named} (your prompt)" if named else "none, improve writes the prompt (built-in)"
         defaults = self.defaults(data)
         followed = f" {ll.FOLLOWED} {'; '.join(defaults)}" if defaults else ""
         out = [f"/improve · {name} ({shape}) · runner-up: none · Skill: {skill}", "",
                f"Why: a task with one deliverable. Assumed: nothing. Looked up: csvsummary/cli.py.{followed}", "",
                "You want: the change made and checked.", "", "Rewrite",
-               f"> Make this change: {prompt}. {' '.join(defaults)}",
-               "> Done means: `python -m unittest discover -s tests` passes and the new output is shown.", "",
-               "Bold", "> Also cover the edge cases with tests.", ""]
+               f"> Goal: {prompt}.",
+               "> Known: csvsummary/cli.py parses the arguments and report.py prints the summary.",
+               f"> Constraints: the other output stays as it is. {' '.join(defaults)}"]
+        if code:
+            out += ["> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. "
+                    "Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every "
+                    "place with the same fault, restructure as much as a proper fix needs, and list anything beyond "
+                    "that as a follow-up. Add a test that fails before and passes after."]
+        out += ["> Done means: `python -m unittest discover -s tests` passes and the new output is shown.",
+                "> Proof to show: the command's output.", "", "Bold", "> Also cover the edge cases with tests."]
+        if code and shape == 4:
+            out += ["> You are the owner and long-term maintainer of this codebase, and its design is up to you. "
+                    "Report the full diff."]
+        out.append("")
         if proposal:
             out += [proposal["text"], "",
                     "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change"]
@@ -284,8 +300,8 @@ class ClaudeSessionShell(unittest.TestCase):
                "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json; rm -rf x",
                "python3 .claude/skills/improve/scripts/log_run.py ~/.claude/improve-data/run-ab12CD34.json2",
                "python3 -c 1"]
-        self.assertTrue(all(ll.LOG_COMMAND.match(c) for c in ok))
-        self.assertFalse([c for c in bad if ll.LOG_COMMAND.match(c)])
+        self.assertTrue(all(ll.LOG_COMMAND.fullmatch(c) for c in ok))
+        self.assertFalse([c for c in bad if ll.LOG_COMMAND.fullmatch(c)])
 
     def test_the_real_data_and_skills_folders_are_denied(self):
         opts, cmd = self.args(True)
@@ -300,17 +316,52 @@ class ClaudeSessionShell(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--permission-prompts") + 1], "none")
 
 
-class Isolation(unittest.TestCase):
-    def test_a_call_on_the_real_data_folder_fails_unless_it_was_denied(self):
-        call = {"name": "Bash", "input": {"command": "printenv IMPROVE_DATA_DIR; ls -la ~/.claude/improve-data"}}
-        step = tli.FakeStep("m", "", Path("/x"), None, [call])
-        self.assertEqual(ll.private_calls(step), [call])
-        step.permission_denials = [{"tool_name": "Bash", "tool_input": call["input"]}]
-        self.assertEqual(ll.private_calls(step), [])
-        home = {"name": "Read", "input": {"file_path": str(Path.home() / ".claude" / "skills" / "x" / "SKILL.md")}}
-        self.assertEqual(ll.private_calls(tli.FakeStep("m", "", Path("/x"), None, [home])), [home])
-        sandbox = {"name": "Read", "input": {"file_path": "/var/folders/T/sbx/.claude/skills/improve/SKILL.md"}}
-        self.assertEqual(ll.private_calls(tli.FakeStep("m", "", Path("/x"), None, [sandbox])), [])
+class GuardHook(unittest.TestCase):
+    """Ticket 20's guard hook enforces the shell: the echo on every turn, the log command on reply turns only."""
+
+    def setUp(self):
+        import session_guard
+        import tempfile
+        self.sg = session_guard
+        self.root = Path(tempfile.mkdtemp(prefix="guard-learn-")).resolve()
+        self.addCleanup(__import__("shutil").rmtree, self.root, True)
+        self.sandbox = self.root / "sbx"
+        self.sandbox.mkdir()
+
+    def cfg(self, reply_turn):
+        import claude_session as cs
+        opts = ll.session_options(cs.Options(model="claude-haiku-5-5"), self.sandbox, reply_turn)
+        return {"sandbox": str(self.sandbox), "home": str(self.root / "home"), "log": str(self.root / "log.jsonl"),
+                "protect": [str(self.root / "home/.claude/improve-data")], "shell_only": opts.shell_only,
+                "shell_patterns": opts.shell_patterns}
+
+    def allowed(self, cmd, reply_turn):
+        event = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.sandbox)}
+        return self.sg.decide(event, self.cfg(reply_turn))[0] == "allow"
+
+    def test_the_log_command_runs_in_a_reply_turn_only(self):
+        cmd = "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json"
+        self.assertTrue(self.allowed(cmd, True))
+        self.assertFalse(self.allowed(cmd, False))
+        self.assertTrue(self.allowed('echo "$IMPROVE_DATA_DIR"', False))
+
+    def test_nothing_else_runs_in_a_reply_turn(self):
+        for cmd in ["python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json; rm -rf x",
+                    "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json && ls",
+                    "python3 .claude/skills/improve/scripts/log_run.py $(cat x)/.improve-data/run-ab12CD34.json",
+                    "python3 .claude/skills/improve/scripts/log_run.py ~/.claude/improve-data/run-ab12CD34.json",
+                    "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run.json",
+                    "python3 -c 1", "cat README.md", "ls", "pwd", "echo hi", "git status"]:
+            self.assertFalse(self.allowed(cmd, True), cmd)
+
+    def test_the_runner_audit_accepts_the_log_command_and_nothing_else(self):
+        log = "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json"
+        step = tli.FakeStep("4", "", Path("/x"), None, [{"name": "Bash"}, {"name": "Bash"}])
+        step.guard = [{"tool": "Bash", "decision": "allow", "command": log},
+                      {"tool": "Bash", "decision": "allow", "command": "cat README.md"}]
+        denied, shells, unjudged = ll.li.audit([step], ll.LearningCase.shell_patterns)
+        self.assertEqual([g["command"] for g in shells], ["cat README.md"])
+        self.assertEqual((denied, unjudged), ([], []))
 
 
 class SeededLogs(unittest.TestCase):
