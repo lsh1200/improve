@@ -1,0 +1,120 @@
+"""Card latency: time and tokens from sending `/improve <prompt>` to the card (costs money).
+
+Usage: python tests/eval_latency.py [--runs 10] [--case add-top-option] [-j 1] [--out DIR]
+
+Runs one card case's message N times, each in a fresh Claude Code session and a fresh copy of the
+practice project, through tests/claude_session.py, and reports the median and the worst of the wall
+time and of the tokens, split as far as Claude Code's JSON output allows. Runs go one at a time by
+default so they don't slow each other down.
+"""
+
+import argparse
+import statistics
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import check_card
+import claude_session as cs
+import eval_cases
+
+REPO = Path(__file__).resolve().parent.parent
+SKILL_MARK = "/.claude/skills/improve/"
+
+
+def median_and_worst(values):
+    return statistics.median(values), max(values)
+
+
+def classify(tool_calls):
+    """Reads of the skill's own files (loading it) apart from every other tool call (looking the prompt up)."""
+    skill = sum(1 for c in tool_calls if SKILL_MARK in str(c.get("input", {}).get("file_path", "")).replace("\\", "/"))
+    return {"skill_reads": skill, "lookups": len(tool_calls) - skill}
+
+
+EXPLAIN = """\
+What the numbers include
+- Wall: measured by the driver around the `claude -p` process, so it is everything Henry waits for: starting
+  Claude Code (Node start-up, settings, the session's system prompt), expanding the skill, every model
+  request, every tool call (reading the skill's references and looking up the project), and writing the card.
+- Start-up and exit = wall minus Claude Code's own `duration_ms` (the turn as Claude Code timed it).
+- Model time = `duration_api_ms`, the time spent waiting on API requests within the turn.
+- Tools and other = `duration_ms` minus `duration_api_ms`: running the tool calls and Claude Code's own work
+  between requests. The JSON gives no per-tool timing, so skill loading and look-ups are counted (calls),
+  not timed apart: "skill reads" are Read calls on the skill's own files, "look-ups" every other tool call.
+- Tokens = input + output + cache read + cache write over every request of the turn. Most of it is the system
+  prompt and the expanded skill re-read from cache on each request, so tokens grow with the number of requests
+  (turns), not with the card's length. The skill's own text arrives inside the first request; the JSON can't
+  split it from the system prompt.
+- Median and worst over {n} runs. The worst of {n} is one draw from the tail; treat it as "a slow card can take
+  this long", not as a bound.
+"""
+
+
+def run_one(message, practice, i):
+    sandbox = cs.new_sandbox(practice)
+    try:
+        step = cs.start(message, sandbox)
+    finally:
+        cs.remove_sandbox(sandbox)
+    calls = classify(step.tool_calls)
+    is_card = step.text.lstrip().startswith(check_card.HEADER_PREFIX)
+    return {"run": i, "wall": step.wall_s, "cc": step.duration_ms / 1000, "api": step.duration_api_ms / 1000,
+            "turns": step.num_turns, "tokens": step.tokens, "usage": step.usage, "cost": step.cost_usd,
+            "card": is_card, **calls}
+
+
+def render(rows, message, n):
+    out = [f"Card latency · `{message[:80]}` · model {cs.DEFAULT_MODEL} · effort {cs.DEFAULT_EFFORT} · {n} runs", "",
+           "| run | wall s | start-up s | model s | tools+other s | requests | skill reads | look-ups | tokens | "
+           "in | out | cache read | cache write | $ | card |", "|" + "---|" * 15]
+    for r in rows:
+        u = r["usage"]
+        out.append(f"| {r['run']} | {r['wall']:.1f} | {r['wall'] - r['cc']:.1f} | {r['api']:.1f} | "
+                   f"{r['cc'] - r['api']:.1f} | {r['turns']} | {r['skill_reads']} | {r['lookups']} | {r['tokens']} | "
+                   f"{u.get('input_tokens', 0)} | {u.get('output_tokens', 0)} | {u.get('cache_read_input_tokens', 0)} | "
+                   f"{u.get('cache_creation_input_tokens', 0)} | {r['cost']:.2f} | {'yes' if r['card'] else 'NO'} |")
+    out += ["", "| measure | median | worst |", "|---|---|---|"]
+    for label, values, fmt in (
+            ("wall s", [r["wall"] for r in rows], "{:.1f}"),
+            ("  start-up and exit s", [r["wall"] - r["cc"] for r in rows], "{:.1f}"),
+            ("  model s", [r["api"] for r in rows], "{:.1f}"),
+            ("  tools and other s", [r["cc"] - r["api"] for r in rows], "{:.1f}"),
+            ("tokens", [r["tokens"] for r in rows], "{:.0f}"),
+            ("  cache read", [r["usage"].get("cache_read_input_tokens", 0) for r in rows], "{:.0f}"),
+            ("  cache write", [r["usage"].get("cache_creation_input_tokens", 0) for r in rows], "{:.0f}"),
+            ("  output", [r["usage"].get("output_tokens", 0) for r in rows], "{:.0f}"),
+            ("requests", [r["turns"] for r in rows], "{:.0f}"),
+            ("cost $", [r["cost"] for r in rows], "{:.2f}")):
+        med, worst = median_and_worst(values)
+        out.append(f"| {label} | {fmt.format(med)} | {fmt.format(worst)} |")
+    out += ["", f"Cards: {sum(r['card'] for r in rows)}/{len(rows)} came back as a card. "
+                f"Total cost ${sum(r['cost'] for r in rows):.2f}.", "", EXPLAIN.format(n=n)]
+    return "\n".join(out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--case", default="add-top-option", help="card case folder under evals/cards/")
+    parser.add_argument("-j", "--concurrency", type=int, default=1)
+    parser.add_argument("--out", help="report folder (default: evals/results/latency-<time>)")
+    args = parser.parse_args(argv)
+    sys.stdout.reconfigure(encoding="utf-8")
+    case = eval_cases.load_card(REPO / "evals" / "cards" / args.case)
+    practice = eval_cases.practice_files()
+    began = time.monotonic()
+    with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+        rows = list(pool.map(lambda i: run_one(case.message, practice, i), range(1, args.runs + 1)))
+    report = render(rows, case.message, args.runs) + f"\nWhole measurement: {time.monotonic() - began:.0f} s."
+    out_dir = Path(args.out or REPO / "evals" / "results" / time.strftime("latency-%Y%m%d-%H%M%S")).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "report.md").write_text(report + "\n", encoding="utf-8")
+    print(report)
+    print(f"\nReport: {out_dir / 'report.md'}")
+    return 0 if all(r["card"] for r in rows) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
