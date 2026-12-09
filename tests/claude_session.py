@@ -105,9 +105,11 @@ def skill_digest(root):
     return h.hexdigest()
 
 
-def new_sandbox(files=None, parent=None):
-    """A temp project folder with this repo's improve installed as a project skill, plus `files`."""
+def new_sandbox(files=None, parent=None, home=None):
+    """A temp project folder with this repo's improve installed as a project skill, plus `files`. It is recorded,
+    so remove_sandbox can clean up what it causes under `home` (default: the user's home)."""
     sandbox = Path(tempfile.mkdtemp(prefix="improve-sbx-", dir=parent))
+    _record(sandbox, home)
     skill_dir = sandbox / SKILL_SUBDIR
     skill_dir.mkdir(parents=True)
     for name in SKILL_FILES:
@@ -230,21 +232,56 @@ def reply(previous, message):
     return _run(message, previous.sandbox, previous.options, resume=previous.session_id)
 
 
-def project_folder(sandbox, home=None):
-    """The folder Claude Code keeps for a project under ~/.claude/projects: the project's real path with every
-    character other than a letter or digit turned into '-'."""
-    name = re.sub(r"[^A-Za-z0-9]", "-", str(Path(sandbox).resolve()))
-    return Path(home or Path.home()) / ".claude" / "projects" / name
+def project_name(sandbox):
+    """The name Claude Code gives a project's folder under ~/.claude/projects: the project's real path with every
+    character other than a letter or digit turned into '-'. Different paths can share a name."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(Path(sandbox).resolve()))
 
 
-def remove_sandbox(sandbox, home=None):
-    """Delete a sandbox made by new_sandbox, and the project folder Claude Code made for it when that holds only
-    empty folders (Claude Code makes an empty memory/ even without a kept session); anything with a file stays."""
-    project = project_folder(sandbox, home)
+# Every sandbox this process made, by real path: (~/.claude/projects at creation, its project folder name, whether
+# that folder already existed). remove_sandbox acts only on these records, never on a guess from a path.
+_CREATED = {}
+_NO_LINK_DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def _record(sandbox, home):
+    projects = Path(home or Path.home()) / ".claude" / "projects"
+    name = project_name(sandbox)
+    _CREATED[str(Path(sandbox).resolve())] = (projects, name, os.path.lexists(projects / name))
+
+
+def remove_sandbox(sandbox):
+    """Delete a sandbox made by new_sandbox in this process (any other path is refused), then what that sandbox
+    caused under ~/.claude/projects: the empty memory/ Claude Code makes, and the project folder if that leaves
+    it empty. Nothing else is removed, and nothing is removed through a link, when the folder was there before the
+    sandbox, or while another live sandbox maps to the same folder."""
+    record = _CREATED.pop(str(Path(sandbox).resolve()), None)
+    if record is None:
+        raise ValueError(f"not a sandbox this driver made in this run: {sandbox}")
     shutil.rmtree(sandbox, ignore_errors=True)
-    if project.is_dir():
-        for folder in sorted((p for p in project.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)) + [project]:
-            try:
-                folder.rmdir()  # only an empty folder goes
-            except OSError:
-                pass
+    projects, name, existed = record
+    if existed or any(r[:2] == (projects, name) for r in _CREATED.values()):
+        return
+    if any(p.is_symlink() for p in (projects.parent, projects)):  # ~/.claude, ~/.claude/projects
+        return
+    try:
+        root = os.open(projects, _NO_LINK_DIR)
+    except OSError:
+        return
+    try:
+        try:
+            project = os.open(name, _NO_LINK_DIR, dir_fd=root)  # fails on a link
+        except OSError:
+            return
+        try:
+            os.rmdir("memory", dir_fd=project)  # only if it is an empty folder; a link is not removed
+        except OSError:
+            pass
+        finally:
+            os.close(project)
+        try:
+            os.rmdir(name, dir_fd=root)  # only if now empty
+        except OSError:
+            pass
+    finally:
+        os.close(root)

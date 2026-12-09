@@ -9,6 +9,7 @@ import shutil
 import tempfile
 from pathlib import Path
 import unittest
+from unittest import mock
 
 import claude_session as cs
 
@@ -73,29 +74,6 @@ class Command(unittest.TestCase):
         self.assertNotIn("Bash(python *)", cmd)
         self.assertIn("--no-session-persistence", cmd)
 
-    def test_removing_a_sandbox_removes_the_empty_project_folder_claude_made_for_it(self):
-        home = Path(tempfile.mkdtemp(prefix="home-"))
-        self.addCleanup(shutil.rmtree, home, True)
-        sbx = cs.new_sandbox({"stats.py": "x = 1\n"})
-        project = cs.project_folder(sbx, home)
-        (project / "memory").mkdir(parents=True)
-        kept = home / ".claude" / "projects" / "-other"
-        (kept / "memory").mkdir(parents=True)
-        cs.remove_sandbox(sbx, home)
-        self.assertFalse(sbx.exists())
-        self.assertFalse(project.exists())
-        self.assertTrue(kept.exists())
-
-    def test_a_project_folder_with_a_session_in_it_is_kept(self):
-        home = Path(tempfile.mkdtemp(prefix="home-"))
-        self.addCleanup(shutil.rmtree, home, True)
-        sbx = cs.new_sandbox({"stats.py": "x = 1\n"})
-        project = cs.project_folder(sbx, home)
-        project.mkdir(parents=True)
-        (project / "s-1.jsonl").write_text("{}", encoding="utf-8")
-        cs.remove_sandbox(sbx, home)
-        self.assertTrue((project / "s-1.jsonl").exists())
-
     def test_lean_by_default_and_real_settings_on_request(self):
         # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the
         # ship check use the full configuration, because their numbers must describe real use.
@@ -132,6 +110,90 @@ class Sandbox(unittest.TestCase):
             f.write("\nextra line\n")
         self.assertNotEqual(cs.skill_digest(self.sandbox / cs.SKILL_SUBDIR), cs.skill_digest(cs.REPO))
 
+
+
+class ProjectFolderCleanup(unittest.TestCase):
+    """remove_sandbox removes only what this driver's sandbox caused under ~/.claude/projects: the empty memory/
+    Claude Code makes, then the project folder if that leaves it empty, never through a link."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="home-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.projects = self.home / ".claude" / "projects"
+        self.projects.mkdir(parents=True)
+
+    def sandbox(self):
+        sbx = cs.new_sandbox({"stats.py": "x = 1\n"}, home=self.home)
+        self.addCleanup(shutil.rmtree, sbx, True)
+        return sbx, self.projects / cs.project_name(sbx)
+
+    def test_the_empty_memory_folder_and_then_the_project_folder_go(self):
+        sbx, project = self.sandbox()
+        (project / "memory").mkdir(parents=True)
+        cs.remove_sandbox(sbx)
+        self.assertFalse(sbx.exists())
+        self.assertFalse(project.exists())
+
+    def test_a_session_file_survives(self):
+        sbx, project = self.sandbox()
+        (project / "memory").mkdir(parents=True)
+        (project / "s-1.jsonl").write_text("{}", encoding="utf-8")
+        cs.remove_sandbox(sbx)
+        self.assertTrue((project / "s-1.jsonl").exists())
+        self.assertFalse((project / "memory").exists())
+
+    def test_a_sibling_empty_subtree_survives(self):
+        sbx, project = self.sandbox()
+        (project / "memory").mkdir(parents=True)
+        (project / "other" / "empty").mkdir(parents=True)
+        cs.remove_sandbox(sbx)
+        self.assertTrue((project / "other" / "empty").is_dir())
+
+    def test_a_symlinked_project_folder_is_left_alone(self):
+        sbx, project = self.sandbox()
+        target = self.home / "elsewhere"
+        (target / "memory").mkdir(parents=True)
+        project.symlink_to(target, target_is_directory=True)
+        cs.remove_sandbox(sbx)
+        self.assertTrue(project.is_symlink())
+        self.assertTrue((target / "memory").is_dir())
+
+    def test_a_symlinked_ancestor_is_left_alone(self):
+        real = self.home / "real-projects"
+        real.mkdir()
+        self.projects.rmdir()
+        self.projects.symlink_to(real, target_is_directory=True)
+        sbx, project = self.sandbox()
+        (real / project.name / "memory").mkdir(parents=True)
+        cs.remove_sandbox(sbx)
+        self.assertTrue((real / project.name / "memory").is_dir())
+
+    def test_two_sandboxes_with_the_same_project_name_share_it_until_both_are_gone(self):
+        with mock.patch.object(cs, "project_name", return_value="-same"):
+            a, project = self.sandbox()
+            b, _ = self.sandbox()
+            (project / "memory").mkdir(parents=True)
+            cs.remove_sandbox(a)
+            self.assertTrue((project / "memory").is_dir())
+            cs.remove_sandbox(b)
+            self.assertFalse(project.exists())
+
+    def test_a_project_folder_that_was_there_before_the_sandbox_is_left_alone(self):
+        with mock.patch.object(cs, "project_name", return_value="-before"):
+            (self.projects / "-before" / "memory").mkdir(parents=True)
+            sbx, project = self.sandbox()
+            cs.remove_sandbox(sbx)
+            self.assertTrue((project / "memory").is_dir())
+
+    def test_an_unknown_sandbox_is_refused_and_nothing_is_removed(self):
+        stranger = Path(tempfile.mkdtemp(prefix="improve-sbx-"))
+        self.addCleanup(shutil.rmtree, stranger, True)
+        project = self.projects / cs.project_name(stranger)
+        (project / "memory").mkdir(parents=True)
+        with self.assertRaises(ValueError):
+            cs.remove_sandbox(stranger)
+        self.assertTrue(stranger.is_dir())
+        self.assertTrue((project / "memory").is_dir())
 
 if __name__ == "__main__":
     unittest.main()
