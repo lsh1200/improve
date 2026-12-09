@@ -379,6 +379,11 @@ def main(argv=None):
         print(f"=== run {run}: {'PASS' if run_ok else 'FAIL'} · cards checked {len(cards)}, passed {sum(cards)} · "
               f"cost ${cost:.2f} · wall {wall:.0f}s")
         all_ok &= run_ok
+    left = cs.left_projects() if hasattr(cs, "left_projects") else []
+    if left:
+        print("\nLeft under ~/.claude/projects by these sessions (delete by hand when done):")
+        for p in left:
+            print(f"- {p.name}")
     return 0 if all_ok else 1
 
 

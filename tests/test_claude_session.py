@@ -132,9 +132,9 @@ class Sandbox(unittest.TestCase):
 
 
 
-class ProjectFolderCleanup(unittest.TestCase):
-    """remove_sandbox removes only what this driver's sandbox caused under ~/.claude/projects: the empty memory/
-    Claude Code makes, then the project folder if that leaves it empty, never through a link."""
+class SandboxRemoval(unittest.TestCase):
+    """remove_sandbox deletes only a sandbox this driver made, given by the path new_sandbox returned, and nothing
+    under ~/.claude: the project folders Claude Code made there are listed for the user to delete."""
 
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="home-"))
@@ -147,73 +147,42 @@ class ProjectFolderCleanup(unittest.TestCase):
         self.addCleanup(shutil.rmtree, sbx, True)
         return sbx, self.projects / cs.project_name(sbx)
 
-    def test_the_empty_memory_folder_and_then_the_project_folder_go(self):
+    def test_nothing_under_the_home_folder_is_removed(self):
         sbx, project = self.sandbox()
         (project / "memory").mkdir(parents=True)
         cs.remove_sandbox(sbx)
         self.assertFalse(sbx.exists())
-        self.assertFalse(project.exists())
+        self.assertTrue((project / "memory").is_dir())
 
-    def test_a_session_file_survives(self):
+    def test_the_project_folders_left_behind_are_listed(self):
         sbx, project = self.sandbox()
+        other, _ = self.sandbox()  # Claude Code never ran here: nothing to list
         (project / "memory").mkdir(parents=True)
-        (project / "s-1.jsonl").write_text("{}", encoding="utf-8")
         cs.remove_sandbox(sbx)
-        self.assertTrue((project / "s-1.jsonl").exists())
-        self.assertFalse((project / "memory").exists())
+        self.assertEqual(cs.left_projects(home=self.home), [project])
 
-    def test_a_sibling_empty_subtree_survives(self):
-        sbx, project = self.sandbox()
-        (project / "memory").mkdir(parents=True)
-        (project / "other" / "empty").mkdir(parents=True)
-        cs.remove_sandbox(sbx)
-        self.assertTrue((project / "other" / "empty").is_dir())
+    def test_an_alias_of_a_live_sandbox_is_refused_and_the_sandbox_stays(self):
+        sbx, _ = self.sandbox()
+        alias = self.home / "alias"
+        alias.symlink_to(sbx, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            cs.remove_sandbox(alias)
+        self.assertTrue((sbx / "stats.py").exists())
+        cs.remove_sandbox(sbx)  # its record was not consumed
+        self.assertFalse(sbx.exists())
 
-    def test_a_symlinked_project_folder_is_left_alone(self):
-        sbx, project = self.sandbox()
-        target = self.home / "elsewhere"
-        (target / "memory").mkdir(parents=True)
-        project.symlink_to(target, target_is_directory=True)
-        cs.remove_sandbox(sbx)
-        self.assertTrue(project.is_symlink())
-        self.assertTrue((target / "memory").is_dir())
-
-    def test_a_symlinked_ancestor_is_left_alone(self):
-        real = self.home / "real-projects"
-        real.mkdir()
-        self.projects.rmdir()
-        self.projects.symlink_to(real, target_is_directory=True)
-        sbx, project = self.sandbox()
-        (real / project.name / "memory").mkdir(parents=True)
-        cs.remove_sandbox(sbx)
-        self.assertTrue((real / project.name / "memory").is_dir())
-
-    def test_two_sandboxes_with_the_same_project_name_share_it_until_both_are_gone(self):
-        with mock.patch.object(cs, "project_name", return_value="-same"):
-            a, project = self.sandbox()
-            b, _ = self.sandbox()
-            (project / "memory").mkdir(parents=True)
-            cs.remove_sandbox(a)
-            self.assertTrue((project / "memory").is_dir())
-            cs.remove_sandbox(b)
-            self.assertFalse(project.exists())
-
-    def test_a_project_folder_that_was_there_before_the_sandbox_is_left_alone(self):
-        with mock.patch.object(cs, "project_name", return_value="-before"):
-            (self.projects / "-before" / "memory").mkdir(parents=True)
-            sbx, project = self.sandbox()
-            cs.remove_sandbox(sbx)
-            self.assertTrue((project / "memory").is_dir())
-
-    def test_an_unknown_sandbox_is_refused_and_nothing_is_removed(self):
+    def test_an_unknown_folder_is_refused_and_kept(self):
         stranger = Path(tempfile.mkdtemp(prefix="improve-sbx-"))
         self.addCleanup(shutil.rmtree, stranger, True)
-        project = self.projects / cs.project_name(stranger)
-        (project / "memory").mkdir(parents=True)
         with self.assertRaises(ValueError):
             cs.remove_sandbox(stranger)
         self.assertTrue(stranger.is_dir())
-        self.assertTrue((project / "memory").is_dir())
+
+    def test_a_sandbox_is_removed_once(self):
+        sbx, _ = self.sandbox()
+        cs.remove_sandbox(sbx)
+        with self.assertRaises(ValueError):
+            cs.remove_sandbox(sbx)
 
 if __name__ == "__main__":
     unittest.main()

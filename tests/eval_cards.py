@@ -238,6 +238,16 @@ def load_saved(folder, current=None):
     return saved
 
 
+def left_behind(driver):
+    """Report lines naming the folders the driver's sessions left under ~/.claude/projects (Claude Code makes them;
+    the driver never deletes there), for the user to remove by hand."""
+    left = driver.left_projects() if hasattr(driver, "left_projects") else []
+    if not left:
+        return ""
+    return ("\n\nLeft under ~/.claude/projects by these sessions (delete by hand when done):\n"
+            + "\n".join(f"- {p.name}" for p in left))
+
+
 def take_lock(folder):
     """Create runner.pid holding this process id, unless a live runner holds it: (True, "") or (False, why)."""
     path = Path(folder) / "runner.pid"
@@ -364,6 +374,7 @@ def run_set(driver, cases, practice, opts, args, out):
             report += f"\n{r.case} run {r.run} not judged (stopped before its judge call); it runs again on a rerun."
     if not_run:
         report += f"\n{not_run} cards not run (stopped); rerun with the same --out to finish the set."
+    report += left_behind(driver)
     out.write("report.md", report + "\n")
     print(report)
     print(f"\nCards and report: {out.path}")

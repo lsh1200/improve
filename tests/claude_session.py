@@ -259,50 +259,36 @@ def project_name(sandbox):
     return re.sub(r"[^A-Za-z0-9]", "-", str(Path(sandbox).resolve()))
 
 
-# Every sandbox this process made, by real path: (~/.claude/projects at creation, its project folder name, whether
-# that folder already existed). remove_sandbox acts only on these records, never on a guess from a path.
-_CREATED = {}
-_NO_LINK_DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+# Every sandbox this process made: {the path new_sandbox returned: its project folder under ~/.claude/projects}.
+# The driver deletes nothing under ~/.claude; left_projects() lists what Claude Code made there for the user.
+_LIVE = {}
+_MADE = []  # (home, project folder name) of every sandbox made, removed or not
 
 
 def _record(sandbox, home):
-    projects = Path(home or Path.home()) / ".claude" / "projects"
-    name = project_name(sandbox)
-    _CREATED[str(Path(sandbox).resolve())] = (projects, name, os.path.lexists(projects / name))
+    _LIVE[str(sandbox)] = True
+    _MADE.append((Path(home) if home else None, project_name(sandbox)))
 
 
 def remove_sandbox(sandbox):
-    """Delete a sandbox made by new_sandbox in this process (any other path is refused), then what that sandbox
-    caused under ~/.claude/projects: the empty memory/ Claude Code makes, and the project folder if that leaves
-    it empty. Nothing else is removed, and nothing is removed through a link, when the folder was there before the
-    sandbox, or while another live sandbox maps to the same folder."""
-    record = _CREATED.pop(str(Path(sandbox).resolve()), None)
-    if record is None:
+    """Delete a sandbox this driver made, given by the very path new_sandbox returned (an alias or any other folder
+    is refused). Nothing outside the sandbox is touched: Claude Code's folders under ~/.claude/projects stay, and
+    left_projects() lists them."""
+    key = str(sandbox)
+    if key not in _LIVE or Path(sandbox).is_symlink():
         raise ValueError(f"not a sandbox this driver made in this run: {sandbox}")
+    del _LIVE[key]
     shutil.rmtree(sandbox, ignore_errors=True)
-    projects, name, existed = record
-    if existed or any(r[:2] == (projects, name) for r in _CREATED.values()):
-        return
-    if any(p.is_symlink() for p in (projects.parent, projects)):  # ~/.claude, ~/.claude/projects
-        return
-    try:
-        root = os.open(projects, _NO_LINK_DIR)
-    except OSError:
-        return
-    try:
-        try:
-            project = os.open(name, _NO_LINK_DIR, dir_fd=root)  # fails on a link
-        except OSError:
-            return
-        try:
-            os.rmdir("memory", dir_fd=project)  # only if it is an empty folder; a link is not removed
-        except OSError:
-            pass
-        finally:
-            os.close(project)
-        try:
-            os.rmdir(name, dir_fd=root)  # only if now empty
-        except OSError:
-            pass
-    finally:
-        os.close(root)
+
+
+def left_projects(home=None):
+    """The folders Claude Code made under <home>/.claude/projects for this process's sandboxes and that still
+    exist, for the run report: the user deletes them, the driver never does."""
+    found = []
+    for made_home, name in _MADE:
+        if (made_home or Path.home()) != Path(home or Path.home()):
+            continue
+        path = Path(home or Path.home()) / ".claude" / "projects" / name
+        if os.path.lexists(path) and path not in found:
+            found.append(path)
+    return found

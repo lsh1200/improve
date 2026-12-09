@@ -268,6 +268,14 @@ class SavedAsItGoes(unittest.TestCase):
             self.assertEqual(len(again.started), 2)  # the unjudged card, and the one never started
             judge.assert_called()
 
+    def test_the_report_names_what_the_driver_left_under_the_home_folder(self):
+        driver = FakeDriver()
+        driver.left_projects = lambda: [Path("/h/.claude/projects/-tmp-improve-sbx-1")]
+        self.run_main(driver)
+        report = (self.out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("Left under ~/.claude/projects", report)
+        self.assertIn("- -tmp-improve-sbx-1", report)
+
     def test_more_runs_later_adds_only_the_new_runs(self):
         self.run_main(FakeDriver())
         again = FakeDriver()
