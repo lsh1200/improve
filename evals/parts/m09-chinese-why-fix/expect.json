@@ -28,5 +28,10 @@
  "why_fix": [
   "cause",
   "fix"
- ]
+ ],
+ "changes_code": {
+  "cause": false,
+  "fix": true,
+  "readme": false
+ }
 }

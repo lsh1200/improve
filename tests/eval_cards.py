@@ -95,13 +95,14 @@ def parse_verdict(text):
 
 
 def parse_items(answer, names):
-    """{item: passed} from lines `<item>: PASS|FAIL - why`; an item the judge left out fails."""
-    verdicts = {name: False for name in names}
+    """{item: passed} from lines `<item>: PASS|FAIL - why`; an item the judge left out fails, and so does an item
+    it graded more than once with any FAIL among the verdicts."""
+    seen = {name: [] for name in names}
     for line in (answer or "").splitlines():
         name, _, rest = line.strip().strip("*-` ").partition(":")
-        if name.strip() in verdicts:
-            verdicts[name.strip()] = parse_verdict(rest)
-    return verdicts
+        if name.strip() in seen:
+            seen[name.strip()].append(parse_verdict(rest))
+    return {name: bool(v) and all(v) for name, v in seen.items()}
 
 
 JUDGE_SYSTEM = "You grade review cards against checklist items. Reply only in the format asked for."
@@ -135,9 +136,11 @@ def judge(items, card):
         try:
             proc = subprocess.run(judge_command(), cwd=d, input=JUDGE_PROMPT.format(items=listed, card=card),
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
-            out = json.loads(proc.stdout)
+            out = json.loads(proc.stdout) if proc.returncode == 0 else None
         except (subprocess.TimeoutExpired, json.JSONDecodeError):
             return {name: False for name in items}, 0.0, "no answer from the judge"
+    if out is None:
+        return {name: False for name in items}, 0.0, f"the judge exited {proc.returncode}: {proc.stderr[-300:]}"
     answer = out.get("result", "")
     return parse_items(answer, list(items)), out.get("total_cost_usd", 0.0), answer
 
@@ -167,11 +170,12 @@ class CardResult:
     judged: bool = True     # False: a checkpoint (session done, not yet checked and judged); a rerun finishes it
     judge_wanted: int = 0   # how many judge items the case has
     ran_session: bool = False  # this row's session ran in this invocation (not saved, not resumed from a checkpoint)
+    skipped_rules: list = field(default_factory=list)  # rules the case gave no expectation for: the card is incomplete
 
     @property
     def passed(self):
         judge_done = self.judged and len(self.judge) == self.judge_wanted and all(self.judge.values())
-        return not self.error and not self.failed_rules and judge_done
+        return not self.error and not self.failed_rules and not self.skipped_rules and judge_done
 
 
 CARD_TOOLS = ("Read", "Glob", "Grep", "Skill")  # a card turn only reads; with nothing else it can write nowhere
@@ -261,12 +265,15 @@ def run_one(driver, case, run, practice, options=None, out=None, stopped=lambda:
 
 def finish(case, row, stopped=lambda: False):
     """Check a saved card and judge it unless a STOP came first; a row left unjudged stays a checkpoint."""
-    failed = [name for name, detail in check_card.check(row.card, checker_args(case.expect, case.message))
-              if detail is not None and not isinstance(detail, check_card.Skip)]
+    found = check_card.check(row.card, checker_args(case.expect, case.message))
+    failed = [name for name, detail in found if detail is not None and not isinstance(detail, check_card.Skip)]
+    skipped = [name for name, detail in found if isinstance(detail, check_card.Skip)]
     if case.judge_items and stopped():
-        return dataclasses.replace(row, failed_rules=failed, judged=False, split=split_scores(case.expect, failed))
+        return dataclasses.replace(row, failed_rules=failed, skipped_rules=skipped, judged=False,
+                                   split=split_scores(case.expect, failed))
     verdicts, judge_cost, answer = judge(case.judge_items, row.card) if case.judge_items else ({}, 0.0, "")
-    return dataclasses.replace(row, failed_rules=failed, judge=verdicts, judge_cost_usd=judge_cost, judged=True,
+    return dataclasses.replace(row, failed_rules=failed, skipped_rules=skipped, judge=verdicts,
+                               judge_cost_usd=judge_cost, judged=True,
                                judge_text=answer, split=split_scores(case.expect, failed))
 
 
@@ -387,7 +394,7 @@ def totals(results):
     return {
         "shape": (sum(r.actual_shape == r.expected_shape for r in shaped), len(shaped)),
         "split": (sum(all(r.split.values()) for r in split), len(split)),
-        "checker": (sum(not r.failed_rules and not r.error for r in results), n),
+        "checker": (sum(not r.failed_rules and not r.skipped_rules and not r.error for r in results), n),
         "judge": (sum(items), len(items)),
         "cards": (sum(r.passed for r in results), n),
     }
@@ -407,6 +414,8 @@ def render(results):
                  "|---|---|---|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: (r.case, r.run)):
         checker = "PASS" if not r.failed_rules else "FAIL " + ", ".join(r.failed_rules)
+        if r.skipped_rules:
+            checker += " · INCOMPLETE, not graded: " + ", ".join(r.skipped_rules)
         judged = ", ".join(f"{k} {'pass' if v else 'fail'}" for k, v in r.judge.items()) or "-"
         if split:
             middle = (f"{r.expected_parts} | {r.actual_parts if r.actual_parts else 'no card'} | "

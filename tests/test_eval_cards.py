@@ -57,6 +57,28 @@ class JudgeVerdict(unittest.TestCase):
         self.assertIn("--strict-mcp-config", cmd)
 
 
+class ReviewFixes(unittest.TestCase):
+    def test_conflicting_verdicts_for_one_item_fail_it(self):
+        self.assertEqual(ec.parse_items("done: PASS - ok\ndone: FAIL - no", ["done"]), {"done": False})
+        self.assertEqual(ec.parse_items("done: FAIL - no\ndone: PASS - ok", ["done"]), {"done": False})
+
+    def test_a_judge_that_exits_non_zero_fails_every_item(self):
+        proc = mock.Mock(returncode=1, stderr="error", stdout=json.dumps({"result": "a: PASS - ok", "total_cost_usd": 0.01}))
+        with mock.patch.object(ec.subprocess, "run", return_value=proc):
+            verdicts, cost, answer = ec.judge({"a": "criteria"}, "card")
+        self.assertEqual(verdicts, {"a": False})
+        self.assertIn("exited 1", answer)
+
+    def test_a_skipped_rule_makes_the_card_incomplete_never_a_pass(self):
+        case = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / "w-strong")
+        case = dataclasses.replace(case, expect={"shape": 4}, judge_items={})  # no changes_code: fix-it is skipped
+        row = ec.CardResult(case.name, 1, 4, 4, [], {}, 1.0, 10, 0.0, "/improve · Just do it (4)\n\nWhy: x")
+        done = ec.finish(case, row)
+        self.assertIn("fix-it-lines", done.skipped_rules)
+        self.assertFalse(done.passed)
+        self.assertIn("INCOMPLETE", ec.render([done]))
+
+
 def result(case, run, expected, actual, failed_rules=(), judge=None):
     return ec.CardResult(case=case, run=run, expected_shape=expected, actual_shape=actual,
                          failed_rules=list(failed_rules), judge=judge or {}, wall_s=20.0, tokens=100000,
@@ -109,102 +131,6 @@ class Expectations(unittest.TestCase):
             done = ec.finish(case, row)
         self.assertIn("language", done.failed_rules)  # a Chinese prompt with an English card
         self.assertEqual(done.judge_text, "keep-a-sentence: PASS - ok")
-
-
-class FakeDriver:
-    """A driver whose sessions return a fixed card at once; `fail` names cases whose session crashes."""
-
-    class Options:
-        model, effort = "fake", None
-
-    class RateLimited(Exception):
-        pass
-
-    def __init__(self, out=None, fail=()):
-        self.out, self.fail, self.started, self.seen_on_disk = out, set(fail), [], []
-
-    def new_sandbox(self, files):
-        return None
-
-    def remove_sandbox(self, sandbox):
-        pass
-
-    def start(self, message, sandbox, options):
-        if self.out is not None:  # what was already saved when this session began
-            self.seen_on_disk.append(sorted(p.name for p in self.out.glob("*.json")))
-        self.started.append(message)
-        case = next(c for c in CASES if c in message.replace(" ", "-") or CASE_WORDS[c] in message)
-        if case in self.fail:
-            raise RuntimeError("Free usage limit reached")
-        shape = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / case).expect["shape"]
-        text = f"/improve · Shape ({shape}) · runner-up: none · Skill: none\n\nWhy: x"
-        return mock.Mock(text=text, wall_s=1.0, tokens=10, cost_usd=0.0)
-
-
-CASES = ["w-cleanup", "w-strong"]
-CASE_WORDS = {"w-cleanup": "old and clunky", "w-strong": "--top N"}
-
-
-class SavedAsItGoes(unittest.TestCase):
-    """A stop or a rate limit mid-set must not lose the cards that already came back, and a rerun with the same
-    --out runs only what is missing."""
-
-    def setUp(self):
-        results = ec.REPO / "evals" / "results"
-        results.mkdir(parents=True, exist_ok=True)
-        self.out = Path(tempfile.mkdtemp(prefix="test-eval-cards-", dir=results))
-        self.addCleanup(shutil.rmtree, self.out, True)
-
-    def run_main(self, driver, runs=1):
-        with mock.patch.object(ec.drivers, "load", return_value=driver), \
-             mock.patch.object(ec.drivers, "with_backoff", side_effect=lambda d, call, *a, **k: call(*a, **k)), \
-             mock.patch.object(ec, "judge", return_value=({}, 0.0, "")), \
-             mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
-            return ec.main(["--only", *CASES, "--runs", str(runs), "-j", "1", "--out", str(self.out)])
-
-    def test_each_card_is_saved_when_its_session_returns(self):
-        driver = FakeDriver(out=self.out)
-        self.run_main(driver)
-        self.assertEqual(driver.seen_on_disk, [[], ["card-w-cleanup-run1.json"]])
-
-    def test_a_rerun_skips_saved_cards_and_reports_them_all(self):
-        self.run_main(FakeDriver())
-        again = FakeDriver()
-        self.run_main(again)
-        self.assertEqual(again.started, [])
-        report = (self.out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("| card-w-cleanup | 1 |", report)
-        self.assertIn("| card-w-strong | 1 |", report)
-
-    def test_a_crashed_session_is_reported_and_run_again(self):
-        self.run_main(FakeDriver(fail={"w-strong"}))
-        self.assertIn("card-w-strong run 1 error", (self.out / "report.md").read_text(encoding="utf-8"))
-        again = FakeDriver()
-        self.run_main(again)
-        self.assertEqual(len(again.started), 1)
-        self.assertIn("--top N", again.started[0])
-
-    def test_a_stop_file_starts_no_new_session_and_a_rerun_finishes_the_set(self):
-        (self.out / "STOP").write_text("", encoding="utf-8")
-        stopped = FakeDriver()
-        self.assertEqual(self.run_main(stopped), 1)
-        self.assertEqual(stopped.started, [])
-        self.assertIn("2 cards not run", (self.out / "report.md").read_text(encoding="utf-8"))
-        (self.out / "STOP").unlink()
-        again = FakeDriver()
-        self.run_main(again)
-        self.assertEqual(len(again.started), 2)
-
-    def test_the_runner_records_its_own_process_id(self):
-        self.run_main(FakeDriver())
-        self.assertEqual((self.out / "runner.pid").read_text(encoding="utf-8").strip(), str(os.getpid()))
-
-    def test_more_runs_later_adds_only_the_new_runs(self):
-        self.run_main(FakeDriver())
-        again = FakeDriver()
-        self.run_main(again, runs=2)
-        self.assertEqual(len(again.started), 2)
-        self.assertIn("| card-w-cleanup | 2 |", (self.out / "report.md").read_text(encoding="utf-8"))
 
 
 class FakeDriver:
@@ -377,7 +303,7 @@ class SavedAsItGoes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.out, True)
 
     def run_main(self, driver, runs=1, judge_patch=True):
-        judged = mock.patch.object(ec, "judge", return_value=({}, 0.0)) if judge_patch else mock.MagicMock()
+        judged = mock.patch.object(ec, "judge", return_value=({}, 0.0, "")) if judge_patch else mock.MagicMock()
         with mock.patch.object(ec.drivers, "load", return_value=driver), \
              mock.patch.object(ec.drivers, "with_backoff",
                                side_effect=lambda d, call, *a, sleep=None, **k: call(*a, **k)), \
@@ -484,7 +410,7 @@ class SavedAsItGoes(unittest.TestCase):
         stop = lambda: (self.out / "STOP").write_text("", encoding="utf-8")
         driver = FakeDriver(on_start=stop, limited=True)
         with mock.patch.object(ec.drivers, "load", return_value=driver), \
-             mock.patch.object(ec, "judge", return_value=({}, 0.0)), \
+             mock.patch.object(ec, "judge", return_value=({}, 0.0, "")), \
              mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
             code = ec.main(["--only", *CASES, "--runs", "1", "-j", "1", "--out", str(self.out)])
         self.assertEqual((code, len(driver.started)), (1, 1))

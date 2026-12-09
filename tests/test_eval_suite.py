@@ -110,6 +110,18 @@ class LintCatchesBrokenCases(unittest.TestCase):
         (case / "expect.json").write_text(json.dumps({"parts": 1}), encoding="utf-8")
         self.assertTrue(any("shape" in m for m in ec.lint_card(case)))
 
+    def test_card_case_without_changes_code(self):
+        # Without it the checker cannot grade the fix-it rule and the card is reported incomplete.
+        case = self.card()
+        (case / "expect.json").write_text(json.dumps({"shape": 4, "parts": 1}), encoding="utf-8")
+        self.assertTrue(any("changes_code" in m for m in ec.lint_card(case)))
+
+    def test_every_card_case_says_whether_it_changes_code(self):
+        for case in sorted(p for d in ("cards", "model-pick") for p in (ec.EVALS / d).iterdir()):
+            if (case / "expect.json").exists():
+                expect = json.loads((case / "expect.json").read_text(encoding="utf-8"))
+                self.assertIsInstance(expect.get("changes_code"), bool, case.name)
+
     def test_card_case_without_the_card_shown_grader(self):
         case = self.card()
         (case / "graders" / "card-shown.md").unlink()

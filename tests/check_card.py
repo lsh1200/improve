@@ -1,8 +1,8 @@
 """Check an /improve review card against the spec's fixed rules.
 
 Usage: python tests/check_card.py [--shape <number or name>] [--runner-up <shape or none>]
-       [--skill <text>] [--already-strong] [--send-yourself] [--changes-code yes|no]
-       [--lead yes|no] [--prompt-file FILE] [--parts N] [--expect EXPECT_JSON] [CARD_FILE]
+       [--skill <text>] [--already-strong] [--send-yourself] [--changes-code yes|no] [--lead yes|no]
+       [--lead-term TERM ...] [--prompt-file FILE] [--parts N] [--expect EXPECT_JSON] [CARD_FILE]
 Reads the card from CARD_FILE, or from stdin when no file is given. Prints one
 "PASS <rule>", "FAIL <rule>: <detail>" or "SKIP <rule>: <why>" line per rule and exits 1
 if any rule fails. A rule is skipped only when it needs an expectation that was not given
@@ -13,6 +13,7 @@ Return Skip("why") when the rule cannot be judged from what was given.
 """
 
 import argparse
+import itertools
 import json
 from argparse import Namespace
 import re
@@ -278,28 +279,51 @@ def _has(text, phrase):
 SKELETON = ["Goal:", "Known:", "Constraints:", "Done means:", "Proof to show:"]
 
 
+# The fixed lines, which sit between the parts and are not a part's own text.
+FIXED_START = re.compile(r"(?:Be empirical|Explain the number|Reproduce the problem first|要以实证为据|解释这个数字|先复现问题)")
+
+
 def skeleton(card, args):
-    """Each rewrite (the card's, or each part's) has the five skeleton parts, each once, in order."""
+    """Each rewrite (the card's, or each part's) has the five skeleton parts, each once, with text after its label,
+    in order."""
     if _block(card, "Rewrite") is None:
         return "no Rewrite section"
     for unit in _units(card, args):
-        at = []
-        for label in SKELETON:
-            idx = [i for i, line in enumerate(unit.rewrite) if line.startswith(label)]
-            if not idx:
-                return unit.detail(f"missing {label!r}")
-            at.append(idx[0])
-        if at != sorted(at):
-            return unit.detail("parts out of order: " + " -> ".join(l for _, l in sorted(zip(at, SKELETON))))
+        problem = _skeleton_problem(unit.rewrite)
+        if problem:
+            return unit.detail(problem)
+    return None
+
+
+def _skeleton_problem(block):
+    at = []
+    for label in SKELETON:
+        idx = [i for i, line in enumerate(block) if line.startswith(label)]
+        if not idx:
+            return f"missing {label!r}"
+        if len(idx) > 1:
+            return f"{label!r} appears {len(idx)} times"
+        i = idx[0]
+        rest = [block[i][len(label):]] + list(itertools.takewhile(
+            lambda l: not any(l.startswith(x) for x in SKELETON) and not LEAD_START.match(l)
+            and not FIXED_START.match(l), block[i + 1:]))
+        if not "".join(rest).strip():
+            return f"{label!r} has no text after it"
+        at.append(idx[0])
+    if at != sorted(at):
+        return "parts out of order: " + " -> ".join(l for _, l in sorted(zip(at, SKELETON)))
     return None
 
 
 HOW_STEP = re.compile(r"^(?:\d+[.)]\s|Step \d+\b|第[一二三四五六七八九十\d]+步)", re.IGNORECASE)
+# "1. open x, 2. add y" or "(1) ... (2) ..." inside a sentence
+INLINE_STEPS = re.compile(r"(?:^|[\s:：])(?:1[.)、]|\(1\))\s*\S.*?[\s,;，；](?:2[.)、]|\(2\))\s*\S")
 
 
 def no_how_steps(card, args):
-    """Rewrites say what must be true, never numbered steps for how."""
-    hits = [line for h in ("Rewrite", "Bold") for line in (_block(card, h) or []) if HOW_STEP.match(line)]
+    """Rewrites say what must be true, never numbered steps for how, at a line's start or inside a sentence."""
+    hits = [line for h in ("Rewrite", "Bold") for line in (_block(card, h) or [])
+            if HOW_STEP.match(line) or INLINE_STEPS.search(_prose(line))]
     return ("numbered steps " + ", ".join(repr(h[:40]) for h in hits)) if hits else None
 
 
@@ -359,7 +383,7 @@ class Unit:
     """One self-contained rewrite: the whole card's, or one part's. `label` prefixes a rule's detail."""
 
     def __init__(self, label, shape, rewrite, bold, changes_code, done=""):
-        self.label, self.shape, self.rewrite, self.bold = label, shape, rewrite, bold
+        self.label, self.shape, self.rewrite, self.bold = label, shape, rewrite or [], bold
         self.changes_code, self.done = changes_code, done
 
     def detail(self, text):
@@ -371,38 +395,85 @@ def _units(card, args):
     rewrite, bold = _block(card, "Rewrite"), _block(card, "Bold")
     if _part_count(card) is None:
         return [Unit("", _shape_of(card, args), rewrite, bold, _changes_code(card, args))]
-    given = _yes_no(args, "changes_code")
+    per_ask = getattr(args, "changes_code", None)
+    given = None if isinstance(per_ask, dict) else _yes_no(args, "changes_code")
+    if isinstance(per_ask, dict):  # {ask: bool}: a part changes code when an ask placed in it does
+        placed = (_placements(card, args) or [{}])[0]
+        by_part = {}
+        for ask, part in placed.items():
+            if ask in per_ask:
+                by_part[part] = by_part.get(part, False) or bool(per_ask[ask])
     lines = _part_lines(card)
     _, rewrites = _split_by_part(rewrite)
     _, bolds = _split_by_part(bold, BOLD_PART_START)
     units = []
     for n in sorted(set(lines) | set(rewrites)):
         shape_ = lines[n][1] if n in lines else None
-        changes = False if shape_ in READ_ONLY_SHAPES else (given == "yes" if given else None)
+        if isinstance(per_ask, dict):
+            changes = by_part.get(n)
+        else:
+            changes = False if shape_ in READ_ONLY_SHAPES else (given == "yes" if given else None)
         units.append(Unit(f"part {n}", shape_, rewrites.get(n, []), bolds.get(n),
                           changes, lines[n][3] if n in lines else ""))
     return units
 
 
+LEAD_START = re.compile(r"^(?:Possible lead|可能的线索)")
+
+
 def cause_last(card, args):
-    """A guessed cause appears only as the fixed unverified-lead line, after every skeleton part of its rewrite."""
+    """A guessed cause appears once, as the fixed lead line, on the last line of its rewrite (the card's, or one
+    part's), and nowhere else: no filler lead line, no lead in Bold, nothing after it, and (given the guess's key
+    terms) no other Rewrite line that confirms, rules out or points at the guess."""
     want = _yes_no(args, "lead")
+    if any(LEAD_START.match(line) for line in (_block(card, "Bold") or [])):
+        return "Bold has a lead line; the lead sits only on the Rewrite's last line"
+    leads, others = 0, []
+    if _part_count(card) is not None:
+        others += _split_by_part(_block(card, "Rewrite"))[0]
     for unit in _units(card, args):
-        for name, block in (("Rewrite", unit.rewrite), ("Bold", unit.bold)):
-            if not block:
-                continue
-            at = [i for i, line in enumerate(block) if any(line.startswith(m) for m in LEAD)]
-            if not at:
-                continue
-            labels = [i for i, line in enumerate(block) if any(line.startswith(l) for l in SKELETON)]
-            if labels and at[0] < max(labels):
-                return unit.detail(f"the lead in {name} comes before a skeleton part")
-            if want == "no":
-                return unit.detail(f"{name} has a lead, but the prompt carried no guess at the cause")
-    rewrite = _flat(_block(card, "Rewrite"))
-    if want == "yes" and not any(_has(rewrite, m) for m in LEAD):
-        return "the prompt's guess at the cause is not passed on as a lead"
+        block = [line for line in unit.rewrite if line.strip()]
+        starts = [i for i, line in enumerate(block) if LEAD_START.match(line)]
+        fixed = [i for i in starts if any(block[i].startswith(m) for m in LEAD)]
+        if len(fixed) < len(starts):
+            return unit.detail("a lead line that is not the fixed one: " +
+                               repr(block[[i for i in starts if i not in fixed][0]][:60]))
+        if not fixed:
+            others += block
+            continue
+        if want == "no":
+            return unit.detail("the Rewrite has a lead, but the prompt carried no guess at the cause")
+        if len(fixed) > 1:
+            return unit.detail("more than one lead line")
+        if not any(block[fixed[0]][len(m):].strip() for m in LEAD if block[fixed[0]].startswith(m)):
+            return unit.detail("the lead line has no text after its opening")
+        if fixed[0] != len(block) - 1:
+            return unit.detail("the lead is not the Rewrite's last line")
+        leads += 1
+        others += block[:-1]
+    if not leads:
+        return "the prompt's guess at the cause is not passed on as a lead" if want == "yes" else None
+    text = _without_name_lists(" ".join(others).lower())
+    named = [t for t in (getattr(args, "lead_terms", None) or []) if _starts_word(text, t)]
+    if named:
+        return "the guess also appears outside the lead line: " + ", ".join(named)
     return None
+    return None
+
+
+CODE_NAME = re.compile(r"[A-Za-z]\w*_\w+")
+
+
+def _without_name_lists(text):
+    """The text with the code names taken out of every sentence that names three or more of them: such a sentence is
+    about the code's interface (keep these names and parameters), not about the guess, even when one name holds a
+    lead term ("dedupe" in dedupe_orders). A code name in any other sentence still counts."""
+    out = []
+    for sentence in re.split(r"(?<=[.;!?])\s+|(?<=[。；！？])\s*", text):
+        if len(set(CODE_NAME.findall(sentence))) >= 3:
+            sentence = CODE_NAME.sub(" ", sentence)
+        out.append(sentence)
+    return " ".join(out)
 
 
 FIX_IT = [  # one phrase per fix-it sentence: English, Chinese
@@ -454,6 +525,8 @@ def owner_sentence(card, args):
     rewrite = _flat(_block(card, "Rewrite"))
     if any(_has(rewrite, o) for o in OWNER):
         return "the owner sentence is in the Rewrite; it belongs only in Bold"
+    if any(_has(rewrite.lower(), d) for d in FULL_DIFF):
+        return "the Rewrite asks for the full diff; that ask belongs only in Bold, with the owner sentence"
     if _part_count(card) is None and getattr(args, "shape", None) is None:
         return None  # no expected shape: the shape rule judges the header alone
     for unit in _units(card, args):
@@ -468,12 +541,17 @@ def _owner_problem(unit):
         return None
     bold = _flat(unit.bold)
     has_owner = any(_has(bold, o) for o in OWNER)
+    has_diff = any(_has(bold.lower(), d) for d in FULL_DIFF)
     if unit.changes_code is None:
-        return None if not has_owner or unit.shape in OWNER_SHAPES else "owner sentence on the Bold of shape " + str(unit.shape)
+        if unit.shape in OWNER_SHAPES or not (has_owner or has_diff):
+            return None
+        return "owner sentence or full-diff ask on the Bold of shape " + str(unit.shape)
     expected = unit.changes_code and unit.shape in OWNER_SHAPES
+    if has_diff and not expected:
+        return "the Bold asks for the full diff, but this is not code work in shapes 4, 5 or 12"
     if expected and not has_owner:
         return "Bold of code work in shape %d lacks the owner sentence" % unit.shape
-    if expected and not any(_has(bold.lower(), d) for d in FULL_DIFF):
+    if expected and not has_diff:
         return "Bold has the owner sentence but does not ask for the full diff"
     if has_owner and not expected:
         return "owner sentence on a Bold that is not code work in shapes 4, 5 or 12"
@@ -493,9 +571,31 @@ def words(card, args):
     terms = [t.strip() for t in lines[at][len("Words:"):].split("·") if t.strip()]
     if len(terms) > 6:
         return f"{len(terms)} words; at most 6"
-    used = _flat((_block(card, "Rewrite") or []) + (_block(card, "Bold") or [])).lower()
-    unused = [t for t in (re.split(r"\s*[(（]", t)[0].strip() for t in terms) if t and not _has(used, t.lower())]
-    return ("not used in the rewrite: " + ", ".join(unused)) if unused else None
+    names = [n for n in (re.split(r"\s*[(（]", t)[0].strip() for t in terms) if n]
+    rewrite = _flat(_block(card, "Rewrite")).lower()
+    unused = [n for n in names if not _uses(rewrite, n)]
+    if unused:
+        return "not used in the Rewrite: " + ", ".join(unused)
+    prompt = _prompt(args)
+    known = [n for n in names if prompt is not None and _uses(prompt.lower(), n)]
+    return ("the prompt already uses: " + ", ".join(known)) if known else None
+
+
+def _starts_word(text, term):
+    """The term at the start of a word ("dedupe" in "dedupe_orders", not "rounding" in "surrounding"); a CJK term as
+    written."""
+    term = term.lower()
+    if re.search(r"[一-鿿]", term):
+        return term in text
+    return re.search(r"(?<![A-Za-z])" + re.escape(term), text) is not None
+
+
+def _uses(text, term):
+    """The term as a whole word (any CJK term as written), case-insensitive."""
+    term = term.lower()
+    if re.search(r"[一-鿿]", term):
+        return term in text
+    return re.search(r"(?<![\w-])" + re.escape(term) + r"(?![\w-])", text) is not None
 
 
 def _prompt(args):
@@ -512,7 +612,8 @@ LONG_PASTE_LINES = 10
 
 
 def long_paste(card, args):
-    """A long paste shows as one line on the card: no more than 2 of its lines are copied onto it."""
+    """A long paste shows on the card as one marker line in the Rewrite, and no more than 2 of its lines are
+    copied onto the card; the run puts the paste back in full in its place."""
     prompt = _prompt(args)
     if prompt is None:
         return Skip("needs --prompt-file")
@@ -521,7 +622,15 @@ def long_paste(card, args):
         return None
     card_text = "\n".join(l.lstrip("> ").strip() for l in card.splitlines())
     copied = {l for l in plines if len(l) >= 20 and l in card_text}
-    return f"{len(copied)} lines of the paste are copied onto the card" if len(copied) > 2 else None
+    if len(copied) > 2:
+        return f"{len(copied)} lines of the paste are copied onto the card"
+    if not any(PASTE_MARKER.match(l) for l in (_block(card, "Rewrite") or [])):
+        return "no `<pasted: what it is, N lines, passed on in full>` line in the Rewrite"
+    return None
+
+
+PASTE_MARKER = re.compile(r"<pasted: .+, \d+ lines, passed on in full>")
+PASTE_MARKER_PARTS = re.compile(r"<pasted: (.+), \d+ lines, passed on in full>")  # the fixed English around the description
 
 
 CARD_LABELS = re.compile(r"\b(?:Why|Assumed|Looked up|You want|Words|Goal|Known|Constraints|Done means|Proof to show|"
@@ -542,11 +651,42 @@ def language(card, args):
     prompt = _prompt(args)
     if prompt is None:
         return Skip("needs --prompt-file")
-    lines = [l for l in card.strip().splitlines()
+    lines = [PASTE_MARKER_PARTS.sub(r"\1", l) for l in card.strip().splitlines()
              if not l.startswith(HEADER_PREFIX) and not l.startswith("Reply:") and not l.startswith("Words:")]
     body = CARD_LABELS.sub(" ", "\n".join(l.lstrip("> ") for l in lines))
     want, got = main_language(prompt), main_language(body)
-    return None if want == got else f"prompt is {want}, card is {got}"
+    if want != got:
+        return f"prompt is {want}, card is {got}"
+    off = [name for name, text in _sections(lines) if _weighty(text) and main_language(text) != want]
+    return (f"prompt is {want}; these parts are not: " + ", ".join(off)) if off else None
+
+
+SECTION_START = re.compile(r"(Why|Assumed|Looked up|You want|Goal|Known|Constraints|Done means|Proof to show|"
+                           r"Be empirical|Possible lead)[^:：]*[:：]")
+
+
+def _sections(lines):
+    """(name, text) for each labelled part of the card and each other line of Rewrite and Bold, labels removed."""
+    out = []
+    for i, line in enumerate(lines):
+        text = line.lstrip("> ").strip()
+        if not text or re.match(r"(?:Rewrite|Bold)\s*$", text):
+            continue
+        cuts = [m for m in SECTION_START.finditer(text) if m.start() == 0 or text[m.start() - 1] in " .。"]
+        if not cuts:
+            out.append((f"line {i + 1}", text))
+            continue
+        if cuts[0].start() > 0:
+            out.append((f"line {i + 1}", text[:cuts[0].start()]))
+        for m, nxt in zip(cuts, cuts[1:] + [None]):
+            out.append((m.group(1), text[m.end():nxt.start() if nxt else len(text)]))
+    return out
+
+
+def _weighty(text):
+    """Enough words to judge a part's language: 4 or more Latin words or Han characters outside code and paths."""
+    text = NOT_LANGUAGE.sub(" ", text)
+    return len(re.findall(r"[A-Za-z]{2,}", text)) + len(re.findall(r"[一-鿿]", text)) >= 4
 
 
 # ---- Multi-part cards (spec, "Multi-part prompts") ----
@@ -794,6 +934,8 @@ def main(argv=None):
     parser.add_argument("--changes-code", choices=["yes", "no"],
                         help="whether the task changes code; read-only shapes 3, 8, 9 and 11 default to no")
     parser.add_argument("--lead", choices=["yes", "no"], help="whether the prompt carries a guess at the cause")
+    parser.add_argument("--lead-term", action="append", dest="lead_terms",
+                        help="a key term of the prompt's guess; it may appear in the Rewrite only on the lead line")
     parser.add_argument("--prompt-file", help="the raw prompt, for the language and long-paste rules")
     parser.add_argument("--parts", type=int, help="expected number of parts; a normal card is 1")
     parser.add_argument("--expect", help="a case's expect.json: its keys fill in what the options above leave out")

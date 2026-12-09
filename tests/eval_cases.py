@@ -124,6 +124,10 @@ def lint_card(case_dir):
             problems += [f"{case_dir.name}: {m}" for m in lint_split(expect)]
         elif not isinstance(expect.get("shape"), int) or not 1 <= expect["shape"] <= 12:
             problems.append(f"{case_dir.name}: expect.json needs a shape from 1 to 12")
+        per_ask = "asks" in expect and isinstance(expect.get("changes_code"), dict) and \
+            set(expect["changes_code"]) == set(expect["asks"]) and all(isinstance(v, bool) for v in expect["changes_code"].values())
+        if not isinstance(expect.get("changes_code"), bool) and not per_ask:
+            problems.append(f"{case_dir.name}: expect.json needs changes_code true or false, or for a split case {{ask: true or false}} (the fix-it rule reads it)")
     except (OSError, ValueError) as e:
         problems.append(f"{case_dir.name}: expect.json unreadable: {e}")
     shown = graders(case_dir).get("card-shown")
