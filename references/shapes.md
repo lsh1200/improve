@@ -4,10 +4,89 @@ Adapted from a post by 梭哈.AI (@SUOHA_AI) that turns the prompting ideas of l
 
 ## Choosing a shape
 
-Use shape 4, Just do it, for every prompt, with runner-up none.
+Walk this list from the top and stop at the first signal the prompt carries. That shape wins.
 
-## 4 · Just do it
+1. The agent repeated a behaviour the user had already corrected ("again", "I told you", "third time") → 7.
+2. "Still" or "again" about a result that isn't good enough yet → 5.
+3. "What changed", "where are we", "catch me up" → 8.
+4. A number someone claims (a speed-up, a saving, a score) to believe or not → 11.
+5. A long paste or tangled context with the ask buried in it → 2.
+6. "Why" or "how does" with no ask to change anything → 3.
+7. States, retries, timeouts or things running at once → 9.
+8. "Save this", "every time", "make it reusable" → 10.
+9. "While I'm away", "keep going", "don't wait for me" → 6.
+10. "Old", "legacy", "clean up", "dead code" → 12.
+11. "Rewrite", "faster", "delete", "overhaul" → 5.
+12. A field the user lacks the words for ("not sure what this is called") → 1.
 
-Adds: nothing beyond the skeleton in `writing.md`.
+No signal: shape 4.
 
-Skill: none; improve writes the prompt itself, and the card says `Skill: none, improve writes the prompt (built-in)`. When the work spans many files and `pstack:poteto-mode` is in this session's skill list, the rewrite starts with `Use pstack:poteto-mode.` and the card says `Skill: pstack:poteto-mode (built-in)`.
+Runner-up: the next signal down the list that the prompt also carries, or none. When two shapes fit and it is unclear whether the user wants a change in this run, the one matching the next action wins (looking comes before changing) and the other is the runner-up.
+
+Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording.
+
+## The shapes
+
+Each shape adds only what is listed to the skeleton in `writing.md`. "Bold adds" is what the Bold section adds to the rewrite.
+
+Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line instead and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
+
+### 1 · Find the words
+Adds: first list 5 to 8 terms of the field, what an expert reads first and how they judge "good"; then restate the ask in those terms, same scope.
+Bold adds: what an expert would do differently.
+Skill: `pstack:reframe`, else `domain-modeling` → "List the field's key terms and how an expert judges success, then restate my ask in them without widening it."
+
+### 2 · Align first
+Adds: the card's You want line is the alignment. Gaps you can't fill from the paste or the files become questions the executor asks all at once before starting.
+Bold adds: propose a better way first.
+Skill: none, improve writes the prompt (built-in).
+
+### 3 · Look, don't touch
+Adds: read only, change nothing; be empirical; name every file and output checked; give the most likely cause with each claim backed by what was seen.
+Bold adds: trace every caller and the history; find every place the cause shows up.
+Skill: `pstack:how` for how something works, `pstack:why` for why it is this way, `pstack:teach` when the user wants to understand it → "Don't change anything yet; trace how this works from real files and output, and back every claim."
+
+### 4 · Just do it
+Adds: nothing beyond the skeleton.
+Bold adds: aim for the best version, not just one that passes.
+Skill: none, improve writes the prompt (built-in). When the work spans many files and `pstack:poteto-mode` is installed, use it.
+
+### 5 · Aim high
+Adds: no minimal patch; name the target (half the code, 10× faster measured first, every past bug as a test, prove or break each assumption); compare 2 or 3 runnable approaches; after a failed attempt, try different directions or combinations, not more of the same.
+Bold adds: all the targets at once; a full redesign is allowed.
+Skill: `pstack:poteto-mode` with its Refactoring or Perf playbook, and state the target because poteto-mode defaults to the smallest change → the targets and the compare-approaches line, written out.
+
+### 6 · Run while I'm away
+Adds: keep going until done; the parts as a checklist the agent updates; one change → test → log line each; revert what didn't help; work through ordinary errors; name the stops that are wanted and the routine steps that need no approval; end with a one-page plain summary.
+Bold adds: bigger experiments are allowed.
+Skill: `pstack:poteto-mode` Autonomous playbook with `pstack:show-me-your-work` → the loop above, written out.
+
+### 7 · Make the mistake impossible
+Adds: sort each rule the agent broke: obvious from the code (delete it) · checkable (encode it as a lint, type or test, then delete the rule) · judgment (one line).
+Bold adds: sweep for the whole family of that mistake.
+Skill: `pstack:correct` → "Turn this repeated mistake into a check that fails on it; only write a rule for what can't be checked."
+
+### 8 · Catch me up
+Adds: no code changes; plain words: what changed since a named message, why, and what needs a decision.
+Bold adds: flag what's risky and recommend the next step.
+Skill: `pstack:ketchup` → the same, written out.
+
+### 9 · Map the states
+Adds: no code changes yet; list every state and transition, then counterexamples from things running at once, retries and timeouts.
+Bold adds: turn each counterexample into a failing test.
+Skill: `pstack:statechart` → the same, written out.
+
+### 10 · Save it as a skill
+Adds: capture the steps, the pass/fail criteria, the tools and the final check as a reusable skill.
+Bold adds: add a check proving the skill works on a real case.
+Skill: `skill-creator` → none needed; improve writes the prompt.
+
+### 11 · Check the number
+Adds: no conclusion yet: run count and spread, test data or real data, caches, skipped paths, the wrong metric, before and after under the same conditions.
+Bold adds: re-run the measurement properly.
+Skill: `pstack:benchmark-checklist` → "Explain the number: what limits it, how many runs and their spread, and whether before and after ran under the same conditions."
+
+### 12 · Clean up the old
+Adds: no new features; mine the git history for repeated pitfalls; delete comments that restate the code; turn warnings into checks; small steps, each with evidence.
+Bold adds: restructure and delete hard.
+Skill: `pstack:poteto-mode` Refactoring playbook, with `pstack:why` and `pstack:correct` folded in → the steps above, written out.

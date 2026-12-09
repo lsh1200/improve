@@ -6,6 +6,8 @@ that a session ran this repo's skill rests on new_sandbox and skill_digest.
 
 import json
 import shutil
+import tempfile
+from pathlib import Path
 import unittest
 
 import claude_session as cs
@@ -41,6 +43,47 @@ class ParseStream(unittest.TestCase):
         # A run cut off before its result event has no time or token numbers to report.
         with self.assertRaises(RuntimeError):
             cs.parse_stream(STREAM[:-1])
+
+
+class Command(unittest.TestCase):
+    def test_no_plugins_by_default(self):
+        # A "pstack absent" session must really lack pstack: no plugin is passed unless asked for.
+        cmd = cs.build_command("/improve hi", cs.Options())
+        self.assertNotIn("--plugin-dir", cmd)
+        self.assertIn("project,local", cmd)
+
+    def test_plugin_dirs_are_passed(self):
+        cmd = cs.build_command("/improve hi", cs.Options(plugin_dirs=["C:/p/pstack"]), resume="s-1")
+        i = cmd.index("--plugin-dir")
+        self.assertEqual(cmd[i + 1], "C:/p/pstack")
+        self.assertEqual(cmd[cmd.index("--resume") + 1], "s-1")
+
+
+class FindClaude(unittest.TestCase):
+    # cmd.exe cuts a .cmd shim's arguments at the first newline, so a multi-line prompt lost
+    # every flag after it (seen live: plain-text output, wrong model). The driver calls the exe.
+    def test_cmd_shim_resolves_to_the_exe(self):
+        root = Path(tempfile.mkdtemp())
+        try:
+            (root / "claude.cmd").write_text("@echo off")
+            exe = root / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"")
+            self.assertEqual(cs.resolve_claude(str(root / "claude.cmd")), str(exe))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_shim_without_exe_is_an_error(self):
+        root = Path(tempfile.mkdtemp())
+        try:
+            (root / "claude.cmd").write_text("@echo off")
+            with self.assertRaises(RuntimeError):
+                cs.resolve_claude(str(root / "claude.cmd"))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_a_real_executable_is_kept(self):
+        self.assertEqual(cs.resolve_claude("/usr/local/bin/claude"), "/usr/local/bin/claude")
 
 
 class Sandbox(unittest.TestCase):

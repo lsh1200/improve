@@ -7,7 +7,7 @@ Current version: **1.0.0**.
 ## How a run goes
 
 1. **Flags.** `!go` skips the card. Flags count only before the first other word.
-2. **Shape.** The skill picks the shape of the prompt. 1.0.0 has one shape, *Just do it*; the other eleven come later.
+2. **Shape.** The skill picks one of 12 prompt shapes (for example *Look, don't touch* for a "why" question, *Aim high* for "still slow"), names a runner-up, and marks a prompt that needs no rework "already strong". It then picks that shape's skill, or writes the skill's fallback line into the rewrite when the skill isn't installed.
 3. **Look-ups.** It reads the files and names the prompt mentions, so the rewrite uses real paths.
 4. **Card.** It shows the card and waits for your reply.
 5. **Run.** It runs the version you chose as if you had typed it.
@@ -27,7 +27,10 @@ Rewrite
 > Add `median(xs)` to stats.py after `mean(xs)` ... Done means: `python -m unittest test_stats -v` runs
 > test_mean and the new median tests, and they all pass.
 
-Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+Bold
+> Also handle an empty list with a clear error, and test even and odd lengths and unsorted input.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 ```
 
 ## Replies
@@ -35,10 +38,13 @@ Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
 | Reply | What happens |
 |---|---|
 | `1` | Runs the rewrite. |
+| `2` | Runs the rewrite with the Bold sentences added. |
 | `3` | Asks for your prompt; your next message runs exactly as you type it, with no card and no rewrite. |
 | `4` | Cancels. Nothing runs. |
-| `1 <change>` | Runs the rewrite with your change folded in, without another card. |
+| `1 <change>`, `2 <change>` | Runs that version with your change folded in, without another card. |
 | any other text | Revises the card. After two revised cards it asks for a number instead. |
+
+When you name a skill only you can start (one with `disable-model-invocation: true`), the card shows `Send this yourself: /skill …` and replies `1` (run a written-out version instead), `2` (run it bold) or `4` (cancel).
 
 `/improve` with nothing after it prints `Usage: /improve [!go] <prompt>`.
 
@@ -63,7 +69,7 @@ Restart Claude Code and run `/improve say hello in French`; you should see a car
 ```
 SKILL.md                  # the entry document: flags, the one pass, the card, replies, the Done means check
 references/
-├── shapes.md             # the prompt shapes and how to pick one, with each shape's skill
+├── shapes.md             # the 12 prompt shapes, how to pick one, and each shape's skill and fallback line
 └── writing.md            # how the rewrite is written
 tests/
 ├── check_card.py         # the card checker: one PASS/FAIL line per rule, exit 1 on any fail

@@ -45,6 +45,7 @@ class Options:
     max_budget_usd: float = DEFAULT_BUDGET_USD
     timeout_s: int = DEFAULT_TIMEOUT_S
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
+    plugin_dirs: list = field(default_factory=list)   # e.g. pstack's folder; user plugins are off otherwise
 
 
 @dataclass
@@ -150,17 +151,27 @@ def parse_stream(lines):
     }
 
 
+def resolve_claude(found):
+    """The executable to call for `found` (what PATH gave). A Windows .cmd shim runs through
+    cmd.exe, which cuts the arguments at the first newline of a multi-line prompt, so call the
+    claude.exe the shim wraps instead."""
+    if not found.lower().endswith((".cmd", ".bat")):
+        return found
+    exe = Path(found).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+    if not exe.is_file():
+        raise RuntimeError(f"{found} is a cmd shim and {exe} does not exist; multi-line prompts would be cut")
+    return str(exe)
+
+
 def _claude():
-    exe = shutil.which("claude")
-    if not exe:
+    found = shutil.which("claude")
+    if not found:
         raise RuntimeError("claude CLI not found on PATH")
-    return exe
+    return resolve_claude(found)
 
 
-def _run(message, sandbox, options, resume=None):
-    sandbox = Path(sandbox)
-    if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
-        raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
+def build_command(message, options, resume=None):
+    """The claude CLI arguments for one step."""
     cmd = [_claude(), "-p", message,
            "--output-format", "stream-json", "--verbose",
            "--setting-sources", "project,local",
@@ -168,8 +179,18 @@ def _run(message, sandbox, options, resume=None):
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
            "--allowedTools", *options.allowed_tools]
+    for d in options.plugin_dirs:
+        cmd += ["--plugin-dir", str(d)]
     if resume:
         cmd += ["--resume", resume]
+    return cmd
+
+
+def _run(message, sandbox, options, resume=None):
+    sandbox = Path(sandbox)
+    if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
+        raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
+    cmd = build_command(message, options, resume)
     env = dict(os.environ, IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
     began = time.monotonic()
     proc = subprocess.run(cmd, cwd=sandbox, env=env, stdin=subprocess.DEVNULL, capture_output=True,

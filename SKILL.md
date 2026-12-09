@@ -30,7 +30,7 @@ Flags count only at the start, before the first word that isn't a flag; a flag l
 The card is the only text you write in that turn. Write it as plain text, not inside a code block, laid out exactly like this:
 
 ```
-/improve · <shape name> (<shape number>) · runner-up: <shape name (number), or none> · Skill: <skill> (<where it came from>)
+/improve · <shape name> (<shape number>) · runner-up: <shape name (number), or none> · Skill: <skill> (<where it came from: built-in, your inventory or your prompt>)
 
 Why: <why this shape>. Assumed: <each guess you made, or nothing>. Looked up: <what you read, or nothing>.
 
@@ -39,18 +39,26 @@ You want: <the user's goal restated in plain words, in one or two sentences>
 Rewrite
 > <the rewrite, every line starting with "> ">
 
-Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+Bold
+> <only the sentences the shape's "Bold adds" puts on top of the rewrite>
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 ```
+
+For an already strong prompt, the header reads `/improve · Just do it (4) · already strong · runner-up: …`.
+
+A skill named in the prompt wins when it is in this session's skill list; the card then says `(your prompt)` as its source. When the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. If neither file exists, say in Why that the skill isn't here and use the shape's skill.
 
 ## Replies
 
 The user's next message after a card is the reply.
 
 - `1`: run the rewrite.
+- `2`: run the rewrite with the Bold sentences added.
 - `3`: reply `Send the prompt to run; it runs exactly as you type it.` and end your turn. Run the user's next message exactly as typed, with no card and no rewrite.
 - `4`: reply `Cancelled. Nothing ran.` and do nothing else.
-- A number followed by text: `1 <text>` runs the rewrite with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.
-- Any other text asks for a change: revise the card to match it and show the whole card again. After two revised cards, don't revise again; reply `Reply with a number: 1 Run · 3 Edit · 4 Cancel · or a number and your change.`
+- A number followed by text: `1 <text>` or `2 <text>` runs that version with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.
+- Any other text asks for a change: revise the card to match it and show the whole card again. After two revised cards, don't revise again; reply `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.`
 
 ## The Done means check
 
