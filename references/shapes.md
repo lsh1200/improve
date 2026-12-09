@@ -11,7 +11,7 @@ Check the rows top to bottom and note every row whose signal the prompt carries.
 | 1 | The agent repeated something the user already corrected | "you did X again", "I told you twice", "third time" | a result that is still not good enough (row 2) | 7 |
 | 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
-| 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given | 11 |
+| 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is | 11 |
 | 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask stated plainly beside the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
 | 6 | Asks why or how, no change asked | "why does…", "how does…", "don't change anything" | "why, and fix it" (the fix wins) | 3 |
 | 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |
@@ -22,7 +22,7 @@ Check the rows top to bottom and note every row whose signal the prompt carries.
 | 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
 | — | None of the above | | | 4 |
 
-One row fits: it wins. Two or more fit and the prompt puts them in order as steps: the row of the step it asks for first wins, so "map the retries first, then look at the claimed 3x" is row 7, not row 4. Otherwise the higher row wins; a row about how the work runs (unattended, every time) is not a step. When it is unclear whether the user wants a change in this run, looking comes before changing.
+One row fits: it wins. Two or more fit and the prompt puts them in order as steps: the row of the step it asks for first wins, so "map the retries first, then look at the claimed 3x" is row 7, not row 4. Otherwise the higher row wins, also when one row says how the work runs (unattended, every time) and the other says what the work is. When it is unclear whether the user wants a change in this run, looking comes before changing.
 
 Runner-up: the highest other row the prompt carries whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 6's "why" when a fix wins.
 
