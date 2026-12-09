@@ -55,6 +55,17 @@ class Guard(unittest.TestCase):
                     'echo "$IMPROVE_DATA_DIR" && ls', "wc -l data/orders.csv | head", "ls"]:
             self.assertTrue(self.denied("Bash", command=cmd), cmd)
 
+    def test_a_sandboxed_shell_runs_any_bash_command_but_not_into_the_real_folders(self):
+        # Quality runs need a real shell. The guard does not parse a command line: what a sandboxed command may
+        # read or write (the real folders included) is Claude Code's Bash sandbox's job (claude_session.settings,
+        # and the live probe). The guard still refuses PowerShell, skill-injected commands and file tools outside.
+        cfg = dict(self.cfg, shell_only=None, sandboxed_shell=True)
+        self.assertFalse(self.denied("Bash", cfg=cfg, command="python3 -m unittest discover -s tests; echo $?"))
+        self.assertTrue(self.denied("PowerShell", cfg=cfg, command="python3 bench.py"))
+        event = {"hook_event_name": "PreSkillShellCommand", "tool_name": "Bash", "tool_input": {"command": "ls"},
+                 "cwd": str(self.sandbox)}
+        self.assertEqual(sg.decide(event, cfg)[0], "deny")
+        self.assertTrue(self.denied("Write", cfg=cfg, file_path=str(self.home / "x.txt"), content="x"))
 
     # reads
     def test_reads_of_the_real_folders_are_denied_in_every_spelling(self):

@@ -101,7 +101,7 @@ Bold adds: add a check proving the skill works on a real case.
 Skill: `skill-creator` → none needed; improve writes the prompt.
 
 ### 11 · Check the number
-Adds: no conclusion yet: run count and spread, test data or real data, caches, skipped paths, the wrong metric, before and after under the same conditions.
+Adds: no conclusion yet: run count and spread, test data or real data, caches, skipped paths, the wrong metric, before and after under the same conditions; what limits the number is named from a measurement of its parts, not from reading the code.
 Bold adds: re-run the measurement properly.
 Skill: `pstack:benchmark-checklist` → "Explain the number: what limits it, how many runs and their spread, and whether before and after ran under the same conditions."
 

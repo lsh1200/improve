@@ -65,7 +65,7 @@ class Command(unittest.TestCase):
         # PELICAN, asking for its last word, was answered "message", the last word of line 1).
         cmd = cs.command(cs.Options())
         self.assertEqual(cmd[:1], ["-p"])
-        self.assertNotIn("/improve", " ".join(cmd))
+        self.assertFalse(any(arg.startswith("/improve") for arg in cmd))
         self.assertIn("--resume", cs.command(cs.Options(), resume="s-1"))
 
     def test_a_card_only_session_has_read_tools_only_and_leaves_no_session_behind(self):
@@ -73,7 +73,7 @@ class Command(unittest.TestCase):
                                                                                               "Skill"], persist=False))
         self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Glob,Grep,Skill")
         self.assertEqual(cmd.count("--tools"), 1)
-        self.assertNotIn("Bash(python *)", cmd)
+        self.assertNotIn("Bash", cmd)
         self.assertIn("--no-session-persistence", cmd)
 
     def test_file_tools_are_approved_only_inside_the_sandbox(self):
@@ -90,6 +90,36 @@ class Command(unittest.TestCase):
         settings = json.loads(cmd[cmd.index("--settings") + 1])
         self.assertIs(settings["permissions"]["blockWritesOutsideWorkingDirectories"], True)
         self.assertEqual(cmd[cmd.index("--permission-prompts") + 1], "none")
+
+    def test_the_shell_runs_in_claude_codes_sandbox_with_no_way_out(self):
+        # Before: a shell allow rule like Bash(python *) ran unconfined, so a script could write into the user's
+        # home. Claude Code's Bash sandbox (macOS Seatbelt) confines every shell command and its children: writes
+        # only to the working directory and TMPDIR, no network; failIfUnavailable stops the session instead of
+        # running it bare, and allowUnsandboxedCommands false ignores the model's dangerouslyDisableSandbox retry.
+        for cmd in (cs.command(cs.Options()), cs.command(cs.Options(), resume="s-1")):
+            box = json.loads(cmd[cmd.index("--settings") + 1])["sandbox"]
+            self.assertIs(box["enabled"], True)
+            self.assertIs(box["failIfUnavailable"], True)
+            self.assertIs(box["allowUnsandboxedCommands"], False)
+            self.assertEqual(box["excludedCommands"], [])
+            self.assertNotIn("allowWrite", box["filesystem"])
+            self.assertNotIn("network", box)  # no domain allowed
+            self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "project,local")
+
+    def test_the_guard_hook_and_the_bash_sandbox_go_together(self):
+        box = json.loads(cs.settings(guard_config="/x/config.json"))
+        self.assertIs(box["sandbox"]["enabled"], True)
+        self.assertIs(box["sandbox"]["allowUnsandboxedCommands"], False)
+        self.assertIn("session_guard.py", box["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.assertEqual(box["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block")
+
+    def test_the_users_skills_and_improve_data_and_this_checkout_are_unreadable(self):
+        settings = json.loads(cs.command(cs.Options())[cs.command(cs.Options()).index("--settings") + 1])
+        for private in ("~/.claude/skills", "~/.claude/improve-data", str(cs.REPO)):
+            self.assertIn(private, settings["sandbox"]["filesystem"]["denyRead"])  # the shell
+        self.assertIn("Read(~/.claude/skills/**)", settings["permissions"]["deny"])  # the file tools
+        self.assertIn("Read(~/.claude/improve-data/**)", settings["permissions"]["deny"])
+        self.assertIn(f"Read(/{cs.REPO}/**)", settings["permissions"]["deny"])
 
     def test_without_a_sandbox_no_file_tool_is_approved(self):
         cmd = cs.command(cs.Options(allowed_tools=["Read", "Edit", "Write"]))
@@ -121,7 +151,62 @@ class Sandbox(unittest.TestCase):
         self.sandbox = cs.new_sandbox({"stats.py": "def mean(xs):\n    return sum(xs) / len(xs)\n"})
 
     def tearDown(self):
-        shutil.rmtree(self.sandbox, ignore_errors=True)
+        shutil.rmtree(cs.session_tmp(self.sandbox), ignore_errors=True)
+        shutil.rmtree(self.sandbox.parent, ignore_errors=True)
+
+    def test_sits_outside_the_home_with_its_own_temp_folder(self):
+        self.assertEqual(self.sandbox.name, "project")
+        self.assertTrue((self.sandbox.parent / "tmp").is_dir())
+        self.assertNotIn(Path.home().resolve(), self.sandbox.resolve().parents)
+
+    def test_the_session_temp_folder_and_data_folder_are_inside_the_sandbox(self):
+        self.assertEqual(cs.improve_data_dir(self.sandbox), self.sandbox / ".improve-data")
+        self.assertEqual(cs.beside(self.sandbox), [])
+
+    def test_claude_codes_temp_folder_moves_into_the_sandbox_root(self):
+        # Seen 2026-12-10 (claimed-speedup improve-2): the sandboxed shell wrote in /tmp/claude-<uid>/..., Claude Code's
+        # per-user temp folder, which its sandbox always leaves writable. CLAUDE_CODE_TMPDIR moves it.
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen.update(kw["env"])
+            out = "\n".join([json.dumps({"type": "system", "subtype": "init", "cwd": str(self.sandbox),
+                                         "skills": ["improve"]}), STREAM[-1]])
+            return mock.Mock(stdout=out, stderr="", returncode=0)
+        with mock.patch.object(cs.subprocess, "run", fake_run), mock.patch.object(cs, "_claude", lambda: "claude"):
+            cs.start("hi", self.sandbox, cs.Options(guard=False))
+        tmp = Path(seen["CLAUDE_CODE_TMPDIR"])
+        self.assertEqual(tmp, cs.session_tmp(self.sandbox))
+        self.assertLess(len(str(tmp)), 40)  # a long path makes Claude Code fall back to the shared /tmp/claude-<uid>
+        self.assertNotIn(Path.home().resolve(), tmp.resolve().parents)
+        other = cs.new_sandbox()
+        self.addCleanup(cs.remove_sandbox, other)
+        self.assertNotEqual(cs.session_tmp(other), tmp)  # each sandbox has its own
+
+    def test_removing_a_sandbox_removes_its_temp_folder(self):
+        sbx = cs.new_sandbox()
+        tmp = cs.session_tmp(sbx)
+        self.assertTrue(tmp.is_dir())
+        cs.remove_sandbox(sbx)
+        self.assertFalse(tmp.exists())
+
+    def test_each_sandbox_has_its_own_guard_folder_outside_the_project(self):
+        other = cs.new_sandbox()
+        self.addCleanup(shutil.rmtree, other.parent, True)
+        self.assertNotEqual(cs.guard_dir(self.sandbox), cs.guard_dir(other))
+        self.assertNotIn(self.sandbox.resolve(), cs.guard_dir(self.sandbox).resolve().parents)
+
+    def test_a_case_scaffold_runs_first_and_its_folders_beside_the_project_are_readable(self):
+        # qs-cost-report seeds ../improve-data and ../qs-skills; still-slow and claimed-speedup make git history.
+        root = cs.REPO / "evals" / "quality" / "qs-cost-report"
+        sbx = cs.new_sandbox(scaffold=root / "improve" / "scaffold.sh")
+        self.addCleanup(shutil.rmtree, sbx.parent, True)
+        self.assertTrue((sbx / "csvsummary").is_dir())
+        self.assertEqual(cs.improve_data_dir(sbx), sbx.parent / "improve-data")
+        rules = cs.allow_rules(["Read"], sbx)
+        self.assertIn(f"Read(/{(sbx.parent / 'qs-skills').resolve()}/**)", rules)
+        self.assertNotIn(f"Read(/{(sbx.parent / 'tmp').resolve()}/**)", rules)
+        self.assertEqual(cs.skill_digest(sbx / cs.SKILL_SUBDIR), cs.skill_digest(cs.REPO))
 
     def test_holds_this_repos_skill_and_the_files(self):
         self.assertEqual(cs.skill_digest(self.sandbox / cs.SKILL_SUBDIR), cs.skill_digest(cs.REPO))
@@ -185,7 +270,7 @@ class SandboxRemoval(unittest.TestCase):
 
     def sandbox(self):
         sbx = cs.new_sandbox({"stats.py": "x = 1\n"}, home=self.home)
-        self.addCleanup(shutil.rmtree, sbx, True)
+        self.addCleanup(shutil.rmtree, sbx.parent, True)
         return sbx, self.projects / cs.project_name(sbx)
 
     def test_nothing_under_the_home_folder_is_removed(self):
