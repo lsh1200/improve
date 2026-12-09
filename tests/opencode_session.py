@@ -509,8 +509,18 @@ def environment(sandbox, improve_data_dir=None, allow_dirs=()):
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local" / "share"),
                XDG_STATE_HOME=str(home / ".local" / "state"), XDG_CACHE_HOME=str(home / ".cache"),
                OPENCODE_DISABLE_FILEWATCHER="1", OPENCODE_DISABLE_AUTOUPDATE="1",
-               OPENCODE_CONFIG_CONTENT=json.dumps(permissions(allow_dirs)), IMPROVE_DATA_DIR=str(improve_data_dir or Path(sandbox) / ".improve-data"))
+               OPENCODE_CONFIG_CONTENT=json.dumps({**extra_providers(), **permissions(allow_dirs)}),
+               IMPROVE_DATA_DIR=str(improve_data_dir or Path(sandbox) / ".improve-data"))
     return env
+
+
+def extra_providers():
+    """The `provider` block of the OpenCode config file IMPROVE_OPENCODE_PROVIDERS names (a local or bring-your-own
+    model, used as --model <provider>/<model>); nothing else of that file is taken, so the driver's permissions hold."""
+    path = os.environ.get("IMPROVE_OPENCODE_PROVIDERS")
+    if not path:
+        return {}
+    return {"provider": json.loads(Path(path).read_text(encoding="utf-8"))["provider"]}
 
 
 SLASH = re.compile(r"\s*/improve(?:\s+(.*))?\Z", re.DOTALL)
