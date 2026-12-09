@@ -74,7 +74,7 @@ There is no length target. Before showing the card, read the rewrite once more a
 - states what the executor does anyway: temporary files in its scratchpad, the standard library when the project has no dependencies, unrelated files and behaviour left as they are;
 - on read-only work, says a second time that nothing changes;
 - restates what the chosen skill enforces. Name a skill only to override one of its choices.
-- in Bold, copies the shape's "Bold adds" words instead of saying what they mean for this task: "aim for the best version" becomes "also make every output path honour the flag, with a test for each".
+- copies a shape's "Adds" or "Bold adds" words instead of saying what they mean for this task. Keep only the parts that change this task's work, in its own terms ("aim for the best version" becomes "also make every output path honour the flag, with a test for each"), and drop the parts the task already implies or another sentence covers ("no new features" on a cleanup, "each with evidence" next to Be empirical).
 
 When the prompt is already strong, keep its own sentences and add only the parts it lacks.
 
