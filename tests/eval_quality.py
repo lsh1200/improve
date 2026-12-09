@@ -533,28 +533,35 @@ def run_rows(result, case, out):
 
 
 class Ledger:
-    """The runner's cost cap: money is reserved before a session or judge call starts and settled after."""
+    """The runner's cost cap: money is reserved before a session or judge call starts and settled after. A call
+    that needs more than is left beside the calls still running waits for them to settle: started with less, it
+    would stop at its own --max-budget-usd with no answer. Only when nothing else is running does a call get the
+    last of the money."""
 
     def __init__(self, cap):
         self.cap, self.spent, self.reserved = cap, 0.0, 0.0
         self.refused = 0
-        self._lock = threading.Lock()
+        self._cond = threading.Condition()
 
     def reserve(self, most):
-        """Up to `most` dollars of what is left, or None once the cap is reached (nothing new starts)."""
-        with self._lock:
-            left = self.cap - self.spent - self.reserved
-            if left < 0.01:
-                self.refused += 1
-                return None
-            amount = min(most, left)
-            self.reserved += amount
-            return amount
+        """`most` dollars, or what is left once nothing else is running, or None once the cap is reached."""
+        with self._cond:
+            while True:
+                left = self.cap - self.spent - self.reserved
+                if left >= most or (self.reserved < 1e-9 and left >= 0.01):
+                    amount = min(most, left)
+                    self.reserved += amount
+                    return amount
+                if self.reserved < 1e-9:
+                    self.refused += 1
+                    return None
+                self._cond.wait()
 
     def settle(self, reserved, actual):
-        with self._lock:
+        with self._cond:
             self.reserved -= reserved
             self.spent += actual
+            self._cond.notify_all()
 
 
 def focus_of(meta):
@@ -617,7 +624,8 @@ def judge_vote(prompt, names, ledger):
             out = json.loads(proc.stdout)
             cost = out.get("total_cost_usd", 0.0)
             if proc.returncode or out.get("is_error"):
-                error = f"judge call failed: exit {proc.returncode}, {str(out.get('result', ''))[:100]}"
+                error = (f"judge call failed: exit {proc.returncode}, {out.get('subtype', '')} "
+                         f"{str(out.get('result', ''))[:100]}")
             verdicts = eval_cards.parse_items(out.get("result", ""), names)
         except (OSError, subprocess.SubprocessError, ValueError) as e:  # no judge executable, timeout, bad JSON
             verdicts, error = {n: False for n in names}, f"judge call failed: {e!r}"[:200]

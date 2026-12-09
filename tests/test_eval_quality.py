@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from unittest import mock
 
@@ -125,8 +126,24 @@ class CostCap(unittest.TestCase):
     def test_shares_never_exceed_the_cap_and_nothing_starts_after_it(self):
         ledger = q.Ledger(6.0)
         self.assertEqual(ledger.reserve(5.0), 5.0)
-        self.assertEqual(ledger.reserve(5.0), 1.0)
+        ledger.settle(5.0, 5.0)
+        self.assertEqual(ledger.reserve(5.0), 1.0)  # nothing else is running: the last of the money
+        ledger.settle(1.0, 1.0)
         self.assertIsNone(ledger.reserve(5.0))
+
+    def test_a_call_waits_for_running_calls_instead_of_starting_with_too_little(self):
+        # Seen 2026-12-10: under a 3.10 USD cap a judge vote was handed the few cents left beside the running calls,
+        # hit its own --max-budget-usd (error_max_budget_usd, exit 1, no verdict) and the run scored 0 on every item.
+        ledger = q.Ledger(1.0)
+        first = ledger.reserve(0.8)
+        got = []
+        waiter = threading.Thread(target=lambda: got.append(ledger.reserve(0.5)))
+        waiter.start()
+        waiter.join(0.2)
+        self.assertTrue(waiter.is_alive())  # 0.2 left beside a running 0.8: it waits
+        ledger.settle(first, 0.1)
+        waiter.join(5)
+        self.assertEqual(got, [0.5])
 
     def test_a_smaller_session_share_lets_both_arms_start_under_a_small_cap(self):
         # Seen 2026-12-10: with a 5 USD cap each Haiku session reserved 5 USD, so the improve arm never started.
