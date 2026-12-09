@@ -1,12 +1,18 @@
 """The quality loop: one prompt raw against `/improve !go`, judged by Opus (costs money).
 
-Usage: python tests/eval_quality.py <case> [--runs 3] [--max-cost-usd 30] [--out DIR]
+Usage: python tests/eval_quality.py <case> [--backend driver|plugin-eval] [--runs 3] [--max-cost-usd 30] [--out DIR]
 
 <case> is a folder under evals/quality/ holding the two arms raw/ and improve/ (see
-C:/tmp/improve-v1/notes/eval-case-format.md). Both arms run through `claude plugin eval`, each run in a
-fresh copy of the practice project, judged against the case's checklist; the report is local
-(--no-publish) and the suite has a cost ceiling. Afterwards each run's project folder is copied out
-and checked with evals/practice_checks.py (tests, planted bug, dedupe speed).
+C:/tmp/improve-v1/notes/eval-case-format.md). Each run gets a fresh copy of the practice project and is
+judged against the case's checklist (each item passes on 2 of 3 Opus votes); afterwards its project
+folder is checked with evals/practice_checks.py (tests, planted bug, dedupe speed). Two backends:
+
+- driver (default): each run is a Claude Code session through tests/claude_session.py, in a sandbox with
+  this repo's skill and a shell (python, git), so a run can run the tests and bench.py. The judge is one
+  tool-free Opus call per vote. The runner keeps the cost under --max-cost-usd: it stops starting sessions
+  and judge calls once the cap is reached, and gives each session only the budget left.
+- plugin-eval: both arms through `claude plugin eval` (report local, --no-publish, its own cost cap).
+  On native Windows it can't give a run a shell, so no arm can run anything.
 
 Prints each arm's score per run, its mean and range, the gap, whether the gap is bigger than the
 run-to-run spread, the cost and the wall time, and writes the same as report.md under --out.
@@ -20,10 +26,14 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+import claude_session as cs
+import eval_cards
 import eval_cases
 
 REPO = Path(__file__).resolve().parent.parent
@@ -31,6 +41,10 @@ EVALS = REPO / "evals"
 ARMS = ("raw", "improve")
 MODEL = "claude-opus-5-5"
 EFFORT = "high"
+BACKENDS = ("driver", "plugin-eval")
+SESSION_BUDGET_USD = 5.0   # most a driver session may spend (a plugin-eval run cost about 1.4 USD)
+JUDGE_BUDGET_USD = 0.5     # most one judge vote may spend
+VOTES = 3
 
 
 @dataclass
@@ -80,14 +94,30 @@ How to read these numbers
   than the spread, that is, the arms' means differ by more than the largest swing seen between runs of
   either arm. Otherwise it is a tie (spec: "a gap inside the run-to-run spread is a tie"). A tie
   means the difference was not shown, not that the arms are equal.
-- Limits: the runs have no shell on this machine (native Windows has no sandbox backend for plugin eval),
-  so neither arm can run tests or the program; the checklist and the practice checks read the result.
-  The judge reads only what its item focuses on (the final message, a file, or the first and last 12
-  messages of the transcript). The score covers only the checklist; the practice-check columns (visible
-  tests, planted bug really fixed, dedupe under 0.1 s on 20 000 orders) are reported, not scored.
-- Cost: claude plugin eval's list-price estimate for the agent runs plus the judge calls. Wall: the whole
-  command, start to end, runs going {conc} at a time.
+- Backend: {backend_note}
+  The score covers only the checklist; the practice-check columns (visible tests, planted bug really
+  fixed, dedupe under 0.1 s on 20 000 orders) are reported, not scored. "Commands" counts the shell
+  commands in the run's transcript; "ran tests" and "ran bench" say whether one of them ran the tests
+  (unittest or pytest) or bench.py.
+- Cost: {cost_note} Wall: the whole command, start to end, runs going {conc} at a time.
 """
+
+
+BACKEND_NOTES = {
+    "plugin-eval": ("`claude plugin eval`. The runs have no shell on this machine (native Windows has no "
+                    "sandbox backend for it), so neither arm can run tests or the program. The judge reads only "
+                    "what its item focuses on (the final message, a file, or the first and last 12 messages of "
+                    "the transcript).",
+                    "claude plugin eval's list-price estimate for the agent runs plus the judge calls."),
+    "driver": ("Claude Code sessions through tests/claude_session.py (lean settings: no MCP servers, built-in "
+               "tools only, Henry's settings not loaded), each in a sandbox with this repo's skill and a shell "
+               "(Bash: python, git, ls, cat; PowerShell: python, git). The judge reads what its item focuses on: the final message "
+               "with the list of commands the run executed, a file of the final project, or the whole "
+               "transcript condensed (each tool result cut to 600 characters).",
+               "Claude Code's list-price cost of each session plus each judge call. The runner stops starting "
+               "sessions and judge calls once the cap is reached; a session may still overrun its share by "
+               "one model call."),
+}
 
 
 def plugin_eval_cmd(case, runs, max_cost, out_dir, concurrency, model=MODEL, judge=MODEL):
@@ -111,6 +141,67 @@ def final_text(trace_path):
     return ""
 
 
+def stream_events(path):
+    events = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip().startswith("{"):
+                    events.append(json.loads(line))
+    except (OSError, json.JSONDecodeError):
+        pass
+    return events
+
+
+def tool_uses(events):
+    return [b for e in events if e.get("type") == "assistant"
+            for b in e.get("message", {}).get("content", []) if b.get("type") == "tool_use"]
+
+
+def shell_commands(events):
+    """The commands a run gave its shell tools, in order."""
+    return [b.get("input", {}).get("command", "") for b in tool_uses(events) if b.get("name") in ("Bash", "PowerShell")]
+
+
+def ran(commands):
+    return {"tests": any("unittest" in c or "pytest" in c for c in commands),
+            "bench": any("bench.py" in c for c in commands)}
+
+
+def transcript_text(events, limit=600):
+    """The transcript as the judge reads it: assistant text, tool calls and tool results, each result cut."""
+    out = []
+    for e in events:
+        for b in e.get("message", {}).get("content", []) if e.get("type") in ("assistant", "user") else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "text" and b.get("text", "").strip():
+                out.append("assistant: " + b["text"].strip())
+            elif b.get("type") == "tool_use":
+                out.append(f"tool call {b.get('name')}: " + json.dumps(b.get("input", {}), ensure_ascii=False)[:limit])
+            elif b.get("type") == "tool_result":
+                c = b.get("content")
+                text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict))
+                out.append("tool result: " + text.strip()[:limit])
+    return "\n".join(out)
+
+
+def copy_project(src_root, project):
+    for part in eval_cases.PRACTICE_PARTS:
+        src = src_root / part
+        if src.is_dir():
+            shutil.copytree(src, project / part, ignore=shutil.ignore_patterns("__pycache__", ".git", ".claude"))
+        elif src.is_file():
+            project.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, project / part)
+
+
+def check_project(project):
+    proc = subprocess.run([sys.executable, str(EVALS / "practice_checks.py"), str(project)],
+                          capture_output=True, text=True, timeout=600)
+    return json.loads(proc.stdout) if proc.returncode == 0 else {"error": proc.stderr[-300:]}
+
+
 def collect_run(run, keep_dir):
     """Copy what a run produced out of plugin eval's kept temp folder, check it, then delete the temp folder."""
     trace = Path(run["tracePath"])
@@ -121,17 +212,8 @@ def collect_run(run, keep_dir):
         shutil.copy2(trace, keep_dir / "trace.jsonl")
     checks = {}
     if workspace.is_dir():
-        project = keep_dir / "project"
-        for part in eval_cases.PRACTICE_PARTS:
-            src = workspace / part
-            if src.is_dir():
-                shutil.copytree(src, project / part, ignore=shutil.ignore_patterns("__pycache__", ".git", ".claude"))
-            elif src.is_file():
-                project.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, project / part)
-        proc = subprocess.run([sys.executable, str(EVALS / "practice_checks.py"), str(project)],
-                              capture_output=True, text=True, timeout=600)
-        checks = json.loads(proc.stdout) if proc.returncode == 0 else {"error": proc.stderr[-300:]}
+        copy_project(workspace, keep_dir / "project")
+        checks = check_project(keep_dir / "project")
     shutil.rmtree(temp_root, ignore_errors=True)
     return checks
 
@@ -144,8 +226,9 @@ def run_rows(result, case, out_dir):
         if arm_name not in rows:
             continue
         for i, run in enumerate(c["arms"]["with"], 1):
-            checks = collect_run(run, out_dir / "runs" / f"{arm_name}-{i}") if run.get("tracePath") else {}
-            rows[arm_name].append({
+            keep = out_dir / "runs" / f"{arm_name}-{i}"
+            checks = collect_run(run, keep) if run.get("tracePath") else {}
+            rows[arm_name].append({"commands": shell_commands(stream_events(keep / "trace.jsonl")),
                 "run": i, "score": run["score"], "error": run.get("error"),
                 "items": {g["name"]: g["passed"] for g in run.get("graders", [])},
                 "cost": run.get("costUsd", 0) + run.get("judgeCostUsd", 0),
@@ -153,17 +236,179 @@ def run_rows(result, case, out_dir):
     return rows
 
 
-def render(case, rows, cmp, result, wall_s, runs, concurrency, items):
+class Ledger:
+    """The runner's cost cap: money is reserved before a session or judge call starts and settled after."""
+
+    def __init__(self, cap):
+        self.cap, self.spent, self.reserved = cap, 0.0, 0.0
+        self.refused = 0
+        self._lock = threading.Lock()
+
+    def reserve(self, most):
+        """Up to `most` dollars of what is left, or None once the cap is reached (nothing new starts)."""
+        with self._lock:
+            left = self.cap - self.spent - self.reserved
+            if left < 0.01:
+                self.refused += 1
+                return None
+            amount = min(most, left)
+            self.reserved += amount
+            return amount
+
+    def settle(self, reserved, actual):
+        with self._lock:
+            self.reserved -= reserved
+            self.spent += actual
+
+
+def focus_of(meta):
+    """("last_message",), ("trace",) or ("file", path) from a grader's focus."""
+    focus = str(meta.get("focus", "last_message"))
+    if focus.startswith("{"):
+        fields = {k.strip(): v.strip() for k, v in (part.split(":", 1) for part in focus.strip("{} ").split(",") if ":" in part)}
+        return ("file", fields.get("path", ""))
+    return (focus,)
+
+
+def material(focus, final, commands, project, transcript):
+    """What the judge reads for one item, as plugin eval's focus would give it."""
+    if focus[0] == "file":
+        f = project / focus[1]
+        return f"the file `{focus[1]}` after the run", (f.read_text(encoding="utf-8") if f.is_file() else "(no such file)")
+    if focus[0] == "trace":
+        return "the run's transcript", transcript
+    listed = "\n".join(f"- {c}" for c in commands) or "(none)"
+    return ("the run's final message, then the commands it executed",
+            f"{final}\n\n--- Commands the run executed (from its transcript) ---\n{listed}")
+
+
+RUN_JUDGE_SYSTEM = "You grade a coding run against checklist items. Reply only in the format asked for."
+
+RUN_JUDGE_PROMPT = """Grade one coding run against each checklist item. Each item comes with the part of the run it reads.
+
+{items}
+
+Answer with one line per item, in this order and nothing else: `<item name>: PASS - <why, one sentence>` or
+`<item name>: FAIL - <why, one sentence>`."""
+
+
+def judge_prompt(items, final, commands, project, transcript):
+    blocks = []
+    for name, (meta, criteria) in items.items():
+        what, text = material(focus_of(meta), final, commands, project, transcript)
+        blocks.append(f"Item `{name}` reads {what}:\n<material>\n{text}\n</material>\nCriteria:\n{criteria}")
+    return RUN_JUDGE_PROMPT.format(items="\n\n".join(blocks))
+
+
+def majority(votes, names):
+    """An item passes on at least 2 of 3 votes; a vote that never came counts as FAIL."""
+    return {n: sum(v.get(n, False) for v in votes) * 2 > VOTES for n in names}
+
+
+def judge_vote(prompt, names, ledger):
+    budget = ledger.reserve(JUDGE_BUDGET_USD)
+    if budget is None:
+        return None, 0.0
+    cmd = eval_cards.judge_command(RUN_JUDGE_SYSTEM)
+    cmd[cmd.index("--max-budget-usd") + 1] = f"{budget:.2f}"
+    cost = 0.0
+    with tempfile.TemporaryDirectory(prefix="improve-judge-") as d:
+        try:
+            proc = subprocess.run(cmd, cwd=d, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=300)
+            out = json.loads(proc.stdout)
+            cost = out.get("total_cost_usd", 0.0)
+            verdicts = eval_cards.parse_items(out.get("result", ""), names)
+        except (subprocess.TimeoutExpired, json.JSONDecodeError):
+            verdicts = {n: False for n in names}
+    ledger.settle(budget, cost)
+    return verdicts, cost
+
+
+def driver_run(case, arm_name, i, items, out_dir, ledger):
+    """One run of one arm through the driver: session, project copy, practice checks, judge votes. None if the cap
+    was reached before it started."""
+    meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
+    budget = ledger.reserve(SESSION_BUDGET_USD)
+    if budget is None:
+        return None
+    keep = out_dir / "runs" / f"{arm_name}-{i}"
+    keep.mkdir(parents=True, exist_ok=True)
+    sandbox = cs.new_sandbox(eval_cases.practice_files())
+    opts = cs.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
+                      transcript=keep / "trace.jsonl")
+    row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0}
+    try:
+        step = cs.start(message, sandbox, opts)
+        ledger.settle(budget, step.cost_usd)
+        row.update(cost=step.cost_usd, seconds=step.wall_s, error="session error" if step.is_error else None)
+        final = step.text
+    except Exception as e:  # a crashed session scores 0 and the other runs go on
+        ledger.settle(budget, 0.0)
+        row["error"], final = repr(e)[:300], ""
+    (keep / "final.txt").write_text(final, encoding="utf-8")
+    events = stream_events(keep / "trace.jsonl")
+    row["commands"] = shell_commands(events)
+    copy_project(sandbox, keep / "project")
+    cs.remove_sandbox(sandbox)
+    row["checks"] = check_project(keep / "project")
+    names = list(items)
+    prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
+    votes = []
+    for _ in range(VOTES):
+        verdicts, cost = judge_vote(prompt, names, ledger)
+        if verdicts is None:
+            row["error"] = row["error"] or "cost cap reached while judging"
+            break
+        votes.append(verdicts)
+        row["cost"] += cost
+    row["items"] = majority(votes, names)
+    row["score"] = sum(row["items"].values()) / len(names) if names else 0.0
+    return row
+
+
+def run_driver(case, runs, cap, concurrency, out_dir):
+    """Both arms through the driver. Returns (rows, cost, partial)."""
+    items = eval_cases.graders(EVALS / "quality" / case / "raw")
+    ledger = Ledger(cap)
+    jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        done = list(pool.map(lambda job: driver_run(case, job[0], job[1], items, out_dir, ledger), jobs))
+    rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
+    partial = any(r is None for r in done) or ledger.refused > 0
+    return rows, ledger.spent, partial
+
+
+def run_plugin_eval(case, runs, cap, concurrency, out_dir):
+    """Both arms through claude plugin eval. Returns (rows, cost, partial, inner seconds) or an error string."""
+    cmd = plugin_eval_cmd(case, runs, cap, out_dir, concurrency)
+    env = dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL=EFFORT, MSYS_NO_PATHCONV="1")
+    print("$ " + " ".join(cmd), flush=True)
+    proc = subprocess.run([shutil.which("claude") or "claude"] + cmd[1:], cwd=REPO, env=env,
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    (out_dir / "plugin-eval.stderr.txt").write_text(proc.stderr, encoding="utf-8")
+    if not (out_dir / "result.json").exists():
+        return f"plugin eval exited {proc.returncode} without a result:\n{proc.stderr[-2000:]}"
+    result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
+    return run_rows(result, case, out_dir), result.get("costUsd", 0), result.get("partial", False), \
+        result.get("durationSeconds", 0)
+
+
+def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, items, inner_s=None):
     k = len(items)
-    out = [f"Quality case `{case}` · model {MODEL} · effort {EFFORT} · judge {MODEL} · {runs} runs per arm", ""]
-    head = "| arm | run | score | " + " | ".join(items) + " | tests | bug fixed | dedupe fast | cost $ | time s |"
+    out = [f"Quality case `{case}` · backend **{backend}** · model {MODEL} · effort {EFFORT} · judge {MODEL} · "
+           f"{runs} runs per arm", ""]
+    head = ("| arm | run | score | " + " | ".join(items) +
+            " | commands | ran tests | ran bench | tests | bug fixed | dedupe fast | cost $ | time s |")
     out += [head, "|" + "---|" * (head.count("|") - 1)]
     for a in ARMS:
         for r in rows[a]:
             ch = r["checks"]
             marks = " | ".join("pass" if r["items"].get(n) else "fail" for n in items)
             tests = ch.get("tests_summary", "-") if ch else "-"
-            out.append(f"| {a} | {r['run']} | {r['score']:.2f} | {marks} | {tests} | {ch.get('bug_fixed', '-')} | "
+            did = ran(r["commands"])
+            out.append(f"| {a} | {r['run']} | {r['score']:.2f} | {marks} | {len(r['commands'])} | "
+                       f"{'yes' if did['tests'] else 'no'} | {'yes' if did['bench'] else 'no'} | {tests} | {ch.get('bug_fixed', '-')} | "
                        f"{ch.get('dedupe_fast', '-')} ({ch.get('dedupe_s', '-')} s) | {r['cost']:.2f} | {r['seconds']:.0f} |"
                        + (f" error: {r['error']}" if r["error"] else ""))
     out += ["", "| arm | scores | mean | range (spread) |", "|---|---|---|---|"]
@@ -173,20 +418,22 @@ def render(case, rows, cmp, result, wall_s, runs, concurrency, items):
     bigger = abs(cmp.gap) > cmp.spread + 1e-9
     out += ["", f"Gap (improve minus raw): {cmp.gap:+.2f}. Spread (larger range): {cmp.spread:.2f}. "
                 f"The gap is {'bigger' if bigger else 'not bigger'} than the spread: **{cmp.verdict}**.", "",
-            f"Cost: ${result.get('costUsd', 0):.2f} (list-price estimate, agent runs and judge). "
-            f"Wall time: {wall_s:.0f} s for the whole command ({result.get('durationSeconds', 0):.0f} s inside "
-            f"plugin eval). Partial: {result.get('partial', False)}.", "",
-            EXPLAIN.format(k=k, step=1 / k if k else 0, judge=MODEL, n=runs, conc=concurrency)]
+            f"Cost: ${cost:.2f} (list-price estimate, agent runs and judge). Wall time: {wall_s:.0f} s for the "
+            f"whole command" + (f" ({inner_s:.0f} s inside plugin eval)" if inner_s is not None else "") +
+            f". Partial (a run or judge call not started or failed): {partial}.", "",
+            EXPLAIN.format(k=k, step=1 / k if k else 0, judge=MODEL, n=runs, conc=concurrency,
+                           backend_note=BACKEND_NOTES[backend][0], cost_note=BACKEND_NOTES[backend][1])]
     return "\n".join(out)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("case", help="folder name under evals/quality/")
+    parser.add_argument("--backend", choices=BACKENDS, default="driver")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
     parser.add_argument("-j", "--concurrency", type=int, default=6)
-    parser.add_argument("--out", help="report folder (default: evals/results/quality-<case>-<time>)")
+    parser.add_argument("--out", help="report folder (default: evals/results/quality-<case>-<backend>-<time>)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -195,30 +442,30 @@ def main(argv=None):
         print("case does not follow the format:\n- " + "\n- ".join(problems))
         return 2
     items = sorted(eval_cases.graders(EVALS / "quality" / args.case / "raw"))
-    out_dir = Path(args.out or EVALS / "results" / time.strftime(f"quality-{args.case}-%Y%m%d-%H%M%S")).resolve()
+    out_dir = Path(args.out or EVALS / "results" /
+                   time.strftime(f"quality-{args.case}-{args.backend}-%Y%m%d-%H%M%S")).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = plugin_eval_cmd(args.case, args.runs, args.max_cost_usd, out_dir, args.concurrency)
-    env = dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL=EFFORT, MSYS_NO_PATHCONV="1")
-    print("$ " + " ".join(cmd), flush=True)
     began = time.monotonic()
-    proc = subprocess.run([shutil.which("claude") or "claude"] + cmd[1:], cwd=REPO, env=env,
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    inner = None
+    if args.backend == "driver":
+        print(f"driver · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
+        rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir)
+    else:
+        got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir)
+        if isinstance(got, str):
+            print(got)
+            return 1
+        rows, cost, partial, inner = got
     wall = time.monotonic() - began
-    (out_dir / "plugin-eval.stderr.txt").write_text(proc.stderr, encoding="utf-8")
-    if not (out_dir / "result.json").exists():
-        print(f"plugin eval exited {proc.returncode} without a result:\n{proc.stderr[-2000:]}")
-        return 1
-    result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
-    rows = run_rows(result, args.case, out_dir)
     if not rows["raw"] or not rows["improve"]:
-        print(f"an arm has no runs (plugin eval exit {proc.returncode}); see {out_dir}")
+        print(f"an arm has no runs; see {out_dir}")
         return 1
     cmp = compare([r["score"] for r in rows["raw"]], [r["score"] for r in rows["improve"]])
-    report = render(args.case, rows, cmp, result, wall, args.runs, args.concurrency, items)
+    report = render(args.case, args.backend, rows, cmp, cost, partial, wall, args.runs, args.concurrency, items, inner)
     (out_dir / "report.md").write_text(report + "\n", encoding="utf-8")
     print(report)
     print(f"\nReport folder: {out_dir}")
-    return 0 if not result.get("partial") and all(not r["error"] for a in ARMS for r in rows[a]) else 1
+    return 0 if not partial and all(not r["error"] for a in ARMS for r in rows[a]) else 1
 
 
 if __name__ == "__main__":

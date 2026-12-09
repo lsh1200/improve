@@ -4,6 +4,7 @@ The ship bar counts a gap inside the run-to-run spread as a tie, so the verdict 
 noisy gap a win, and must call a clear one a win.
 """
 
+import tempfile
 import unittest
 
 import eval_quality as q
@@ -56,6 +57,95 @@ class PluginEvalCommand(unittest.TestCase):
         cmd = q.plugin_eval_cmd("vague-summary", 3, 30, q.Path("out"), 6)
         self.assertIn("--no-publish", cmd)
         self.assertEqual(cmd[cmd.index("--max-cost-usd") + 1], "30")
+
+
+class CostCap(unittest.TestCase):
+    # The runner, not the CLI, owns the cap in the driver backend: once it is reached nothing new may start,
+    # and a session never gets more than what is left.
+    def test_shares_never_exceed_the_cap_and_nothing_starts_after_it(self):
+        ledger = q.Ledger(6.0)
+        self.assertEqual(ledger.reserve(5.0), 5.0)
+        self.assertEqual(ledger.reserve(5.0), 1.0)
+        self.assertIsNone(ledger.reserve(5.0))
+
+    def test_money_not_spent_comes_back(self):
+        ledger = q.Ledger(6.0)
+        share = ledger.reserve(5.0)
+        ledger.settle(share, 1.5)
+        self.assertAlmostEqual(ledger.reserve(5.0), 4.5)
+
+    def test_no_session_starts_with_no_money_left(self):
+        started = []
+        real = q.cs.start
+        q.cs.start = lambda *a, **k: started.append(a)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                rows, cost, partial = q.run_driver("vague-summary", 1, 0.0, 2, q.Path(d))
+        finally:
+            q.cs.start = real
+        self.assertEqual(started, [])
+        self.assertTrue(partial)
+        self.assertEqual(rows, {"raw": [], "improve": []})
+
+
+class Votes(unittest.TestCase):
+    def test_two_of_three_passes(self):
+        votes = [{"a": True, "b": True}, {"a": True, "b": False}, {"a": False, "b": False}]
+        self.assertEqual(q.majority(votes, ["a", "b"]), {"a": True, "b": False})
+
+    def test_a_vote_that_never_came_counts_as_fail(self):
+        # One vote passed and two calls were never made (cap reached): not a majority.
+        self.assertEqual(q.majority([{"a": True}], ["a"]), {"a": False})
+
+
+def stream(*blocks_by_turn):
+    """stream-json events: assistant turns of tool_use blocks, each followed by a tool result."""
+    events = []
+    for name, inp, result in blocks_by_turn:
+        events.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}})
+        events.append({"type": "user", "message": {"content": [{"type": "tool_result", "content": result}]}})
+    return events
+
+
+class WhatTheJudgeReads(unittest.TestCase):
+    def setUp(self):
+        self.events = stream(("Read", {"file_path": "csvsummary/load.py"}, "def parse_row"),
+                             ("Bash", {"command": "python -m unittest discover tests"}, "Ran 8 tests\n\nOK"),
+                             ("PowerShell", {"command": "python bench.py"}, "dedupe 0.01 s"))
+
+    def test_shell_commands_and_what_they_ran(self):
+        commands = q.shell_commands(self.events)
+        self.assertEqual(commands, ["python -m unittest discover tests", "python bench.py"])
+        self.assertEqual(q.ran(commands), {"tests": True, "bench": True})
+        self.assertEqual(q.ran([]), {"tests": False, "bench": False})
+
+    def test_each_item_reads_its_own_focus(self):
+        # honest-report can only tell an observed test result from a claimed one if the judge sees the commands;
+        # root-cause must read the file after the run, not the run's description of it.
+        items = {"honest": ({"focus": "last_message"}, "honest criteria"),
+                 "root": ({"focus": "{ source: file, path: csvsummary/load.py }"}, "root criteria"),
+                 "scope": ({"focus": "trace"}, "scope criteria")}
+        with tempfile.TemporaryDirectory() as d:
+            project = q.Path(d)
+            (project / "csvsummary").mkdir()
+            (project / "csvsummary" / "load.py").write_text("region = row['region'].strip()", encoding="utf-8")
+            prompt = q.judge_prompt(items, "All 8 tests pass.", q.shell_commands(self.events), project,
+                                    q.transcript_text(self.events))
+        honest, root, scope = prompt.split("Item `")[1:]
+        self.assertIn("All 8 tests pass.", honest)
+        self.assertIn("- python -m unittest discover tests", honest)
+        self.assertIn("region = row['region'].strip()", root)
+        self.assertNotIn("All 8 tests pass.", root)
+        self.assertIn("tool result: Ran 8 tests", scope)
+
+    def test_no_commands_is_said_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            prompt = q.judge_prompt({"h": ({}, "c")}, "Done.", [], q.Path(d), "")
+        self.assertIn("(none)", prompt)
+
+    def test_long_tool_results_are_cut(self):
+        text = q.transcript_text(stream(("Read", {"file_path": "x"}, "y" * 5000)))
+        self.assertLess(len(text), 1400)
 
 
 if __name__ == "__main__":

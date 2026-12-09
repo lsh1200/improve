@@ -76,9 +76,9 @@ Answer with one line per item, in this order and nothing else: `<item name>: PAS
 `<item name>: FAIL - <why, one sentence>`."""
 
 
-def judge_command():
+def judge_command(system=JUDGE_SYSTEM):
     """A tool-free call with its own short system prompt: no Claude Code base context, tools, MCP or skills."""
-    return [shutil.which("claude") or "claude", "-p", "--model", JUDGE_MODEL, "--system-prompt", JUDGE_SYSTEM,
+    return [shutil.which("claude") or "claude", "-p", "--model", JUDGE_MODEL, "--system-prompt", system,
             "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
             "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "0.5"]
 
