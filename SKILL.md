@@ -12,14 +12,15 @@ The text after `/improve` is the user's raw prompt, with optional flags in front
 Flags count only at the start, before the first word that isn't a flag; a flag later on is part of the prompt.
 
 - `!go`: skip the card. Do steps 2 to 4, write the rewrite with `references/writing.md`, run it at once (step 7) and end with the Done means check.
-- No prompt left (nothing after `/improve`, or only flags): reply with exactly `Usage: /improve [!go] <prompt>` and stop.
+- `!inventory` or `!inv`: the inventory command (see The inventory command) instead of the one pass.
+- No prompt left (nothing after `/improve`, or only `!go`): reply with exactly `Usage: /improve [!go] <prompt>` and stop.
 
 ## The one pass
 
 1. Read the flags.
 2. Pick the shape with `references/shapes.md`.
-3. Look up the files, folders and names the prompt mentions, so the rewrite uses real names and paths. Read files only: run no commands, tests or benchmarks before the reply, because the run does that once the user approves.
-4. Pick the skill for the shape with `references/shapes.md`.
+3. Look up the files, folders and names the prompt mentions, so the rewrite uses real names and paths. Read files only: run no commands, tests or benchmarks before the reply, because the run does that once the user approves. The one exception is finding the data folder (see Picking the skill).
+4. Pick the skill (see Picking the skill).
 5. Write the rewrite with `references/writing.md`, show the card, and end your turn without starting the work.
 6. Read the reply (see Replies).
 7. Run the chosen version as if the user had typed it as their message.
@@ -47,7 +48,24 @@ Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 
 For an already strong prompt, the header reads `/improve · Just do it (4) · already strong · runner-up: …`.
 
-A skill named in the prompt wins when it is in this session's skill list; the card then says `(your prompt)` as its source. When the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. If neither file exists, say in Why that the skill isn't here and use the shape's skill.
+## Picking the skill
+
+improve's data folder is `$IMPROVE_DATA_DIR` when that variable is set, else `~/.claude/improve-data/`; print the variable to find out (`echo "$IMPROVE_DATA_DIR"`, in PowerShell `$env:IMPROVE_DATA_DIR`). The user's inventory is `inventory.md` in that folder, one entry per line:
+
+```
+- <kind of task> → <skill> · saved path: <the skill's folder> · fallback: <line>
+```
+
+`· saved path: …` is replaced by `· found in session list` for a skill found there, and `· fallback: …` is optional. No file means no entries.
+
+Take the first of these that applies:
+
+1. A skill named in the prompt (see below). The card says `(your prompt)`.
+2. The user's entry whose kind of task fits the ask. It counts when its skill is in this session's skill list: the rewrite starts with `Use <skill>.` and the header says `Skill: <skill> (your inventory)`. Otherwise it counts when `<saved path>/SKILL.md` exists (read it to check; never look anywhere else): the rewrite starts with ``Read `<saved path>/SKILL.md` and follow it for this task.`` and the header says `Skill: <skill>, read from its saved path (your inventory)`. Otherwise the entry is skipped: with a fallback line, the rewrite carries it word for word and the header says `Skill: <skill> skipped, not installed and no saved path, fallback line used (your inventory)`; without one, go on to step 3 and say in Why `Skipped your inventory entry <skill>: not installed and no saved path.`
+3. The shape's built-in skill in `references/shapes.md`. The card says `(built-in)`.
+4. No skill: improve writes the prompt itself, `Skill: none, improve writes the prompt (built-in)`.
+
+A skill named in the prompt wins when it is in this session's skill list, or when the user's entry for it counts as in step 2. When the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. If neither file exists, say in Why that the skill isn't here and use the shape's skill.
 
 ## Replies
 
@@ -71,3 +89,66 @@ Done means check
 ```
 
 Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session. A cancelled run has no check.
+
+## The inventory command
+
+`/improve !inv <words>` (or `!inventory`) manages the user's entries. It never runs a prompt. The words say which of these to do; with no words, or words that fit none, reply with exactly `Usage: /improve !inv add <which skills, where> · list · remove <entry> · test <prompt>` and stop. Nothing is written to `inventory.md` until the user replies `1` to a card that shows the change. Find the data folder as in Picking the skill. Write each reply below as plain text, not inside a code block.
+
+**add** (for example "add all my QS skills in ~/.claude/skills"):
+1. Find the skills: with a folder given, its `<folder>/*/SKILL.md` files; without one, this session's skill list. Read only each skill's name and description (the frontmatter), and search no other folder.
+2. Keep the skills the user's words ask for; the others go on the Left out line.
+3. Draft one entry per kept skill in the format above: the kind of task from the user's words and the description, the skill's folder as an absolute path, and a fallback line only when the description gives the steps.
+4. Flag a clash under an entry when a saved entry or another drafted entry covers the same kind of task, so that one request would fit both; two skills for related but different tasks don't clash. Saving replaces the clashing saved entry; between two drafted entries the earlier one is kept. Flag a built-in override when the kind of task is what a shape's skill in `references/shapes.md` does, since the entry will then win.
+5. Show this card and end your turn:
+
+```
+/improve !inv add · <number> entries (your inventory)
+
+1. <entry line, without the leading "- ">
+   Clash: <the entry it clashes with>; saving replaces it.
+   Overrides built-in: <shape name> (<number>) → <built-in skill>.
+2. …
+
+Left out: <skills read but not asked for, or none>
+
+Reply: 1 Save all · 3 Edit · 4 Cancel · or a number and your change
+```
+
+Show a Clash or Overrides built-in line only when it applies. Replies: `1` appends the entries to `inventory.md` (creating the folder and file if needed), removes the entries they replace, and replies `Saved <number> entries to <file path>.`; `1 <change>` saves with the change applied; `3` replies `Send the entries as you want them, one per line.` and shows the next message's lines on a new add card; `4` replies `Cancelled. Nothing saved.`; other text revises the card.
+
+**list:** reply with this, and change nothing:
+
+```
+/improve !inv list
+
+Your inventory (<file path>)
+- <each entry line as saved> · <installed, saved path found, or skipped: not installed and no saved path>
+
+Built-in (references/shapes.md)
+- <shape name> (<number>) → <skill> · fallback: <the fallback line>
+```
+
+Write `- none yet` when there are no entries, and list all 12 shapes under Built-in.
+
+**remove <words>:** find the saved entry the words point to and show:
+
+```
+/improve !inv remove (your inventory)
+
+Remove this entry:
+- <the entry line as saved>
+
+Reply: 1 Remove · 4 Cancel
+```
+
+`1` deletes exactly that line and replies `Removed: <the line>`; `4` replies `Cancelled. Nothing changed.` When no saved entry fits, say so and show the list's Your inventory section instead. Built-in entries can't be removed; a user's entry for that kind of task overrides one.
+
+**test <prompt>:** do steps 2 to 4 of the one pass for the prompt, run nothing, write nothing, and reply with:
+
+```
+/improve !inv test · <shape name> (<number>) · runner-up: <shape name (number), or none> · Skill: <skill> (<source>)
+
+Why: <why this shape>. Skill: <which step of Picking the skill chose it, and each entry skipped and why>.
+
+Nothing ran.
+```

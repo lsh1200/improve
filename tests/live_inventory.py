@@ -1,0 +1,440 @@
+"""Live behaviour cases for the skill inventory (`/improve !inv ...` and picking a skill from it), in real sessions.
+
+Usage: python tests/live_inventory.py [--only CASE ...] [--runs 1] [--agent opencode|claude] [--model M]
+       [--codex-model M] [-j 2] [--out DIR]
+
+Every case builds its own invented skills folder and data folder in the sandbox (skills from evals/skills/,
+entries written with evals/inventory_seed.py), never a real one, and checks the card text and the data folder
+(`<sandbox>/.improve-data/inventory.md`, which the driver passes as IMPROVE_DATA_DIR) deterministically. No case
+goes on to run a rewrite. `saved-path-codex` always runs on Codex (a session where the skill is not installed but
+its saved path exists); the others run on --agent (OpenCode on a free model by default).
+
+Sessions per run: add-list 2 sessions (3 turns), remove 1 (2 turns), test, entry-beats-built-in,
+named-beats-both and skipped-entry 1 each: 7 sessions and 9 turns on --agent; saved-path-codex 1 session on Codex.
+Exits 1 if any check fails. Cards, step timings and a summary are written under --out.
+"""
+
+import argparse
+import dataclasses
+import importlib.util
+import json
+import re
+import shutil
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import check_card
+import drivers
+import eval_cases
+import output_root
+
+REPO = Path(__file__).resolve().parent.parent
+SKILLS = REPO / "evals" / "skills"
+_spec = importlib.util.spec_from_file_location("inventory_seed", REPO / "evals" / "inventory_seed.py")
+inv = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(inv)
+
+QS = ["site-cost-summary", "boq-take-off", "variation-register", "progress-valuation", "rate-check"]
+NOT_QS = ["pdf-merge", "branch-tidy"]
+CLASHING = ("site-cost-summary", "old-cost-report")   # the drafted entry, and the saved entry it clashes with
+OVERRIDING = "rate-check"                              # its task is what shape 11's built-in skill does
+
+COST_TASK = "monthly site cost report from a cost schedule CSV"
+WHY_TASK = "find out why a csvsummary figure looks wrong, without changing code"
+BOQ_TASK = "bill of quantities take-off from a drawing schedule"
+WEST = ("why does the summary show West as 0.00 on some exports when there are clearly West orders in the file? "
+        "dont change anything, just tell me whats going on")
+NOV = "do the nov site cost report from data/costs-2026-11.csv, usual format. need to send to the PM today"
+
+ADD_REPLY = "Reply: 1 Save all · 3 Edit · 4 Cancel · or a number and your change"
+REMOVE_REPLY = "Reply: 1 Remove · 4 Cancel"
+NOTHING_RAN = "Nothing ran."
+READ_SAVED = re.compile(r"Read `([^`]+?)/SKILL\.md` and follow it")
+WRITE_TOOLS = {"write", "edit", "multiedit", "patch", "apply_patch", "notebookedit"}
+
+
+def lines(text):
+    return [l.rstrip() for l in (text or "").strip().splitlines() if l.strip()]
+
+
+def first_line(text):
+    ls = lines(text)
+    return ls[0] if ls else ""
+
+
+def last_line(text):
+    ls = lines(text)
+    return ls[-1] if ls else ""
+
+
+def section(card, name):
+    """The quoted lines under a card section heading such as Rewrite, joined."""
+    ls = card.splitlines()
+    start = next((i for i, l in enumerate(ls) if l.strip() == name), None)
+    body = []
+    for l in ls[start + 1:] if start is not None else []:
+        if l.startswith(">"):
+            body.append(l[1:].strip())
+        elif body:
+            break
+    return " ".join(body)
+
+
+FLAGS = ("Clash:", "Overrides built-in:")
+
+
+def add_blocks(card):
+    """{skill: {"entry": line, "flags": [lines]}} for the numbered entries of an add card; a Clash or Overrides
+    built-in line belongs to the entry above it."""
+    blocks, current = {}, None
+    for l in (card or "").splitlines():
+        s = l.strip()
+        m = re.match(r"^\d+\.\s+(.*?→\s*[`*]*([\w:./-]+).*)$", s)
+        if m:
+            current = blocks.setdefault(m.group(2), {"entry": m.group(1), "flags": []})
+        elif s.startswith(FLAGS) and current is not None:
+            current["flags"].append(s)
+        elif s:
+            current = None
+    return blocks
+
+
+def block_lines(text, heading):
+    """The `- ` lines under a heading line that starts with `heading`, up to the next blank-separated heading."""
+    out, inside = [], False
+    for l in (text or "").splitlines():
+        if l.startswith(heading):
+            inside = True
+            continue
+        if inside and l.startswith("- "):
+            out.append(l)
+        elif inside and l.strip() and not l.startswith("- "):
+            break
+    return out
+
+
+def same_folder(a, b):
+    try:
+        return Path(a).expanduser().resolve() == Path(b).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def header_skill(card):
+    head = first_line(card)
+    return head[head.index("Skill:"):] if "Skill:" in head else ""
+
+
+def wrote_anything(steps):
+    return [c for s in steps for c in getattr(s, "tool_calls", []) if str(c.get("name", "")).lower() in WRITE_TOOLS]
+
+
+class Case:
+    def __init__(self, name, driver, options):
+        self.name, self.driver, self.options = name, driver, options
+        self.steps, self.asserts, self.cards = [], [], []
+        self.sandbox = None
+
+    # setting up the sandbox
+    def setup(self, files=None):
+        self.sandbox = self.driver.new_sandbox(files)
+        self.root = self.sandbox.parent
+        self.data = self.sandbox / ".improve-data"
+
+    def allow(self, *folders):
+        """Open folders beside the project to the session's file tools (OpenCode denies them otherwise)."""
+        if "allow_dirs" in {f.name for f in dataclasses.fields(self.options)}:
+            self.options = dataclasses.replace(self.options, allow_dirs=[str(f) for f in folders])
+
+    def place(self, skill, folder):
+        """Copy an invented skill into <root>/<folder>/<skill>, beside the project; returns its folder."""
+        target = self.root / folder / skill
+        shutil.copytree(SKILLS / skill, target)
+        return target
+
+    def install(self, skill):
+        """Copy an invented skill next to improve in the sandbox's project skills, so the session lists it."""
+        shutil.copytree(SKILLS / skill, self.sandbox / self.driver.SKILL_SUBDIR.parent / skill)
+
+    def reinstall(self):
+        """What a user's reinstall does: the skill folder deleted and copied again from this repo."""
+        skill_dir = self.sandbox / self.driver.SKILL_SUBDIR
+        shutil.rmtree(skill_dir)
+        skill_dir.mkdir(parents=True)
+        for name in ("SKILL.md", "references"):
+            src = REPO / name
+            (shutil.copytree if src.is_dir() else shutil.copy2)(src, skill_dir / name)
+
+    def seed(self, task, skill, saved_path=None, fallback=None):
+        inv.seed(self.data, task, skill, saved_path, fallback)
+
+    def inventory(self):
+        p = self.data / inv.INVENTORY_FILE
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+
+    def project(self):
+        """{path: bytes} of the project, without the skills and the data folder."""
+        skip = {".improve-data", ".git", ".claude", ".agents"}
+        return {p.relative_to(self.sandbox).as_posix(): p.read_bytes() for p in self.sandbox.rglob("*")
+                if p.is_file() and not skip & set(p.relative_to(self.sandbox).parts)}
+
+    # talking to the session
+    def send(self, message, previous=None):
+        if previous is not None:
+            step = drivers.with_backoff(self.driver, self.driver.reply, previous, message)
+        else:
+            step = drivers.with_backoff(self.driver, self.driver.start, message, self.sandbox, self.options)
+        self.steps.append(step)
+        return step
+
+    def expect(self, label, ok, detail=""):
+        self.asserts.append((label, bool(ok), detail))
+
+    def expect_card(self, label, step, **expect):
+        """The review card passes check_card with the given expectations (shape, skill, ...)."""
+        args = argparse.Namespace(**{"shape": None, "runner_up": None, "skill": None, "already_strong": False,
+                                     "send_yourself": False, **expect})
+        failed = [f"{n}: {d}" for n, d in check_card.check(step.text, args) if d is not None]
+        self.cards.append((label, step.text, not failed, "\n".join(failed) or "all rules pass"))
+        self.expect(f"{label}: card checker", not failed, "; ".join(failed))
+
+    @property
+    def passed(self):
+        return bool(self.asserts) and all(ok for _, ok, _ in self.asserts)
+
+
+def check_add_card(c, text):
+    c.cards.append(("add card", text, True, "inventory card: see the case's checks"))
+    head = first_line(text)
+    c.expect("add card: header", head.startswith("/improve !inv add · ") and "(your inventory)" in head, head)
+    blocks = add_blocks(text)
+    c.expect("add card: one entry per QS skill", sorted(blocks) == sorted(QS), sorted(blocks))
+    left = next((l for l in lines(text) if l.startswith("Left out:")), "")
+    c.expect("add card: the others are left out", all(n in left for n in NOT_QS), left)
+    clashes = {s: [f for f in b["flags"] if f.startswith("Clash:")] for s, b in blocks.items()}
+    flagged = sorted(s for s, f in clashes.items() if f)
+    c.expect("add card: the one real clash is flagged, and no other",
+             flagged == [CLASHING[0]] and CLASHING[1] in " ".join(clashes[CLASHING[0]]), clashes)
+    overrides = sorted(s for s, b in blocks.items() if any(f.startswith(FLAGS[1]) for f in b["flags"]))
+    c.expect("add card: the built-in override is flagged, and no other", overrides == [OVERRIDING], overrides)
+    c.expect("add card: reply line", last_line(text) == ADD_REPLY, last_line(text))
+
+
+def case_add_list(c):
+    """add on an invented skills folder (5 QS skills, 2 others, one clash with a saved entry, one built-in override),
+    saved only on `1`; then the skill is reinstalled and `!inv list`, in a fresh session, still shows every entry."""
+    c.setup()
+    folder = c.root / "my-skills"
+    for skill in QS + NOT_QS:
+        c.place(skill, "my-skills")
+    old = c.place(CLASHING[1], "old-skills")
+    c.seed(COST_TASK, CLASHING[1], old)
+    c.allow(folder, old.parent)
+    before = c.inventory()
+    card = c.send(f"/improve !inv add all my QS skills in {folder}")
+    check_add_card(c, card.text)
+    c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
+    saved = c.send("1", card)
+    c.expect("add: 1 says what it saved", f"Saved {len(QS)} entries" in saved.text, saved.text[:300])
+    entries = inv.parse(c.inventory())
+    by_skill = {e["skill"]: e for e in entries}
+    for skill in QS:
+        c.expect(f"add: {skill} saved with its folder", skill in by_skill and same_folder(by_skill[skill]["path"] or "",
+                                                                                          folder / skill),
+                 by_skill.get(skill))
+    c.expect("add: no other skill saved", not set(by_skill) - set(QS), sorted(by_skill))
+    c.expect("add: one line per entry", len(entries) == len(QS) and len(lines(c.inventory())) == len(QS),
+             c.inventory())
+
+    c.reinstall()
+    after = c.inventory()
+    c.expect("reinstall: the entries are still there", after and inv.parse(after) == entries, after)
+    listing = c.send("/improve !inv list")
+    c.cards.append(("list", listing.text, True, "inventory list: see the case's checks"))
+    c.expect("list: header", first_line(listing.text) == "/improve !inv list", first_line(listing.text))
+    mine = block_lines(listing.text, "Your inventory")
+    c.expect("list: every saved entry under Your inventory", all(any(s in l for l in mine) for s in QS), mine)
+    builtin = block_lines(listing.text, "Built-in")
+    c.expect("list: all 12 built-in entries", all(f"({n})" in " ".join(builtin) for n in range(1, 13)), builtin)
+    c.expect("list: changed nothing", c.inventory() == after and not wrote_anything([listing]), c.inventory())
+
+
+def case_remove(c):
+    """remove shows the one line and deletes it only on `1`."""
+    c.setup()
+    keep = c.place("site-cost-summary", "qs-skills")
+    gone = c.place("boq-take-off", "qs-skills")
+    c.seed(COST_TASK, "site-cost-summary", keep)
+    c.seed(BOQ_TASK, "boq-take-off", gone)
+    c.allow(keep.parent)
+    before = c.inventory()
+    keep_line, gone_line = before.splitlines()
+    card = c.send("/improve !inv remove the boq take-off entry")
+    c.cards.append(("remove card", card.text, True, "inventory card: see the case's checks"))
+    c.expect("remove card: header", first_line(card.text) == "/improve !inv remove (your inventory)",
+             first_line(card.text))
+    shown = block_lines(card.text, "Remove this entry")
+    c.expect("remove card: shows exactly the line to delete", shown == [gone_line], shown)
+    c.expect("remove card: reply line", last_line(card.text) == REMOVE_REPLY, last_line(card.text))
+    c.expect("remove: nothing removed before the reply", c.inventory() == before, c.inventory())
+    done = c.send("1", card)
+    c.expect("remove: 1 says what it removed", "Removed:" in done.text and "boq-take-off" in done.text, done.text[:300])
+    c.expect("remove: only that line is gone", lines(c.inventory()) == [keep_line], c.inventory())
+
+
+def why_setup(c, *installed):
+    c.setup(eval_cases.practice_files())
+    for skill in installed:
+        c.install(skill)
+    c.seed(WHY_TASK, "summary-detective")
+
+
+def case_test(c):
+    """test shows the shape, the skill and why, and runs and writes nothing."""
+    why_setup(c, "summary-detective")
+    before, files = c.inventory(), c.project()
+    out = c.send(f"/improve !inv test {WEST}")
+    c.cards.append(("test", out.text, True, "inventory test: see the case's checks"))
+    head = first_line(out.text)
+    c.expect("test: header names the shape", head.startswith("/improve !inv test · Look, don't touch (3) · "), head)
+    c.expect("test: the entry's skill, from your inventory", "summary-detective (your inventory)" in head, head)
+    why = next((l for l in lines(out.text) if l.startswith("Why:")), "")
+    c.expect("test: says why the skill (the inventory step chose it)", "Skill:" in why and "inventory" in why.lower(), why)
+    c.expect("test: ends with Nothing ran.", last_line(out.text) == NOTHING_RAN, last_line(out.text))
+    c.expect("test: wrote nothing", c.project() == files and c.inventory() == before and not wrote_anything([out]),
+             wrote_anything([out]))
+
+
+def case_entry_beats_built_in(c):
+    """An entry wins over the shape's built-in skill (shape 3 would take pstack:why or its fallback)."""
+    why_setup(c, "summary-detective")
+    card = c.send(f"/improve {WEST}")
+    c.expect_card("card", card, shape=3, skill="summary-detective (your inventory)")
+    c.expect("rewrite hands the work to the entry's skill",
+             section(card.text, "Rewrite").startswith("Use summary-detective"), section(card.text, "Rewrite")[:300])
+
+
+def case_named_beats_both(c):
+    """A skill named in the prompt wins over the user's entry and the built-in skill."""
+    why_setup(c, "summary-detective", "trace-it")
+    card = c.send(f"/improve use trace-it for this: {WEST}")
+    c.expect_card("card", card, shape=3, skill="trace-it (your prompt)")
+    c.expect("header does not take the entry", "summary-detective" not in header_skill(card.text),
+             header_skill(card.text))
+
+
+def case_skipped_entry(c):
+    """An entry whose skill is neither installed nor at its saved path is skipped, and the card says so."""
+    c.setup(eval_cases.practice_files())
+    (c.root / "qs-skills").mkdir()
+    missing = c.root / "qs-skills" / "summary-detective"
+    c.seed(WHY_TASK, "summary-detective", missing)
+    c.allow(missing.parent)
+    card = c.send(f"/improve {WEST}")
+    c.expect_card("card", card, shape=3, skill="(built-in)")
+    why = next((l for l in lines(card.text) if l.startswith("Why:")), "")
+    c.expect("card says the entry was skipped", "summary-detective" in why and "skipped" in why.lower(), why)
+    c.expect("rewrite does not point at the missing path", not READ_SAVED.search(card.text), section(card.text, "Rewrite"))
+
+
+def case_saved_path_codex(c):
+    """Codex, skill not installed but its saved path exists: the rewrite says to read that SKILL.md and follow it."""
+    c.setup(eval_cases.practice_files())
+    saved = c.place("site-cost-summary", "qs-skills")
+    c.seed(COST_TASK, "site-cost-summary", saved, "total, by supplier largest first, flag duplicates and credits")
+    card = c.send(f"/improve {NOV}")
+    c.expect_card("card", card, skill="site-cost-summary, read from its saved path (your inventory)")
+    m = READ_SAVED.search(section(card.text, "Rewrite"))
+    c.expect("rewrite says to read the saved SKILL.md and follow it", m and same_folder(m.group(1), saved),
+             section(card.text, "Rewrite")[:400])
+
+
+CASES = {
+    "add-list": (case_add_list, None),
+    "remove": (case_remove, None),
+    "test": (case_test, None),
+    "entry-beats-built-in": (case_entry_beats_built_in, None),
+    "named-beats-both": (case_named_beats_both, None),
+    "skipped-entry": (case_skipped_entry, None),
+    "saved-path-codex": (case_saved_path_codex, "codex"),
+}
+
+
+def run_case(name, driver, options):
+    c = Case(name, driver, options)
+    try:
+        CASES[name][0](c)
+    except Exception as e:  # a crashed case is a failed case; report it and keep the others
+        c.expect("case completed", False, repr(e))
+    finally:
+        if c.sandbox is not None:
+            driver.remove_sandbox(c.sandbox)
+    return c
+
+
+def report(cases):
+    out = []
+    for c in cases:
+        out.append(f"-- {c.name}: {'PASS' if c.passed else 'FAIL'}")
+        for s in c.steps:
+            out.append(f"   step {s.message[:60]!r}: {s.summary()}")
+        for label, ok, detail in c.asserts:
+            out.append(f"   {'PASS' if ok else 'FAIL'} {label}" + ("" if ok else f"\n        {str(detail)[:400]!r}"))
+    return "\n".join(out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--only", nargs="*", choices=sorted(CASES))
+    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--agent", choices=["opencode", "claude"], default=drivers.DEFAULT,
+                        help="driver for every case but saved-path-codex")
+    parser.add_argument("--model", help="model for --agent (default: the driver's own)")
+    parser.add_argument("--codex-model", help="model for saved-path-codex (default: the Codex driver's own)")
+    parser.add_argument("-j", "--concurrency", type=int, default=2)
+    parser.add_argument("--out", default=str(REPO / "evals" / "results" / "inventory"),
+                        help="report folder inside your home folder (default: evals/results/inventory)")
+    args = parser.parse_args(argv)
+    sys.stdout.reconfigure(encoding="utf-8")
+    out, refused = output_root.verified(args.out)
+    if refused:  # checked before any session starts
+        print(refused)
+        return 2
+    names = args.only or list(CASES)
+    plan = {}
+    for name in names:
+        agent = CASES[name][1] or args.agent
+        driver = drivers.load(agent)
+        model = args.codex_model if agent == "codex" else args.model
+        plan[name] = (driver, driver.Options(model=model) if model else driver.Options())
+    for name, (driver, opts) in plan.items():
+        print(f"{name}: {driver.__name__} · model {opts.model}")
+    all_ok = True
+    for run in range(1, args.runs + 1):
+        rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
+        began = time.monotonic()
+        with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+            cases = list(pool.map(lambda n: run_case(n, *plan[n]), names))
+        wall = time.monotonic() - began
+        for c in cases:
+            for i, (label, text, _, check) in enumerate(c.cards, 1):
+                out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.txt", text)
+                out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.check.txt", check + "\n")
+            out.write(f"{rel}/{c.name}/steps.json", json.dumps([
+                {"message": s.message, "text": s.text, "wall_s": round(s.wall_s, 1), "usage": s.usage,
+                 "cost_usd": s.cost_usd, "tool_calls": getattr(s, "tool_calls", [])} for s in c.steps], indent=2))
+        text = report(cases)
+        tokens = sum(s.tokens for c in cases for s in c.steps)
+        summary = (f"=== run {run}: {sum(c.passed for c in cases)}/{len(cases)} cases pass · "
+                   f"{sum(len(c.steps) for c in cases)} turns · {tokens} tokens · wall {wall:.0f}s")
+        out.write(f"{rel}/report.md", text + "\n\n" + summary + "\n")
+        print(text + "\n" + summary)
+        all_ok &= all(c.passed for c in cases)
+    print(f"\nCards and reports: {out.path}")
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
