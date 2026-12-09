@@ -71,6 +71,7 @@ class Options:
     guard: bool = True      # the session_guard.py hook: no tool touches PROTECTED, writes only inside the sandbox
     shell_only: list = None  # with the guard: the only exact Bash commands that may run (None: no shell, unless...)
     sandboxed_shell: bool = False  # ...this: any shell command, confined by Claude Code's Bash sandbox (quality runs)
+    list_dirs: bool = False  # with the guard: also `ls -1A -- "<one folder inside the sandbox>"` (session_guard.LISTING)
 
 
 @dataclass
@@ -256,7 +257,7 @@ def write_guard_config(sandbox, options):
     tools = list(options.tools) if options.tools else LEAN_ARGS[-1].split(",")
     cfg = {"sandbox": str(Path(sandbox).resolve()), "home": str(Path.home()), "log": str(d / "log.jsonl"),
            "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only, "tools": tools,
-           "sandboxed_shell": options.sandboxed_shell}
+           "sandboxed_shell": options.sandboxed_shell, "list_dirs": options.list_dirs}
     path = d / f"config-{time.time_ns()}.json"
     path.write_text(json.dumps(cfg), encoding="utf-8")
     return path
