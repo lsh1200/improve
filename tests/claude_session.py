@@ -16,8 +16,8 @@ the sandbox copy still matches the repo.
 
 Confinement (settings()): file tools write only inside the project (permission rules, and the session_guard.py hook
 on every tool call); the shell runs in Claude Code's own Bash sandbox (macOS Seatbelt) with no network and no way out,
-writing only to the project and Claude Code's per-user temp folder, which CLAUDE_CODE_TMPDIR puts at
-<root>/tmp/claude-<uid>. Reads: ~/.claude/skills, ~/.claude/improve-data and this checkout are denied to the shell and
+writing only to the project and Claude Code's per-user temp folder, which CLAUDE_CODE_TMPDIR puts in a short
+folder of the sandbox's own (/tmp/isb-*/claude-<uid>, removed with the sandbox). Reads: ~/.claude/skills, ~/.claude/improve-data and this checkout are denied to the shell and
 the file tools; the rest of the machine stays readable to the shell. Live checks: see the ticket 22 report.
 """
 
@@ -123,8 +123,9 @@ def new_sandbox(files=None, parent=None, home=None, scaffold=None):
     """A project folder with this repo's improve installed as a project skill, plus `files`. It is recorded,
     so remove_sandbox can clean up what it causes under `home` (default: the user's home).
 
-    Layout: <root>/project is the project (the session's working directory), <root>/tmp holds Claude Code's
-    per-user temp folder (the only two places its sandboxed shell may write), <root>/guard the guard's config and
+    Layout: <root>/project is the project (the session's working directory), <root>/tmp/session-tmp names
+    the short /tmp/isb-* folder that holds Claude Code's per-user temp folder (with the project, the only places its
+    sandboxed shell may write), <root>/guard the guard's config and
     log; a case's setup may put more folders beside the project (qs-cost-report:
     ../improve-data, ../qs-skills), which the session may read. <root> sits outside the user's home.
     `scaffold`: a case's scaffold.sh, run with bash in the still-empty project (it copies the practice project and
@@ -137,6 +138,10 @@ def new_sandbox(files=None, parent=None, home=None, scaffold=None):
     sandbox = root / "project"
     sandbox.mkdir()
     (root / "tmp").mkdir()
+    # Claude Code's per-user temp folder (CLAUDE_CODE_TMPDIR) must have a short path, or Claude Code falls back to
+    # the shared /tmp/claude-<uid> (seen 2026-12-10 with a /var/folders root): a short folder of its own under /tmp.
+    short = tempfile.mkdtemp(prefix="isb-", dir="/tmp" if os.name != "nt" else None)
+    (root / "tmp" / "session-tmp").write_text(short, encoding="utf-8")
     _record(sandbox, home)
     if scaffold:
         subprocess.run(["bash", str(scaffold)], cwd=sandbox, check=True, capture_output=True)
@@ -172,6 +177,11 @@ def beside(sandbox):
     if Path(sandbox).name != "project" or not (root / "tmp").is_dir():  # not this driver's layout: nothing beside
         return []
     return sorted(p for p in root.iterdir() if p.is_dir() and p.name not in ("project", "tmp", "guard"))
+
+
+def session_tmp(sandbox):
+    """The sandbox's own short folder for Claude Code's per-user temp folder (<it>/claude-<uid>)."""
+    return Path((Path(sandbox).parent / "tmp" / "session-tmp").read_text(encoding="utf-8"))
 
 
 def improve_data_dir(sandbox):
@@ -268,8 +278,8 @@ def settings(guard_config=None):
     Shell: Claude Code's own Bash sandbox (macOS Seatbelt) with no way out: no unsandboxed retry
     (allowUnsandboxedCommands false), no excluded command, no session at all when the sandbox cannot start, no
     network (no domain allowed), PRIVATE unreadable. Its writes go to the working directory and Claude Code's
-    per-user temp folder, which the docs say is always writable; _run moves that folder into the sandbox root with
-    CLAUDE_CODE_TMPDIR (<root>/tmp/claude-<uid>). Reads elsewhere on the machine are not closed."""
+    per-user temp folder, which the docs say is always writable; _run moves that folder into the sandbox's own short
+    folder with CLAUDE_CODE_TMPDIR (session_tmp). Reads elsewhere on the machine are not closed."""
     out = {"permissions": {"blockWritesOutsideWorkingDirectories": True,
                            "deny": [f"Read({p if p.startswith('~') else '/' + p}/**)" for p in PRIVATE]},
            "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
@@ -327,7 +337,7 @@ def _run(message, sandbox, options, resume=None):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
     # CLAUDE_CODE_TMPDIR: Claude Code's per-user temp folder (always writable from the sandboxed shell, and the
     # shell's $TMPDIR) goes inside the sandbox root instead of /tmp/claude-<uid>.
-    env = dict(os.environ, IMPROVE_DATA_DIR=str(improve_data_dir(sandbox)), CLAUDE_CODE_TMPDIR=str(sandbox.parent / "tmp"))
+    env = dict(os.environ, IMPROVE_DATA_DIR=str(improve_data_dir(sandbox)), CLAUDE_CODE_TMPDIR=str(session_tmp(sandbox)))
     config = write_guard_config(sandbox, options) if options.guard else None
     log = guard_dir(sandbox) / "log.jsonl"
     seen = log.stat().st_size if log.exists() else 0
@@ -395,6 +405,10 @@ def remove_sandbox(sandbox):
     if key not in _LIVE or Path(sandbox).is_symlink():
         raise ValueError(f"not a sandbox this driver made in this run: {sandbox}")
     del _LIVE[key]
+    try:
+        shutil.rmtree(session_tmp(sandbox), ignore_errors=True)
+    except OSError:
+        pass
     shutil.rmtree(Path(sandbox).parent, ignore_errors=True)  # the project, its tmp and its guard folder
 
 

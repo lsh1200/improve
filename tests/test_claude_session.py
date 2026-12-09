@@ -151,6 +151,7 @@ class Sandbox(unittest.TestCase):
         self.sandbox = cs.new_sandbox({"stats.py": "def mean(xs):\n    return sum(xs) / len(xs)\n"})
 
     def tearDown(self):
+        shutil.rmtree(cs.session_tmp(self.sandbox), ignore_errors=True)
         shutil.rmtree(self.sandbox.parent, ignore_errors=True)
 
     def test_sits_outside_the_home_with_its_own_temp_folder(self):
@@ -174,8 +175,20 @@ class Sandbox(unittest.TestCase):
             return mock.Mock(stdout=out, stderr="", returncode=0)
         with mock.patch.object(cs.subprocess, "run", fake_run), mock.patch.object(cs, "_claude", lambda: "claude"):
             cs.start("hi", self.sandbox, cs.Options(guard=False))
-        self.assertEqual(seen["CLAUDE_CODE_TMPDIR"], str(self.sandbox.parent / "tmp"))
-        self.assertNotIn(Path.home().resolve(), Path(seen["CLAUDE_CODE_TMPDIR"]).resolve().parents)
+        tmp = Path(seen["CLAUDE_CODE_TMPDIR"])
+        self.assertEqual(tmp, cs.session_tmp(self.sandbox))
+        self.assertLess(len(str(tmp)), 40)  # a long path makes Claude Code fall back to the shared /tmp/claude-<uid>
+        self.assertNotIn(Path.home().resolve(), tmp.resolve().parents)
+        other = cs.new_sandbox()
+        self.addCleanup(cs.remove_sandbox, other)
+        self.assertNotEqual(cs.session_tmp(other), tmp)  # each sandbox has its own
+
+    def test_removing_a_sandbox_removes_its_temp_folder(self):
+        sbx = cs.new_sandbox()
+        tmp = cs.session_tmp(sbx)
+        self.assertTrue(tmp.is_dir())
+        cs.remove_sandbox(sbx)
+        self.assertFalse(tmp.exists())
 
     def test_each_sandbox_has_its_own_guard_folder_outside_the_project(self):
         other = cs.new_sandbox()
