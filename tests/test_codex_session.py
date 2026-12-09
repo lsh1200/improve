@@ -79,5 +79,16 @@ class Sandbox(unittest.TestCase):
             shutil.rmtree(sbx.parent, ignore_errors=True)
 
 
+class SandboxMode(unittest.TestCase):
+    def test_commands_run_in_codex_workspace_write_sandbox(self):
+        for resume in (False, True):
+            cmd = cx.command("x", cx.Options(), resume=resume)
+            self.assertIn('sandbox_mode="workspace-write"', cmd)
+            self.assertNotIn("danger-full-access", " ".join(cmd))
+            self.assertIn("sandbox_workspace_write.exclude_slash_tmp=true", cmd)
+            self.assertIn("sandbox_workspace_write.exclude_tmpdir_env_var=true", cmd)
+            self.assertIn("sandbox_workspace_write.network_access=false", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
