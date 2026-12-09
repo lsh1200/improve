@@ -24,7 +24,7 @@ The table picks the shape of one part. Asks that Several parts keeps apart are s
 
 | Order | Signal | Sounds like | Not this | Shape |
 |---|---|---|---|---|
-| 1 | The agent repeated something the user already corrected | "you did X again", "I told you twice", "third time" | a result that is still not good enough (row 2) | 7 |
+| 1 | The agent repeated something the user already corrected, or the prompt repeats a complaint about the agent that a logged prompt already made | "you did X again", "I told you twice", "third time" | a result that is still not good enough (row 2) | 7 |
 | 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
 | 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is, unless checking that figure is itself the ask | 11 |
@@ -103,7 +103,7 @@ Bold adds: add a check proving the skill works on a real case.
 Skill: `skill-creator` → none needed; improve writes the prompt.
 
 ### 11 · Check the number
-Adds: no conclusion yet: run count and spread, test data or real data, caches, skipped paths, the wrong metric, before and after under the same conditions.
+Adds: no conclusion yet: run count and spread, test data or real data, caches, skipped paths, the wrong metric, before and after under the same conditions; what limits the number is named from a measurement of its parts, not from reading the code.
 Bold adds: re-run the measurement properly.
 Skill: `pstack:benchmark-checklist` → "Explain the number: what limits it, how many runs and their spread, and whether before and after ran under the same conditions."
 

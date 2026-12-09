@@ -243,8 +243,28 @@ def send_yourself(card, args):
         return "no 'Send this yourself:' line" if getattr(args, "send_yourself", False) else None
     if not re.search(r"`/[^`\s]+[^`]*`", line):
         return "the 'Send this yourself:' line has no `/skill ...` command in code"
-    if lines[-1].strip() != SEND_YOURSELF_REPLY:
-        return f"reply line should be {SEND_YOURSELF_REPLY!r}"
+    if lines[-1].strip() not in (SEND_YOURSELF_REPLY, SEND_YOURSELF_REPLY + " · " + PROPOSAL_REPLY):
+        return f"reply line should be {SEND_YOURSELF_REPLY!r} (with ' · {PROPOSAL_REPLY}' after a proposal)"
+    return None
+
+
+PROPOSAL = "Proposal:"
+PROPOSAL_REPLY = "5 Save the proposal"
+
+
+def proposal(card, args):
+    """At most one learning proposal, just above the reply line, and `5` offered only with one."""
+    lines = [l for l in card.strip().splitlines() if l.strip()]
+    shown = [i for i, l in enumerate(lines) if l.startswith(PROPOSAL)]
+    offers_5 = bool(lines) and PROPOSAL_REPLY in lines[-1]
+    if len(shown) > 1:
+        return f"{len(shown)} proposals; a card shows at most one"
+    if shown and shown[0] != len(lines) - 2:
+        return "the proposal is not the line just above the reply line"
+    if shown and not offers_5:
+        return f"a proposal is shown but the reply line lacks {PROPOSAL_REPLY!r}"
+    if not shown and offers_5:
+        return "the reply line offers 5 with no proposal on the card"
     return None
 
 
@@ -1081,6 +1101,7 @@ RULES = [
     ("words", words),
     ("long-paste", long_paste),
     ("language", language),
+    ("proposal", proposal),
     ("parts", parts),
     ("part-count", part_count),
     ("split-suggestion", split_suggestion),

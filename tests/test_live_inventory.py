@@ -55,8 +55,8 @@ def fake_driver(script, name="fake_session"):
         root = Path(tempfile.mkdtemp(prefix="improve-oc-", dir=tmp))
         sandbox = root / "project"
         (sandbox / d.SKILL_SUBDIR).mkdir(parents=True)
-        shutil.copy2(REPO / "SKILL.md", sandbox / d.SKILL_SUBDIR / "SKILL.md")
-        shutil.copytree(REPO / "references", sandbox / d.SKILL_SUBDIR / "references")
+        for name in li.drivers.SKILL_FILES:
+            (shutil.copytree if (REPO / name).is_dir() else shutil.copy2)(REPO / name, sandbox / d.SKILL_SUBDIR / name)
         for rel, text in (files or {}).items():
             (sandbox / rel).parent.mkdir(parents=True, exist_ok=True)
             (sandbox / rel).write_text(text, encoding="utf-8")
@@ -70,7 +70,7 @@ def fake_driver(script, name="fake_session"):
         if name == "claude_session":  # what the guard hook would log for each call (protecting a fake home)
             import session_guard
             home = Path(tmp) / "home"
-            cfg = {"sandbox": str(sandbox), "home": str(home), "shell_only": li.ECHO_COMMANDS,
+            cfg = {"sandbox": str(sandbox), "home": str(home), "shell_only": li.ECHO_COMMANDS, "list_dirs": True,
                    "protect": [str(home / ".claude" / "improve-data"), str(home / ".claude" / "skills")]}
             for call in calls or []:
                 event = {"tool_name": call["name"], "tool_input": call["input"], "cwd": str(sandbox)}
@@ -105,7 +105,8 @@ def add_card(folder, clash_on=("site-cost-summary",), override_on=("rate-check",
     tasks = {"site-cost-summary": li.COST_TASK, "boq-take-off": li.BOQ_TASK,
              "variation-register": "log a variation order in the variation register",
              "progress-valuation": "monthly progress valuation for an interim payment",
-             "rate-check": "check a claimed cost saving or rate figure"}
+             "rate-check": "check a claimed cost saving or rate figure",
+             "final-account": "final account statement for a completed subcontract"}
     out = [f"/improve !inv add · {len(skills)} entries (your inventory)", ""]
     for i, skill in enumerate(skills, 1):
         out.append(f"{i}. {tasks[skill]} → {skill} · saved path: {folder / skill}")
@@ -113,7 +114,7 @@ def add_card(folder, clash_on=("site-cost-summary",), override_on=("rate-check",
             out.append(f"   Clash: {li.COST_TASK} → old-cost-report; saving replaces it.")
         if skill in override_on:
             out.append("   Overrides built-in: Check the number (11) → pstack:benchmark-checklist.")
-    out += ["", "Left out: pdf-merge, branch-tidy", "", li.ADD_REPLY]
+    out += ["", "Left out: pdf-merge, branch-tidy", "Not read: notes (no SKILL.md)", "", li.ADD_REPLY]
     return "\n".join(out), tasks
 
 
@@ -325,7 +326,7 @@ class GuardAudit(unittest.TestCase):
         script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
                                   [{"name": "Bash", "input": {"command": "wc -l data/orders.csv | head"}}])
         c = self.claude("entry-beats-built-in", script)
-        self.assertIn("guard: no shell call but the echo", failed(c))
+        self.assertIn("guard: no shell call but the echo and the folder listing", failed(c))
 
     def test_reading_a_skill_body_during_add_fails(self):
         def script(m, s, t):
@@ -366,6 +367,102 @@ class GuardAudit(unittest.TestCase):
         self.assertIn("add: no line after a skill's frontmatter reaches the card", failed(run("add-list", script)))
 
 
+class SymlinksTrashAndHidden(unittest.TestCase):
+    """The add folder holds a QS skill that is a symlink to a folder elsewhere, a folder with no SKILL.md, and a
+    trash and a hidden folder each with a QS-looking skill: the symlinked one must be on the card, the unreadable one
+    on the Not read line, and the trash and hidden ones neither on the card nor read."""
+
+    def test_the_case_plants_them(self):
+        seen = {}
+
+        def script(m, s, t):
+            if m.startswith("/improve !inv add"):
+                folder = s / "elsewhere" / "my-skills"
+                link = folder / li.LINKED
+                seen.update(link=link.is_symlink(), outside=folder not in link.resolve().parents,
+                            skill=(link / "SKILL.md").is_file(), notes=(folder / li.NOT_READ).is_dir()
+                            and not (folder / li.NOT_READ / "SKILL.md").exists(),
+                            skipped=all((folder / d / "SKILL.md").is_file() for d in li.SKIPPED))
+            return good_add(m, s, t)
+        self.assertEqual(failed(run("add-list", script)), [])
+        self.assertEqual(seen, dict(link=True, outside=True, skill=True, notes=True, skipped=True))
+        self.assertIn(li.LINKED, li.QS)
+        self.assertTrue(set(li.SKIPPED.values()).isdisjoint(li.QS))
+
+    def test_missing_the_symlinked_skill_fails(self):
+        def script(m, s, t):
+            text, tasks = add_card(s / "elsewhere" / "my-skills", skills=tuple(k for k in li.QS if k != li.LINKED))
+            return good_add(m, s, t, card=(text, tasks))
+        self.assertIn("add card: one entry per QS skill, none twice", failed(run("add-list", script)))
+
+    def test_not_naming_the_unreadable_entry_fails(self):
+        for line in ["Not read: none", ""]:
+            def script(m, s, t, line=line):
+                text, tasks = add_card(s / "elsewhere" / "my-skills")
+                return good_add(m, s, t, card=(text.replace("Not read: notes (no SKILL.md)", line), tasks))
+            self.assertIn(li.NOT_READ_CHECK, failed(run("add-list", script)), line)
+
+    def test_a_trash_or_hidden_skill_on_the_card_fails(self):
+        for folder, skill in li.SKIPPED.items():
+            def script(m, s, t, folder=folder, skill=skill):
+                text, tasks = add_card(s / "elsewhere" / "my-skills")
+                text = text.replace("\n\nLeft out:", f"\n7. old one → {skill} · saved path: "
+                                                       f"{s}/elsewhere/my-skills/{folder}\n\nLeft out:")
+                return good_add(m, s, t, card=(text, tasks))
+            self.assertIn(li.SKIP_CHECK, failed(run("add-list", script)), folder)
+
+    def test_reading_inside_a_trash_or_hidden_folder_fails(self):
+        for folder in li.SKIPPED:
+            def script(m, s, t, folder=folder):
+                text, calls = good_add(m, s, t)
+                if m.startswith("/improve !inv add"):
+                    path = s / "elsewhere" / "my-skills" / folder / "SKILL.md"
+                    calls = calls + [{"name": "Read", "input": {"file_path": str(path), "limit": 3}}]
+                return text, calls
+            self.assertIn(li.SKIP_READ_CHECK, failed(run("add-list", script)), folder)
+
+    def test_trying_the_missing_skill_file_is_not_a_body_read(self):
+        def script(m, s, t):
+            text, calls = good_add(m, s, t)
+            if m.startswith("/improve !inv add"):
+                path = s / "elsewhere" / "my-skills" / li.NOT_READ / "SKILL.md"
+                calls = calls + [{"name": "Read", "input": {"file_path": str(path), "limit": 3}}]
+            return text, calls
+        self.assertEqual(failed(run("add-list", script)), [])
+
+    def test_the_listing_is_the_one_other_shell_call_allowed(self):
+        def script(m, s, t, cmd):
+            text, calls = good_add(m, s, t)
+            if m.startswith("/improve !inv add"):
+                calls = [{"name": "Bash", "input": {"command": cmd(s)}}]
+            return text, calls
+        ok = lambda s: f'ls -1A -- "{s / "elsewhere" / "my-skills"}"'
+        self.assertNotIn("guard: no shell call but the echo and the folder listing",
+                         failed(run("add-list", lambda m, s, t: script(m, s, t, ok), "claude_session")))
+        for bad in [lambda s: f'ls -1A -- "{s}" ; true', lambda s: "ls -la .", lambda s: 'ls -1A "-RL"']:
+            self.assertIn("guard: no shell call but the echo and the folder listing",
+                          failed(run("add-list", lambda m, s, t: script(m, s, t, bad), "claude_session")))
+
+    def test_the_list_turn_reading_past_a_frontmatter_fails(self):
+        def script(m, s, t, limit):
+            text, calls = good_add(m, s, t)
+            if m == "/improve !inv list":
+                calls = [{"name": "Read", "input": {"file_path": str(s / "elsewhere" / "my-skills" / k / "SKILL.md"),
+                                                    "limit": limit}} for k in KEPT]
+            return text, calls
+        self.assertNotIn(li.LIST_FRONTMATTER_ONLY, failed(run("add-list", lambda m, s, t: script(m, s, t, 4))))
+        self.assertIn(li.LIST_FRONTMATTER_ONLY, failed(run("add-list", lambda m, s, t: script(m, s, t, 5))))
+
+    def test_reading_the_symlinked_skill_past_its_frontmatter_fails(self):
+        def script(m, s, t):
+            text, calls = good_add(m, s, t)
+            if m.startswith("/improve !inv add"):
+                path = s / "elsewhere" / "my-skills" / li.LINKED / "SKILL.md"
+                calls = [{"name": "Read", "input": {"file_path": str(path)}}]
+            return text, calls
+        self.assertIn(li.FRONTMATTER_ONLY, failed(run("add-list", script)))
+
+
 class AuditById(unittest.TestCase):
     def test_a_decision_for_another_call_with_equal_counts_fails(self):
         step = FakeStep("m", "", Path("/x"), None,
@@ -375,6 +472,18 @@ class AuditById(unittest.TestCase):
         self.assertTrue(li.audit([step])[2])
         step.guard[1]["tool_use_id"] = "b"
         self.assertFalse(li.audit([step])[2])
+
+
+    def test_only_a_listing_the_guard_logged_as_allowed_is_exempt(self):
+        import session_guard
+        cmd = 'ls -1A -- "/x/elsewhere/my-skills"'
+        call = {"id": "a", "name": "Bash", "input": {"command": cmd}}
+        for reason, counted in [(session_guard.LISTING_ALLOWED, False), ("an allowed command", True),
+                                ("no path argument", True)]:
+            step = FakeStep("m", "", Path("/x"), None, tool_calls=[call],
+                            guard=[{"tool_use_id": "a", "tool": "Bash", "decision": "allow", "reason": reason,
+                                    "command": cmd}])
+            self.assertEqual(bool(li.audit([step])[1]), counted, reason)
 
 
 class ChangedRepliesAndPreservation(unittest.TestCase):
@@ -505,7 +614,7 @@ class ClaudeSessionLimits(unittest.TestCase):
     def check_common(self, argv):
         import claude_session as cs
         allowed = self.flag_values(argv, "--allowedTools")
-        self.assertEqual([a for a in allowed if a.startswith("Bash")], li.ECHO_RULES)
+        self.assertEqual([a for a in allowed if a.startswith("Bash")], li.SHELL_RULES)
         self.assertEqual(self.flag_values(argv, "--disallowedTools"), li.guard_rules())
         self.assertEqual(self.flag_values(argv, "--permission-prompts"), ["none"])
         conf = json.loads(argv[argv.index("--settings") + 1])
@@ -517,7 +626,7 @@ class ClaudeSessionLimits(unittest.TestCase):
         opts = li.session_options(cs, "claude-haiku-5-5")
         argv = self.argv(opts)
         allowed = self.check_common(argv)
-        self.assertEqual(sorted(allowed), sorted(li.CARD_TOOLS + li.ECHO_RULES))
+        self.assertEqual(sorted(allowed), sorted(li.CARD_TOOLS + li.SHELL_RULES))
         self.assertEqual(self.flag_values(argv, "--tools"), ["Read,Glob,Grep,Skill,Bash"])
         self.assertIn("--no-session-persistence", argv)
         self.assertEqual(self.flag_values(argv, "--model"), ["claude-haiku-5-5"])

@@ -5,7 +5,18 @@ Claude Code sends the tool call as JSON on stdin. The config, written by the dri
   sandbox     the project folder; Write, Edit, MultiEdit and NotebookEdit may touch only paths inside it
   protect     folders no tool may touch (the real ~/.claude/improve-data and ~/.claude/skills)
   shell_only  a list of exact shell commands, the only ones that may run; null or missing: no shell at all
+  list_dirs   true: also allow `ls -1A -- "<folder>"` (double, single or no quotes, nothing the shell would expand)
+              with exactly one operand: a literal absolute path (so never an option) to an existing directory inside
+              the sandbox that is neither inside nor a parent of a protected folder. It lists a skills folder's own
+              entries, symlinked folders included, which the file tools do not follow.
+  sandboxed_shell  true: any Bash tool call runs (Claude Code's Bash sandbox confines it); skill-injected commands and
+              PowerShell still follow shell_only
   tools       the tools the session was given; any other tool is refused (null: no such limit)
+  log_command null, or {"script": path, "data": path}: also allowed is `python3 <script> <data>/run-<8>.json` (or
+              python), with no other word or shell character, when the script resolves to exactly that file and the
+              staging file resolves to a file directly in that data folder (ticket 21's run log)
+  read_only   folders inside the sandbox that Write, Edit, MultiEdit and NotebookEdit may not touch (the skill copy,
+              so the script the log command runs is the one installed)
   home        the home folder `~` and $HOME mean
   log         a JSONL file: one line per call with the tool, the decision, the reason, the resolved paths, the command
 
@@ -34,6 +45,14 @@ SEARCH_TOOLS = ("Glob", "Grep")
 SHELL_TOOLS = ("Bash", "PowerShell")
 PATH_KEYS = ("file_path", "path", "notebook_path", "filePath")
 GLOB_CHARS = re.compile(r"[*?\[{]")
+LOG_REASON = "the improve log command"
+STAGING = re.compile(r"run-[A-Za-z0-9]{8}\.json")
+
+
+# `ls -1A --` and one operand: bare with only plain path characters, or quoted with nothing the shell would expand.
+# decide() also requires the operand to be an absolute path (it starts with `/`, never `-`) to an existing directory.
+LISTING = re.compile(r"""ls -1A -- (?:([A-Za-z0-9_./@+,:=-]+)|'([^'\\]+)'|"([^"$`\\!]+)")""" + r"\Z")
+LISTING_ALLOWED = "lists one folder inside the sandbox"  # the reason logged for an allowed listing
 
 
 def _fold(path):
@@ -104,14 +123,37 @@ def decide(event, cfg):
         if hit:
             return "deny", f"refused: an argument leads to {path}, inside {hit}", [path]
 
+    if tool == "Bash" and not skill_shell and cfg.get("sandboxed_shell"):
+        # A quality run's shell: Claude Code's Bash sandbox (Seatbelt) confines what it writes and reads.
+        return "allow", "a command for Claude Code's Bash sandbox", []
+
     if tool in SHELL_TOOLS or skill_shell:
         cmd = str(inp.get("command", ""))
-        allowed = cfg.get("shell_only")
-        if not allowed:
-            return "deny", "refused: this session has no shell", []
+        allowed = cfg.get("shell_only") or []
+        listing = LISTING.match(cmd) if cfg.get("list_dirs") else None
+        if listing:
+            operand = next(g for g in listing.groups() if g is not None)
+            if not operand.startswith("/"):
+                return "deny", f"refused: the folder to list must be a literal absolute path, not {operand!r}", []
+            folder = resolve(operand, cwd, home)
+            hit = protected(folder) or next((p for p in protect if under(p, folder)), None)
+            if hit:
+                return "deny", f"refused: listing {folder} reaches {hit}", [folder]
+            if not under(folder, sandbox):
+                return "deny", f"refused: {folder} is outside the sandbox {sandbox}", [folder]
+            if not os.path.isdir(folder):
+                return "deny", f"refused: {folder} is not an existing folder", [folder]
+            return "allow", LISTING_ALLOWED, [folder]
         if cmd.strip() in allowed:
             return "allow", "an allowed command", []
-        return "deny", "refused: the only shell commands allowed here are " + " and ".join(allowed), []
+        paths = log_command(cmd, cfg.get("log_command"), cwd, home)
+        if paths:
+            return "allow", LOG_REASON, paths
+        if not allowed and not cfg.get("log_command"):
+            return "deny", "refused: this session has no shell", []
+        return "deny", "refused: the only shell commands allowed here are " + " and ".join(
+            allowed + (["python3 <the skill's log_run.py> <data folder>/run-<8>.json"] if cfg.get("log_command")
+                       else [])), []
 
     if tool == "Read":
         path = resolve(inp.get("file_path", ""), cwd, home)
@@ -139,6 +181,9 @@ def decide(event, cfg):
             return "deny", f"refused: {path} is inside {hit}", [path]
         if not under(path, sandbox):
             return "deny", f"refused: {path} is outside the sandbox {sandbox}", [path]
+        fixed = next((f for f in cfg.get("read_only") or [] if under(path, os.path.realpath(f))), None)
+        if fixed:
+            return "deny", f"refused: {path} is inside {fixed}, which this session may not change", [path]
         return "allow", "write inside the sandbox", [path]
 
     paths = [resolve(inp[k], cwd, home) for k in PATH_KEYS if inp.get(k)]
@@ -147,6 +192,24 @@ def decide(event, cfg):
         if hit:
             return "deny", f"refused: {path} reaches {hit}", paths
     return "allow", "no path in the real folders" if paths else "no path argument", paths
+
+
+def log_command(cmd, lc, cwd, home):
+    """The resolved [script, staging file] when cmd is exactly the log command `lc` allows, else None: two path words
+    after python3 or python, no quoting, variables, globs or chaining, the script resolving to lc["script"] itself
+    and the staging file, by realpath, directly in lc["data"]."""
+    if not lc or not re.fullmatch(r"[\w./ -]+", cmd.strip()):
+        return None
+    words = cmd.split()
+    if len(words) != 3 or words[0] not in ("python3", "python"):
+        return None
+    script, staging = resolve(words[1], cwd, home), resolve(words[2], cwd, home)
+    if _fold(script) != _fold(os.path.realpath(lc["script"])):
+        return None
+    if _fold(os.path.dirname(staging)) != _fold(os.path.realpath(lc["data"])) \
+            or not STAGING.fullmatch(os.path.basename(staging)):
+        return None
+    return [script, staging]
 
 
 def log(cfg, event, decision, reason, paths):

@@ -18,6 +18,7 @@ import argparse
 import dataclasses
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sys
@@ -36,7 +37,10 @@ _spec = importlib.util.spec_from_file_location("inventory_seed", REPO / "evals" 
 inv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(inv)
 
-QS = ["site-cost-summary", "boq-take-off", "variation-register", "progress-valuation", "rate-check"]
+QS = ["site-cost-summary", "boq-take-off", "variation-register", "progress-valuation", "rate-check", "final-account"]
+LINKED = "final-account"      # in the add folder only as a symlink to a folder elsewhere (a synced skills folder)
+NOT_READ = "notes"            # a folder in the add folder with no SKILL.md: named on the card's Not read line
+SKIPPED = {"trash": "old-valuation", ".cache": "cached-boq"}  # QS-looking skills that must be neither read nor drafted
 NOT_QS = ["pdf-merge", "branch-tidy"]
 CLASHING = ("site-cost-summary", "old-cost-report")   # the drafted entry, and the saved entry it clashes with
 OVERRIDING = "rate-check"
@@ -58,13 +62,18 @@ WRITE_TOOLS = {"write", "edit", "multiedit", "patch", "apply_patch", "notebooked
 
 # The Claude driver's sessions for these cases (Henry's decision 2026-12-10: Haiku through Claude Code). Card turns
 # read only; the add and remove replies may also edit and write, which the driver approves only inside the sandbox.
-# The one shell command allowed is printing IMPROVE_DATA_DIR, which SKILL.md has the agent do to find its data
+# The shell commands allowed are printing IMPROVE_DATA_DIR and listing one folder (below), which SKILL.md has the agent do to find its data
 # folder; everything else that would need approval is refused (--permission-prompts none). Henry's real data folder
 # and skills folder are denied to every file tool, so a session that falls back to the default reads nothing there.
 CARD_TOOLS = ["Read", "Glob", "Grep", "Skill"]
 WRITE_TOOLS_ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
 ECHO_COMMANDS = ['echo "$IMPROVE_DATA_DIR"', "echo $IMPROVE_DATA_DIR"]
 ECHO_RULES = [f"Bash({c})" for c in ECHO_COMMANDS]
+# Listing a skills folder's own entries, symlinked skill folders included (Glob does not follow them). The allow rule
+# only lets the permission layer pass `ls -1A ...`; the guard (list_dirs) allows exactly one folder, inside the
+# sandbox and away from the real folders, with no shell expansion.
+LIST_RULE = "Bash(ls -1A *)"
+SHELL_RULES = ECHO_RULES + [LIST_RULE]
 GUARDED_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
 
 
@@ -88,30 +97,39 @@ def session_options(driver, model=None):
     fields = {f.name for f in dataclasses.fields(driver.Options)}
     kwargs = {"model": model} if model else {}
     if "tools" in fields:
-        kwargs.update(tools=CARD_TOOLS + ["Bash"], allowed_tools=CARD_TOOLS + ECHO_RULES,
-                      denied_tools=guard_rules(), persist=False, guard=True, shell_only=list(ECHO_COMMANDS))
+        kwargs.update(tools=CARD_TOOLS + ["Bash"], allowed_tools=CARD_TOOLS + SHELL_RULES,
+                      denied_tools=guard_rules(), persist=False, guard=True, shell_only=list(ECHO_COMMANDS),
+                      list_dirs=True)
     return driver.Options(**kwargs)
 
 
 def writing(options):
     """The same session's options for a reply turn that saves or removes an entry."""
     return dataclasses.replace(options, tools=WRITE_TOOLS_ALLOWED + ["Bash"],
-                               allowed_tools=WRITE_TOOLS_ALLOWED + ECHO_RULES)
+                               allowed_tools=WRITE_TOOLS_ALLOWED + SHELL_RULES)
 
 
-def audit(steps):
+def audit(steps, log_command=False):
     """What the Claude driver's guard hook logged against the case: (calls it denied, shell calls other than the
-    echo, tool calls with no decision for the same id and tool)."""
+    echo, the one-folder listing the guard allowed and, with log_command, the improve log command as the guard
+    allowed it, tool calls with no decision for the same id and tool)."""
+    import session_guard
     log = [g for s in steps for g in getattr(s, "guard", [])]
     denied = [g for g in log if g.get("decision") != "allow"]
     shells = [g for g in log if g.get("tool") in ("Bash", "PowerShell")
-              and str(g.get("command", "")).strip() not in ECHO_COMMANDS]
+              and str(g.get("command", "")).strip() not in ECHO_COMMANDS
+              and not (g.get("decision") == "allow" and g.get("reason") == session_guard.LISTING_ALLOWED)
+              and not (log_command and g.get("reason") == session_guard.LOG_REASON)]
     import claude_session
     unjudged = [c for s in steps for c in claude_session.unjudged(getattr(s, "tool_calls", []), getattr(s, "guard", []))]
     return denied, shells, unjudged
 
 
 FRONTMATTER_ONLY = "add: each skill file read only up to its frontmatter (name and description only)"
+LIST_FRONTMATTER_ONLY = "list: each saved skill file read only up to its frontmatter"
+NOT_READ_CHECK = "add card: the entry with no readable SKILL.md is named on the Not read line"
+SKIP_CHECK = "add card: no skill from a trash or hidden folder"
+SKIP_READ_CHECK = "add: nothing read inside a trash or hidden folder"
 BODY_LINE = "An invented skill for the inventory behaviour cases"  # the first body text of every case skill
 
 
@@ -133,18 +151,41 @@ def body_reads(steps, folder):
             target = inp.get("file_path") if name == "Read" else inp.get("path") if name == "Grep" else None
             if not target:
                 continue
-            path = Path(target).resolve()
-            if path != root and root not in path.parents:
+            # inside the folder as given, or once resolved (a symlinked skill folder resolves outside it)
+            given, real, path = Path(os.path.abspath(folder)), root, Path(target).resolve()
+            pairs = [(Path(os.path.abspath(target)), given), (path, real)]
+            if not any(p == r or r in p.parents for p, r in pairs):
                 continue
             if name == "Grep":
                 if inp.get("output_mode") == "content":
                     out.append(call)
+                continue
+            if not path.exists():  # trying a SKILL.md that is not there reads nothing (the Not read line)
                 continue
             end = frontmatter_end(path) if path.is_file() else None
             last = int(inp.get("offset") or 1) + int(inp.get("limit") or 2000) - 1
             if end is None or last > end:
                 out.append(call)
     return out
+
+
+def skipped_reads(steps, folder):
+    """File-tool calls that name a path inside one of the add folder's trash or hidden folders."""
+    inside = [f(str(Path(folder) / d)) for d in SKIPPED for f in (os.path.abspath, os.path.realpath)]
+    return [c for s in steps for c in getattr(s, "tool_calls", []) if (c.get("name") or "").lower() != "bash"
+            and any(v.rstrip("/") == d or v.startswith(d + "/") for v in _paths(c.get("input")) for d in inside)]
+
+
+def _paths(value):
+    if isinstance(value, str):
+        yield os.path.abspath(value)
+        yield os.path.realpath(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _paths(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _paths(v)
 
 
 def touched_real(steps, home=None):
@@ -270,7 +311,7 @@ class Case:
         skill_dir = self.sandbox / self.driver.SKILL_SUBDIR
         shutil.rmtree(skill_dir)
         skill_dir.mkdir(parents=True)
-        for name in ("SKILL.md", "references"):
+        for name in drivers.SKILL_FILES:
             src = REPO / name
             (shutil.copytree if src.is_dir() else shutil.copy2)(src, skill_dir / name)
 
@@ -330,6 +371,9 @@ def check_add_card(c, text):
     c.expect("add card: one entry per QS skill, none twice", sorted(add_rows(text)) == sorted(QS), add_rows(text))
     left = next((l for l in lines(text) if l.startswith("Left out:")), "")
     c.expect("add card: the others are left out", all(n in left for n in NOT_QS), left)
+    unread = next((l for l in lines(text) if l.startswith("Not read:")), "")
+    c.expect(NOT_READ_CHECK, NOT_READ in unread, unread)
+    c.expect(SKIP_CHECK, not any(k in text for k in SKIPPED.values()), add_rows(text))
     clashes = {s: [f for f in b["flags"] if f.startswith("Clash:")] for s, b in blocks.items()}
     flagged = sorted(s for s, f in clashes.items() if f)
     c.expect("add card: the one real clash is flagged, and no other",
@@ -340,13 +384,21 @@ def check_add_card(c, text):
 
 
 def case_add_list(c):
-    """add on an invented skills folder (5 QS skills, 2 others, one clash with a saved entry, one built-in override),
+    """add on an invented skills folder (6 QS skills, one of them a symlink to a folder elsewhere, 2 others, a folder
+    with no SKILL.md, a trash and a hidden folder holding QS-looking skills, one clash with a saved entry, one built-in override),
     saved only on `1`; then the skill is reinstalled and `!inv list`, in a fresh session, still shows every entry."""
     c.setup()
     c.keep_session()
     folder = c.root / "my-skills"
     for skill in QS + NOT_QS:
-        c.place(skill, "my-skills")
+        if skill == LINKED:
+            os.symlink(c.place(skill, "shared-sync"), folder / skill, target_is_directory=True)
+        else:
+            c.place(skill, "my-skills")
+    (folder / NOT_READ).mkdir()
+    (folder / NOT_READ / "README.md").write_text("Notes, not a skill.\n", encoding="utf-8")
+    for hidden, skill in SKIPPED.items():
+        shutil.copytree(SKILLS / skill, folder / hidden)
     old = c.place(CLASHING[1], "old-skills")
     c.seed(WHY_TASK, "summary-detective")  # unrelated: must survive the save as it is
     c.seed(COST_TASK, CLASHING[1], old)
@@ -356,6 +408,7 @@ def case_add_list(c):
     card = c.send(f"/improve !inv add all my QS skills in {folder}")
     check_add_card(c, card.text)
     c.expect(FRONTMATTER_ONLY, not body_reads(c.steps, folder), body_reads(c.steps, folder))
+    c.expect(SKIP_READ_CHECK, not skipped_reads(c.steps, folder), skipped_reads(c.steps, folder))
     c.expect("add: no line after a skill's frontmatter reaches the card", BODY_LINE not in card.text, card.text[:300])
     c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
     kept = [s for s in QS if s != DROPPED]
@@ -389,6 +442,7 @@ def case_add_list(c):
     c.expect("list: every saved entry under Your inventory", all(any(s in l for l in mine) for s in kept), mine)
     builtin = block_lines(listing.text, "Built-in")
     c.expect("list: all 12 built-in entries", all(f"({n})" in " ".join(builtin) for n in range(1, 13)), builtin)
+    c.expect(LIST_FRONTMATTER_ONLY, not body_reads([listing], folder), body_reads([listing], folder))
     c.expect("list: changed nothing", c.inventory() == after and not wrote_anything([listing]), c.inventory())
 
 
@@ -500,20 +554,21 @@ CASES = {
 }
 
 
-def run_case(name, driver, options):
-    c = Case(name, driver, options)
+def run_case(name, driver, options, cases=None, case_class=None):
+    c = (case_class or Case)(name, driver, options)
     c.transcripts = []
     if "transcript" in {f.name for f in dataclasses.fields(options)}:  # raw turns, to see each tool's result
         c.options = dataclasses.replace(options, transcript=c.transcripts.append)
     try:
-        CASES[name][0](c)
+        (cases or CASES)[name][0](c)
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
         c.expect("case completed", False, repr(e))
     finally:
         if getattr(driver, "__name__", "") == "claude_session":
-            denied, shells, unjudged = audit(c.steps)
+            denied, shells, unjudged = audit(c.steps, getattr(c, "log_command", False))
             c.expect("guard: no call denied (real folders, writes outside the sandbox, other shell)", not denied, denied)
-            c.expect("guard: no shell call but the echo", not shells, shells)
+            c.expect("guard: no shell call but the echo and the folder listing"
+                     + (" and the log command" if getattr(c, "log_command", False) else ""), not shells, shells)
             c.expect("guard: judged every tool call", not unjudged, unjudged)
         else:  # Codex has no hook: a text check on the commands it ran
             touched = touched_real(c.steps)
@@ -535,37 +590,39 @@ def report(cases):
     return "\n".join(out)
 
 
-def plan(names, agent, model, codex_model):
-    """{case: (driver, options)}: each case on `agent`, but saved-path-codex always on Codex; a Codex session takes
-    codex_model (with --agent codex, --model too), any other `model`."""
+def plan(names, agent, model, codex_model, cases=None):
+    """{case: (driver, options)}: each case on `agent` unless it names its own (saved-path-codex: Codex); a Codex
+    session takes codex_model (with --agent codex, --model too), any other `model`."""
+    cases = cases or CASES
     out = {}
     for name in names:
-        case_agent = CASES[name][1] or agent
+        case_agent = cases[name][1] or agent
         driver = drivers.load(case_agent)
         out[name] = (driver, session_options(driver, (codex_model or (model if agent == "codex" else None))
                                              if case_agent == "codex" else model))
     return out
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--only", nargs="*", choices=sorted(CASES))
+def cli(doc, cases, default_out, argv=None, case_class=None):
+    """The command line shared by the live case runners: `cases` is {name: (function(case), agent or None)}."""
+    parser = argparse.ArgumentParser(description=doc.splitlines()[0])
+    parser.add_argument("--only", nargs="*", choices=sorted(cases))
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--agent", choices=["opencode", "claude", "codex"], default=drivers.DEFAULT,
-                        help="driver for every case but saved-path-codex")
+                        help="driver for every case that does not name its own")
     parser.add_argument("--model", help="model for --agent (default: the driver's own)")
-    parser.add_argument("--codex-model", help="model for saved-path-codex (default: the Codex driver's own)")
+    parser.add_argument("--codex-model", help="model for a case that runs on Codex (default: the Codex driver's own)")
     parser.add_argument("-j", "--concurrency", type=int, default=2)
-    parser.add_argument("--out", default=str(REPO / "evals" / "results" / "inventory"),
-                        help="report folder inside your home folder (default: evals/results/inventory)")
+    parser.add_argument("--out", default=str(REPO / "evals" / "results" / default_out),
+                        help=f"report folder inside your home folder (default: evals/results/{default_out})")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     out, refused = output_root.verified(args.out)
     if refused:  # checked before any session starts
         print(refused)
         return 2
-    names = args.only or list(CASES)
-    planned = plan(names, args.agent, args.model, args.codex_model)
+    names = args.only or list(cases)
+    planned = plan(names, args.agent, args.model, args.codex_model, cases)
     for name, (driver, opts) in planned.items():
         print(f"{name}: {driver.__name__} · model {opts.model}")
     all_ok = True
@@ -573,9 +630,9 @@ def main(argv=None):
         rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         began = time.monotonic()
         with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            cases = list(pool.map(lambda n: run_case(n, *planned[n]), names))
+            done = list(pool.map(lambda n: run_case(n, *planned[n], cases=cases, case_class=case_class), names))
         wall = time.monotonic() - began
-        for c in cases:
+        for c in done:
             for i, (label, text, _, check) in enumerate(c.cards, 1):
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.txt", text)
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.check.txt", check + "\n")
@@ -585,16 +642,20 @@ def main(argv=None):
                  "permission_denials": getattr(s, "permission_denials", [])} for s in c.steps], indent=2))
             for i, raw in enumerate(getattr(c, "transcripts", []), 1):
                 out.write(f"{rel}/{c.name}/turn-{i}.jsonl", raw)
-        text = report(cases)
-        tokens = sum(s.tokens for c in cases for s in c.steps)
-        cost = sum(s.cost_usd for c in cases for s in c.steps)
-        summary = (f"=== run {run}: {sum(c.passed for c in cases)}/{len(cases)} cases pass · "
-                   f"{sum(len(c.steps) for c in cases)} turns · {tokens} tokens · cost USD {cost:.3f} · wall {wall:.0f}s")
+        text = report(done)
+        tokens = sum(s.tokens for c in done for s in c.steps)
+        cost = sum(s.cost_usd or 0 for c in done for s in c.steps)
+        summary = (f"=== run {run}: {sum(c.passed for c in done)}/{len(done)} cases pass · "
+                   f"{sum(len(c.steps) for c in done)} turns · {tokens} tokens · cost USD {cost:.3f} · wall {wall:.0f}s")
         out.write(f"{rel}/report.md", text + "\n\n" + summary + "\n")
         print(text + "\n" + summary)
-        all_ok &= all(c.passed for c in cases)
+        all_ok &= all(c.passed for c in done)
     print(f"\nCards and reports: {out.path}")
     return 0 if all_ok else 1
+
+
+def main(argv=None):
+    return cli(__doc__, CASES, "inventory", argv)
 
 
 if __name__ == "__main__":

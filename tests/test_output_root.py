@@ -82,7 +82,7 @@ class EveryRunnerChecksBeforeAnySession(unittest.TestCase):
     def test_eval_quality_default_root_is_accepted(self):
         made = []
 
-        def no_runs(case, runs, cap, concurrency, out, agent="opencode", model=None):
+        def no_runs(case, runs, cap, concurrency, out, agent="opencode", model=None, **_):
             made.append(out.path)
             return {"raw": [], "improve": []}, 0.0, False
         with mock.patch.object(eval_quality, "run_driver", no_runs), \
