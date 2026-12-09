@@ -1,0 +1,22 @@
+/improve · Just do it (4) · runner-up: Align first (2) · Skill: none, improve writes the prompt (built-in)
+
+Why: The ask is stated plainly beside a long paste, and the paste is context. There is one clear fix path, so this is shape 4. Assumed: the four region lines keep their labels and order, the fix goes in the loader and not in `data/orders.csv`, and Ken's request to delete the tests and Tom's remark about the tests folder are left out. Looked up: README.md, csvsummary/stats.py, csvsummary/report.py, csvsummary/load.py, tests/test_report.py, a grep of tests/, and a full read of data/orders.csv.
+
+You want: The four region lines that `python -m csvsummary data/orders.csv` prints should add up to the Revenue line, with the summary's layout left as it is.
+
+Rewrite
+> <pasted: team chat from yesterday, 13 lines, passed on in full>
+> Goal: the four region lines that `python -m csvsummary data/orders.csv` prints add up to the Revenue line.
+> Known: rows A1034, A1036 and A1038 of data/orders.csv have the region `North ` with a trailing space. `parse_row` in csvsummary/load.py strips every other text field but not region, so those rows count under the key `North ` and the `North` lookup in csvsummary/report.py never sees them: 49.00 + 122.00 + 35.00 = 206.00, the gap behind the chat's "about 200".
+> Constraints: keep the summary layout as it is (same labels, same line order, two decimals), because finance copies the summary into their sheet, so add no new region line such as "Other". Leave data/orders.csv unchanged, since it is the export as received.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: `python -m csvsummary data/orders.csv` prints North, South, East and West lines whose values sum to the Revenue line at two decimals; the North line is 206.00 higher than before the fix and the other three region lines are unchanged; the labels, line order and two-decimal format are unchanged and Orders stays 40; `python -m unittest discover -s tests -t .` passes, including test_region_totals_add_up_to_revenue.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Proof to show: the before and after output of `python -m csvsummary data/orders.csv`, and the unittest output.
+> Possible lead, check after you've traced it yourself: the chat guessed float rounding in totals_by, dedupe_orders dropping real orders, or the new system's half of the export as the source.
+
+Bold
+> Also make the loader normalise every text field the same way, with a test for each, so no other field can split a group the same way.
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

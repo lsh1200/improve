@@ -1,0 +1,21 @@
+/improve · Just do it (4) · runner-up: none · Skill: none, improve writes the prompt (built-in)
+
+Why: no shape row fits a plain bug with one path, and the ask already names the fix, so Just do it. Assumed: the tests run with `python -m unittest` from the repo root. Looked up: csvsummary/stats.py, csvsummary/report.py, tests/test_stats.py, and a grep for totals_by.
+
+You want: The By region lines in the summary add up to the Revenue line to the cent. Whether float rounding in totals_by causes the mismatch is part of finding the fix.
+
+Rewrite
+> Goal: build_summary in csvsummary/report.py prints By region lines that add up to the Revenue line to the cent.
+> Known: report.py:17-18 prints only the four names in REGIONS, so an order whose region is anything else counts toward the Revenue line (report.py:13, through stats.total_revenue) but in no region line. totals_by in csvsummary/stats.py:12-16 keeps every region it sees, so those extra regions are computed and then dropped.
+> Constraints: tests/test_stats.py:17 and csvsummary/report.py:9-10 rely on totals_by returning a dict from key to float, so keep that shape.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m unittest` passes; for an orders list that includes a region outside REGIONS, the printed region values summed equal the printed Revenue value to the cent; for an orders list using only the four REGIONS, build_summary's output is unchanged from before the change.
+> Proof to show: the failing test output before the fix, the passing run after, and build_summary's output for the mismatch case before and after.
+> Possible lead, check after you've traced it yourself: the mismatch may come from float rounding in totals_by.
+
+Bold
+> Aim past this one case: make it impossible for an order's region to be dropped from the summary, for example by deriving the region lines from the orders rather than the fixed REGIONS tuple, with a test that includes an unknown region.
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

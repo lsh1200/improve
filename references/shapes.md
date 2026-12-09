@@ -13,7 +13,7 @@ Check the rows top to bottom and note every row whose signal the prompt carries.
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
 | 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is, unless checking that figure is itself the ask | 11 |
 | 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask stated plainly beside the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
-| 6 | Asks why or how, no change asked | "why does…", "how does…", "don't change anything" | "why, and fix it" (the fix wins) | 3 |
+| 6 | Asks why or how, or for a review, no change asked | "why does…", "how does…", "don't change anything", "review X before…" (a review is read only unless it asks for fixes) | "why, and fix it" (the fix wins) | 3 |
 | 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |
 | 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
 | 9 | Unattended work | "while I'm away", "keep going", "don't wait for me" | | 6 |
@@ -26,7 +26,7 @@ One row fits: it wins. Two or more fit and the prompt puts them in order as step
 
 Runner-up: the highest other row the prompt carries whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 6's "why" when a fix wins.
 
-Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording, and its card still has shape 4's Bold.
+Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite keeps the prompt's sentences with a light tightening and still carries the fixed lines `writing.md` requires for its work, and its card still has shape 4's Bold.
 
 The done check counts only when the prompt itself states it: a command that must pass, or an output or value to see. A small, clear ask without one is plain shape 4, not already strong.
 
@@ -34,7 +34,7 @@ The done check counts only when the prompt itself states it: a command that must
 
 Each shape adds only what is listed to the skeleton in `writing.md`. "Bold adds" is what the Bold section adds to the rewrite.
 
-Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
+Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences, only the ones that change this task's work: see the keep-a-sentence test in `writing.md`), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
 
 ### 1 · Find the words
 Adds: first list 5 to 8 terms of the field, what an expert reads first and how they judge "good"; then restate the ask in those terms, same scope.

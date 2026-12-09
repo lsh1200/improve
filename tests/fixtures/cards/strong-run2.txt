@@ -1,0 +1,19 @@
+/improve · Just do it (4) · already strong · runner-up: none · Skill: none, improve writes the prompt (built-in)
+
+Why: The prompt already has a clear goal, a pass/fail check and the context the work needs, so it is shape 4 marked already strong. Row 11 ("ambitious change") does not fit a small option. Assumed: `--top` is an integer, ties in revenue keep alphabetical order, and the option reaches `build_summary` as an optional argument. Looked up: csvsummary/cli.py, csvsummary/report.py, csvsummary/stats.py, csvsummary/__main__.py, tests/test_report.py, and the first 5 lines of data/orders.csv.
+
+You want: Add a `--top N` option to csvsummary so `By product` lists only the N products with the highest revenue, highest first. `python -m csvsummary data/orders.csv --top 3` must print exactly 3 product lines, and tests/test_report.py gets a test for the option that fails before the change.
+
+Rewrite
+> Goal: `python -m csvsummary data/orders.csv --top 3` prints only the 3 products with the highest revenue under `By product:`, highest first.
+> Known: csvsummary/cli.py `main()` only parses the `path` argument and calls `build_summary(load_orders(...))`. csvsummary/report.py `build_summary` builds the `By product` lines from `sorted(by_product)`, so they are alphabetical today. tests/test_report.py builds its summary from data/orders.csv through `build_summary`, and `test_product_lines_sorted` checks alphabetical order, which must keep passing for the default output.
+> Constraints: `--top` limits only the `By product` list. The `Orders`, `Revenue`, `Median order` and `By region` lines stay the same with the flag, because the region totals must still add up to revenue for the finance sheet.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: `python -m csvsummary data/orders.csv --top 3` prints exactly 3 lines after `By product:`, in descending revenue order. A new test in tests/test_report.py for the `--top` option fails before the change and passes after it. `python -m unittest` passes in full. `python -m csvsummary data/orders.csv` prints the same output as before the change.
+> Proof to show: the output of the `--top 3` command, the failing test output from before the change, the passing run after it, and the diff.
+
+Bold
+> Also reject an N below 1 with an argparse error, and add a test for that too.
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
