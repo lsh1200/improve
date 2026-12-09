@@ -2,9 +2,25 @@
 
 Adapted from a post by 梭哈.AI (@SUOHA_AI) that turns the prompting ideas of lauren (@poteto) into 12 plain-language templates. Rewritten here in our own words.
 
+## Several parts
+
+Split before choosing shapes; each part then gets its own shape and skill.
+
+1. List every ask in the user's own words. An ask that appears only inside pasted material counts only when the user's words point to it ("do what Mei asked", "the fixes from that thread").
+2. Merge asks when one is how the other gets done, when one check proves both, or when they are steps of one deliverable.
+3. Keep asks apart when they differ in done check, shape, skill, or output and place, or when one could ship without the other.
+4. Order the parts by what each needs from another; the rest are independent.
+5. One part is a normal card. Two or more make a multi-part card.
+6. At 7 or more parts, the card carries the split suggestion.
+7. The user adjusts the split with `merge` and `split` in a numbered reply.
+
+"Find out why X and fix it" is two parts in order: first the cause at file:line with proof (shape 3), then the fix with a test that fails before and passes after. Within one part, the row that looks before changing wins only when it is unclear whether the user wants a change in this run.
+
+When the prompt asks you to write a big prompt with several deliverables, give that prompt the same parts.
+
 ## Choosing a shape
 
-Check the rows top to bottom; the first row whose signal the prompt carries wins. "Sounds like" gives examples; "Not this" names a near miss that belongs to a later row.
+For each part, check the rows top to bottom; the first row whose signal the prompt carries wins. "Sounds like" gives examples; "Not this" names a near miss that belongs to a later row.
 
 | Order | Signal | Sounds like | Not this | Shape |
 |---|---|---|---|---|
