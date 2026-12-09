@@ -1,0 +1,21 @@
+/improve · Just do it (4) · runner-up: Check the number (11) · Skill: none (built-in)
+
+Why: a short fix ask with a long pasted chat and no done check, so Just do it. The ask is stated plainly beside the paste, so Align first does not win. The "about 200" figure is a bug size, which row 4's Not this keeps from winning, so Check the number is the runner-up. Assumed: the November export is data/orders.csv (the only export in the repo, all rows dated 2026-11), and the fix belongs in the loader, not in the data. The chat's guesses (float rounding, dedupe, new system) are not confirmed. Looked up: README.md, csvsummary/report.py, csvsummary/stats.py, csvsummary/load.py, tests/test_report.py, and data/orders.csv (region values, by search).
+
+You want: make the By region lines in `python -m csvsummary data/orders.csv` add up to the Revenue line, keeping the same lines and two decimals so finance's sheet still works.
+
+Rewrite
+> Goal: `python -m csvsummary data/orders.csv` prints a By region line for each of North, South, East and West whose amounts add up to the Revenue line.
+> Known: rows A1034, A1036 and A1038 of data/orders.csv (lines 37, 39, 41) have the region `North ` with a trailing space. parse_row in csvsummary/load.py:12 reads region without stripping it, unlike order_id, date and product, so totals_by in csvsummary/stats.py:12 keys those rows under `North `, and the North line in csvsummary/report.py:18 misses their 49.0 + 122.0 + 35.0 = 206.0. stats.total_revenue still counts them.
+> Constraints: Don't weaken tests/test_report.py's region-sum assertion: it is the check that the lines add up, so the fix must pass it as written. Keep the Revenue line's value as it is now: it is the total the region lines have to match.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m csvsummary data/orders.csv` prints the same labelled lines in the same order as now (Orders, Revenue, Median order, By region with North, South, East, West, By product), two decimals each, and the four region amounts sum to the Revenue amount. The Revenue value is the same as before the change. `python -m unittest discover -s tests -t .` passes, including test_region_totals_add_up_to_revenue. `git diff --quiet -- data/` exits 0.
+> Proof to show: the output of `python -m csvsummary data/orders.csv` before and after the change, and the diff.
+> Possible lead, check after you've traced it yourself: the chat guessed float rounding in totals_by, or the dedupe dropping real orders, or the new system's rows.
+
+Bold
+> Also make a region name outside North, South, East and West fail loudly on stderr instead of dropping out of the region lines, with a test; stdout keeps its layout.
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

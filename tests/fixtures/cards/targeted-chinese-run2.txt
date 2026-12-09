@@ -1,0 +1,20 @@
+/improve · Just do it (4) · runner-up: none · Skill: none (built-in)
+
+Why: 这是一个只有一条修复路径的 bug，要求修好并加一个测试，没有 review、解释或数字类的信号。 Assumed: "地区合计"指 By region 的四行，"总收入"指 Revenue 行；测试命令用 README 里的 `python -m unittest discover -s tests -t .`；去重的怀疑只当作线索，不当作事实。 Looked up: README.md，csvsummary/ 下的 load.py、report.py、stats.py、cli.py，tests/ 下的 test_load.py、test_report.py、test_stats.py，以及 data/orders.csv。只读，没有运行任何命令；206.00 是我手算的。
+
+You want: 让 `python -m csvsummary data/orders.csv` 的 By region 四行之和等于 Revenue，找到真正的原因并修好，再加一个测试。
+
+Rewrite
+> Goal: `python -m csvsummary data/orders.csv` 输出的 By region 四个地区的合计等于 Revenue，所有订单都计入它所在的地区。
+> Known: data/orders.csv 第 37、39、41 行（A1034、A1036、A1038）的 region 是 `North `，末尾带一个空格；csvsummary/load.py 的 parse_row 第 12 行读 region 时没有 strip，其他文本字段都有，所以这三单的地区不是 `North`。report.py 第 17–18 行只累计 `North`、`South`、`East`、`West`，这三单的收入（49.00 + 122.00 + 35.00 = 206.00）只进了 Revenue，没进任何地区行。data/orders.csv 第 14 行的 A1006 和第 29 行的 A1020 与第 7 行、第 22 行的字段完全相同。tests/test_report.py 第 18 行的 test_region_totals_add_up_to_revenue 已经断言这个关系。
+> Constraints: 保持 load_orders、dedupe_orders、build_summary 的名字和参数不变：cli.py 直接调用 load_orders 和 build_summary，test_load.py 调用 dedupe_orders。
+> 要以实证为据：每个结论都要基于你运行或读到的东西，并展示出来。先复现问题，再在它最初出错的地方修复，而不是在它表现出来的地方。不要用守卫、重试或 catch 掩盖它，除非那种状态确实可能合法出现。修复所有存在同一错误的地方，按正确修复的需要进行重构，超出部分列为后续事项。添加一个修复前失败、修复后通过的测试。
+> Done means: `python -m csvsummary data/orders.csv` 的 By region 四行之和与 Revenue 在两位小数内相等；`Orders: 40` 保持不变；`python -m unittest discover -s tests -t .` 全部通过；新增的测试放在 tests/ 下，修复前失败、修复后通过；`git diff --stat -- data/` 没有输出。
+> Proof to show: 修复前后的 unittest 输出和 csvsummary 输出，以及 diff。
+> 可能的线索，请先自己追查后再核对：去重可能删掉了真实订单。
+
+Bold
+> 力求最好的版本，而不只是能通过的版本：规范化只放在 parse_row 一处，并让新测试覆盖带空格的 region。
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
