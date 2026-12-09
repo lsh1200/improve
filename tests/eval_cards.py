@@ -188,32 +188,6 @@ def load_saved(folder):
     return saved
 
 
-def row_name(case, run):
-    return f"{case}-run{run}"
-
-
-def save(out, result):
-    """The card (or the error) and its result row, written as soon as the session returns. The row goes last, so
-    a row on disk means its card is complete."""
-    name = row_name(result.case, result.run)
-    out.write(f"{name}.txt", result.card or result.error)
-    out.write(f"{name}.json", json.dumps(asdict(result), ensure_ascii=False, indent=1))
-
-
-def load_saved(folder):
-    """{(case, run): CardResult} for every result row in `folder`; a row whose session crashed is left out, so it
-    runs again."""
-    saved = {}
-    for p in Path(folder).glob("*.json"):
-        try:
-            r = CardResult(**json.loads(p.read_text(encoding="utf-8")))
-        except (ValueError, TypeError):
-            continue
-        if not r.error:
-            saved[(r.case, r.run)] = r
-    return saved
-
-
 def totals(results):
     n = len(results)
     items = [v for r in results for v in r.judge.values()]
