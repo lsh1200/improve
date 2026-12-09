@@ -1,0 +1,23 @@
+/improve · Just do it (4) · runner-up: none · Skill: none (built-in)
+
+Why: A plain bug with one path. No shape's signal fits, so it falls to the default, Just do it.
+Assumed: the mismatch is the one `python -m csvsummary data/orders.csv` produces from this data. I did not run it to confirm.
+Looked up: csvsummary/load.py, csvsummary/report.py, csvsummary/stats.py, tests/test_load.py, tests/test_report.py, data/orders.csv, and a repo-wide search for csvsummary.
+
+You want: Fix the By region totals so they add up to Revenue, and add a test that would have caught it. Your dedupe suspicion goes in as a lead to check, because the file points at the region spacing.
+
+Rewrite
+> Goal: csvsummary 输出的各地区合计加起来等于总收入，地区名带多余空格的订单计入它所属的地区。
+> Known: data/orders.csv 的 A1034、A1036、A1038 三行地区写作 `North `（末尾有空格）。csvsummary/load.py 的 parse_row（第 12 行）原样保留 region、没有 strip，于是这三笔订单落在一个 `North ` 键下；csvsummary/report.py 第 17 行只按 REGIONS 取值，所以这三笔共 206.00（2×24.5 + 2×61.0 + 4×8.75）不出现在任何地区行里。A1006 和 A1020 是完整重复的行，dedupe_orders 应当去掉它们。
+> Constraints: dedupe_orders 保持现在的规则（同一 order_id 只留第一条），导出里确有重复写入的订单；不要为了让合计对上而改它。data/orders.csv 保持不变，它是导出的原始数据，修复放在解析代码里。
+> Be empirical: 每个结论都要基于你运行或读到的东西，并展示出来。
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m unittest` 退出码为 0；tests/test_report.py 的地区合计用例和新加的测试在修复前失败、修复后通过；`python -m csvsummary data/orders.csv` 输出的 By region 四行之和等于 Revenue 行（两位小数）；Orders 行仍为 40，Revenue 行与修复前相同，North 行比修复前多 206.00。
+> Proof to show: 修复前后的 `python -m csvsummary data/orders.csv` 输出、`python -m unittest` 输出，以及 diff。
+> Possible lead, check after you've traced it yourself: dedupe_orders（csvsummary/load.py:19）删掉了真实订单。
+
+Bold
+> 也让 report.py 遇到未列出的地区时把它显示出来，而不是静默丢掉它的收入，并为此加一个测试。
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

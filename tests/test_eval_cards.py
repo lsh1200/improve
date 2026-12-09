@@ -57,6 +57,28 @@ class JudgeVerdict(unittest.TestCase):
         self.assertIn("--strict-mcp-config", cmd)
 
 
+class ReviewFixes(unittest.TestCase):
+    def test_conflicting_verdicts_for_one_item_fail_it(self):
+        self.assertEqual(ec.parse_items("done: PASS - ok\ndone: FAIL - no", ["done"]), {"done": False})
+        self.assertEqual(ec.parse_items("done: FAIL - no\ndone: PASS - ok", ["done"]), {"done": False})
+
+    def test_a_judge_that_exits_non_zero_fails_every_item(self):
+        proc = mock.Mock(returncode=1, stderr="error", stdout=json.dumps({"result": "a: PASS - ok", "total_cost_usd": 0.01}))
+        with mock.patch.object(ec.subprocess, "run", return_value=proc):
+            verdicts, cost, answer = ec.judge({"a": "criteria"}, "card")
+        self.assertEqual(verdicts, {"a": False})
+        self.assertIn("exited 1", answer)
+
+    def test_a_skipped_rule_makes_the_card_incomplete_never_a_pass(self):
+        case = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / "w-strong")
+        case = dataclasses.replace(case, expect={"shape": 4}, judge_items={})  # no changes_code: fix-it is skipped
+        row = ec.CardResult(case.name, 1, 4, 4, [], {}, 1.0, 10, 0.0, "/improve · Just do it (4)\n\nWhy: x")
+        done = ec.finish(case, row)
+        self.assertIn("fix-it-lines", done.skipped_rules)
+        self.assertFalse(done.passed)
+        self.assertIn("INCOMPLETE", ec.render([done]))
+
+
 def result(case, run, expected, actual, failed_rules=(), judge=None):
     return ec.CardResult(case=case, run=run, expected_shape=expected, actual_shape=actual,
                          failed_rules=list(failed_rules), judge=judge or {}, wall_s=20.0, tokens=100000,
