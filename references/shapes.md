@@ -12,7 +12,7 @@ Check the rows top to bottom and note every row whose signal the prompt carries.
 | 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
 | 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given | 11 |
-| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "sort it out" | a long but clear prompt (already strong) | 2 |
+| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask stated plainly beside the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
 | 6 | Asks why or how, no change asked | "why does…", "how does…", "don't change anything" | "why, and fix it" (the fix wins) | 3 |
 | 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |
 | 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
@@ -47,7 +47,7 @@ Skill: none, improve writes the prompt (built-in).
 ### 3 · Look, don't touch
 Adds: read only, change nothing; be empirical; name every file and output checked; give the most likely cause with each claim backed by what was seen.
 Bold adds: trace every caller and the history; find every place the cause shows up.
-Skill: `pstack:how` for how something works, `pstack:why` for why it is this way, `pstack:teach` when the user wants to understand it → "Don't change anything yet; trace how this works from real files and output, and back every claim."
+Skill: `pstack:how` for how something works, `pstack:why` for why it is this way, `pstack:teach` when the user wants to understand it → the Adds above, written out (they already say read only and back every claim, so no extra line).
 
 ### 4 · Just do it
 Adds: nothing beyond the skeleton.
