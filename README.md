@@ -88,23 +88,25 @@ Check one card against the rules, from a file or stdin:
 python tests/check_card.py --shape 4 card.txt
 ```
 
-Live check in real Claude Code sessions (each step capped at $2; prints time, tokens and cost per step):
+Live check of the replies (each step prints time and tokens):
 
 ```bash
 python tests/live_replies.py --runs 3
 ```
 
-The driver runs each session in a temp folder holding this repo's copy of the skill as a project skill, with `--setting-sources project,local`, so a copy installed under `~/.claude/skills` is never the one tested. Sessions use `claude-opus-5-5` at high effort and set `IMPROVE_DATA_DIR` to a temp folder. The same cases run in Codex with `--agent codex` (`tests/codex_session.py`: `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`).
+Live sessions run on OpenCode with a free model by default (`tests/opencode_session.py`, model `opencode/seaglass-alpha-free`); `--agent claude` and `--agent codex` pick the other drivers, which have the same interface. Each session runs in a temp folder outside your home holding this repo's copy of the skill as a project skill, so an installed copy is never the one tested, and `IMPROVE_DATA_DIR` points at a temp folder. OpenCode loads skills and instruction files from every folder above the project, so the driver refuses a sandbox inside your home (`IMPROVE_SANDBOX_ROOT` moves the root) and points HOME at an empty folder; on macOS it also runs opencode under Seatbelt (`sandbox-exec`) with your home closed to reading and writing. Claude Code runs with `--setting-sources project,local`; Codex runs `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`.
 
-### Evals (cost money; reports stay local under `evals/results/`)
+### Evals (reports stay local under `evals/results/`)
 
 `evals/` holds a small practice project (`csvsummary`, with a planted bug and a slow function) and the cases, one folder each. Card cases (`evals/cards/`) carry their expectations in `expect.json`; quality cases (`evals/quality/<case>/raw` and `/improve`) are one prompt sent raw and as `/improve !go`, scored against the same judge checklist.
 
 ```bash
-python tests/eval_quality.py vague-summary   # both arms x 3 runs via claude plugin eval, Opus judge, gap vs spread
+python tests/eval_quality.py vague-summary   # both arms x 3 runs on the free OpenCode model, Opus judge, gap vs spread
 python tests/eval_cards.py --runs 3          # every card case x 3: expected vs actual shape, checker, judge
 python tests/eval_latency.py --runs 10       # median and worst time and tokens from /improve to the card
 ```
+
+The quality loop's sessions cost nothing on the free model; the cost is the Opus judge calls, capped by `--max-cost-usd`. It runs 2 sessions at once and gives a rate-limited run up after about 15 minutes. `--backend plugin-eval` runs the same case through `claude plugin eval` instead: Claude models only (Claude credits), a sandboxed shell on macOS (none on native Windows), and a judge that sees the final message without the commands the run executed.
 
 ## History
 

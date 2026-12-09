@@ -31,6 +31,7 @@ from pathlib import Path
 import check_card
 import drivers
 import eval_cases
+import output_root
 
 REPO = Path(__file__).resolve().parent.parent
 JUDGE_MODEL = "claude-opus-5-5"
@@ -177,9 +178,13 @@ def main(argv=None):
     parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
     parser.add_argument("--model", help="the driver's model (default: the driver's own default)")
     parser.add_argument("-j", "--concurrency", type=int, default=6)
-    parser.add_argument("--out", help="report folder (default: evals/results/cards-<time>)")
+    parser.add_argument("--out", help="report folder inside your home folder (default: evals/results/cards-<time>)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
+    out, refused = output_root.verified(args.out or REPO / "evals" / "results" / time.strftime("cards-%Y%m%d-%H%M%S"))
+    if refused:  # checked before any session starts
+        print(refused)
+        return 2
 
     driver = drivers.load(args.agent)
     folders = sorted(p for p in Path(args.cases_dir).iterdir() if p.is_dir() and (p / "prompt.md").exists())
@@ -200,21 +205,19 @@ def main(argv=None):
         results = list(pool.map(lambda job: run_one(driver, job[0], job[1], practice, opts), jobs))
     wall = time.monotonic() - began
 
-    out_dir = Path(args.out or REPO / "evals" / "results" / time.strftime("cards-%Y%m%d-%H%M%S")).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
     for r in results:
-        (out_dir / f"{r.case}-run{r.run}.txt").write_text(r.card or r.error, encoding="utf-8")
+        out.write(f"{r.case}-run{r.run}.txt", r.card or r.error)
         if r.judge_text:
-            (out_dir / f"{r.case}-run{r.run}.judge.txt").write_text(r.judge_text, encoding="utf-8")
+            out.write(f"{r.case}-run{r.run}.judge.txt", r.judge_text)
     cost = sum(r.cost_usd + r.judge_cost_usd for r in results)
     report = (render(results) + f"\n\nCost: ${cost:.2f} (cards ${sum(r.cost_usd for r in results):.2f}, judge "
               f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s, {args.concurrency} at a time.")
     for r in results:
         if r.error:
             report += f"\n{r.case} run {r.run} error: {r.error[:300]}"
-    (out_dir / "report.md").write_text(report + "\n", encoding="utf-8")
+    out.write("report.md", report + "\n")
     print(report)
-    print(f"\nCards and report: {out_dir}")
+    print(f"\nCards and report: {out.path}")
     return 0 if all(r.passed for r in results) else 1
 
 

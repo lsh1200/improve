@@ -88,7 +88,7 @@ def new_sandbox(files=None, parent=None):
     for rel, content in (files or {}).items():
         target = sandbox / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content.encode("utf-8"))  # bytes: no newline translation on any OS
+        target.write_bytes(content.encode("utf-8"))
     (sandbox / ".improve-data").mkdir()
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
     subprocess.run(["git", "init", "-q"], cwd=sandbox, check=True)
