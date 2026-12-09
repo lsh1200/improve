@@ -1042,9 +1042,22 @@ class SplitIsCountedStrictly(unittest.TestCase):
                 ("r1-m01-mega-run2.txt", "m01-mega", {"parts"}),
                 ("m07-seven-asks-run1.txt", "m07-seven-asks", {"parts"}),
                 ("r1-m09-chinese-why-fix-run2.txt", "m09-chinese-why-fix", {"parts", "why-then-fix", "part-order"}),
-                ("m09-chinese-why-fix-run2.txt", "m09-chinese-why-fix", {"parts", "why-then-fix", "part-order"})]:
+                ("m09-chinese-why-fix-run2.txt", "m09-chinese-why-fix", {"parts", "why-then-fix", "part-order"}),
+                # a measured figure ("the gap ... is 206.00") is the cause's proof
+                ("r3-m02-why-fix-run1.txt", "m02-why-fix", {"why-then-fix"})]:
             with self.subTest(name):
                 self.assertEqual(set(self.failing(self.card(name), case)) & rules, set())
+
+    def test_a_part_called_independent_on_its_own_only_needs_nothing(self):
+        # Seen live: "Part 2 needs Part 1's result ... Part 1 is independent and comes first."
+        import check_card
+        card = self.card("m08-needs-the-other-run2.txt")
+        line = next(l for l in card.splitlines() if l.startswith("> Order:"))
+        alone = card.replace(line, "> Order: Part 2 needs Part 1's result. Part 1 is independent and comes first. "
+                                   "Part 3 runs after part 1.")
+        self.assertNotIn("part-order", self.failing(alone, "m08-needs-the-other"))
+        both = alone.replace("Part 1 is independent and comes first", "Part 1 is independent of the others")
+        self.assertIn("part-order", self.failing(both, "m08-needs-the-other"))
 
     def test_part_lines_keep_their_fixed_english_names_on_a_chinese_card(self):
         failing = self.failing(self.card("r1-m09-chinese-why-fix-run2.txt"), "m09-chinese-why-fix")

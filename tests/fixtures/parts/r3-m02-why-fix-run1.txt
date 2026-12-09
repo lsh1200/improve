@@ -1,0 +1,34 @@
+/improve · 2 parts
+
+Why: the prompt asks why the region lines miss Revenue and then asks for the fix. A why about a wrong result keeps its own diagnosis part, and the fix runs after it, so that's two parts. Assumed: the fix goes in the loader, not in data/orders.csv, and the test command is the one in README.md. Looked up: csvsummary/load.py, csvsummary/report.py, csvsummary/stats.py, data/orders.csv, README.md (test command), and a repo search for region, revenue and the test command. No commands run.
+
+You want: find out why the region lines in the summary of data/orders.csv don't add up to Revenue, then fix the code so they do.
+
+1 · Look, don't touch (3) · Skill: pstack:why not installed, fallback line used (built-in) · Done means: the gap is 206.00, the revenue of the three `North ` rows
+2 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: region lines add up to Revenue, and the unittest suite passes with a new test
+
+Rewrite
+> Order: part 2 needs the cause that part 1 finds. Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+>
+> Part 1 · Find why the region lines miss Revenue
+> Read only: change nothing, and name every file and output you check.
+> Goal: the cause of the gap between the region lines and the Revenue line in the summary of data/orders.csv is named at file and line, with the rows behind it.
+> Known: `parse_row` in csvsummary/load.py:12 keeps `region` exactly as written, while it strips every other text field. Rows A1034, A1036 and A1038 of data/orders.csv have the region `North ` with a trailing space, worth 49.00, 122.00 and 35.00. `build_summary` in csvsummary/report.py:17 prints only the four names in REGIONS, so the `North ` revenue reaches Revenue but no region line.
+> Constraints: fix nothing here, even where the fix is obvious: part 2 makes it, and checks the fix against this cause.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: the gap between the Revenue line and the sum of the four region lines is 206.00, the revenue of A1034, A1036 and A1038; the cause is given at file and line; no file is changed.
+> Proof to show: the output of `python -m csvsummary data/orders.csv`, and the lines of load.py and report.py that cause the gap.
+>
+> Part 2 · Make the region lines add up to Revenue
+> Goal: `python -m csvsummary data/orders.csv` prints region lines that add up to its Revenue line, with the `North ` rows counted under North.
+> Known: the cause part 1 found is `parse_row` in csvsummary/load.py:12, which keeps the trailing space on the region. Rows A1034, A1036 and A1038 of data/orders.csv carry it, worth 206.00 in revenue between them.
+> Constraints: leave data/orders.csv unchanged: it is the export, and the fix belongs in the loader that every export passes through.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: the four region lines sum to the Revenue line at two decimals, with North including A1034, A1036 and A1038; `python -m unittest discover -s tests -t .` passes, with a new test in tests/test_load.py that fails before the fix; `git diff --stat` lists no change to data/orders.csv.
+> Proof to show: the before and after output of `python -m csvsummary data/orders.csv`, the failing and passing runs of the new test, and the diff.
+
+Bold
+> Part 1: also trace every caller of parse_row and the history of csvsummary/load.py, and find every place the cause shows up.
+> Part 2: also make a region outside REGIONS get its own line, so the lines always add up to Revenue, with a test for it. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

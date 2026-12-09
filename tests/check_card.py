@@ -920,7 +920,11 @@ def order_claims(card):
         if INDEPENDENT.search(clause):
             if HEDGE.search(clause):
                 continue
-            if ALL_OTHERS.search(rest) or (len(subject) == 1 and not objects):
+            if len(subject) == 1 and not objects and not ALL_OTHERS.search(rest):
+                # "Part 1 is independent and comes first": it needs nothing; others may still need it.
+                not_needs |= {(o, subject[0]) for o in range(1, n + 1) if o != subject[0]}
+                continue
+            if ALL_OTHERS.search(rest):
                 others = [k for k in range(1, n + 1) if k not in subject]
             else:
                 others = objects
@@ -993,7 +997,7 @@ def part_shapes(card, args):
 
 
 FILE_LINE = re.compile(r"file:line|file and line|\w\.\w+:\d+|\bline \d+|文件.{0,4}行|第\s*\d+\s*行", re.IGNORECASE)
-EVIDENCE = re.compile(r"\b(?:output|run|ran|shown?|shows|traceback|equals?|matches|prints?|numbers?|values?|trace)\b|"
+EVIDENCE = re.compile(r"\b\d+\.\d+\b|\b(?:output|run|ran|shown?|shows|traceback|equals?|matches|prints?|numbers?|values?|trace)\b|"
                       r"输出|运行|显示|等于|证据|数字|金额", re.IGNORECASE)
 
 
