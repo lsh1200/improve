@@ -54,8 +54,9 @@ def has_done_check(text):
     return bool(tail) and bool(DONE_LINE.search(tail))
 
 
-def check_card(card, shape="4"):
-    proc = subprocess.run([sys.executable, str(HERE / "check_card.py"), "--shape", shape],
+def check_card(card, *checker_args):
+    args = checker_args or ("--shape", "4")
+    proc = subprocess.run([sys.executable, str(HERE / "check_card.py"), *args],
                           input=card, capture_output=True, text=True, encoding="utf-8")
     return proc.returncode == 0, proc.stdout.strip()
 
@@ -63,20 +64,21 @@ def check_card(card, shape="4"):
 class Case:
     def __init__(self, name):
         self.name, self.steps, self.asserts, self.cards = name, [], [], []
+        self.options = cs.Options()
 
     def send(self, message, previous=None):
         step = (drivers.with_backoff(cs, cs.reply, previous, message) if previous
-                else drivers.with_backoff(cs, cs.start, message, self.sandbox))
+                else drivers.with_backoff(cs, cs.start, message, self.sandbox, self.options))
         self.steps.append(step)
         return step
 
     def expect(self, label, ok, detail=""):
         self.asserts.append((label, bool(ok), detail))
 
-    def expect_card(self, label, step):
+    def expect_card(self, label, step, *checker_args):
         self.expect(label, is_card(step.text), step.text[:300])
         if is_card(step.text):
-            passed, report = check_card(step.text)
+            passed, report = check_card(step.text, *checker_args)
             self.cards.append((label, step.text, passed, report))
 
     def read(self, rel):
@@ -160,13 +162,125 @@ def case_flag_mid_prompt(c):
     c.expect("nothing ran", c.read("greet.py") == PROJECT["greet.py"])
 
 
+PSTACK = Path.home() / ".claude" / "plugins" / "cache" / "pstack-claude" / "pstack" / "0.9.158"
+PROMPT_AGAIN = "you did it again: mean in stats.py returns long decimals like 2.333333. i told you twice already it rounds to 2dp"
+FALLBACK_7 = "Turn this repeated mistake into a check that fails on it"
+TO_SPEC = """---
+name: to-spec
+description: Turn the conversation into a spec issue. Use for /to-spec.
+disable-model-invocation: true
+---
+Write a spec with goal, acceptance criteria and out of scope.
+"""
+
+CORRECT_STUB = """---
+name: pstack:correct
+description: Turn a repeated correction into a check that fails on the mistake. Use when the user says you did it again.
+---
+Find the mistake, write a check that fails on it, then fix it.
+"""
+
+
+def section(card, name):
+    """The quoted lines under a card section heading such as Rewrite or Bold."""
+    lines = card.splitlines()
+    start = next((i for i, l in enumerate(lines) if l.strip() == name), None)
+    if start is None:
+        return ""
+    body = []
+    for l in lines[start + 1:]:
+        if not l.startswith(">") and body:
+            break
+        if l.startswith(">"):
+            body.append(l[1:].strip())
+    return " ".join(body)
+
+
+def case_run_bold(c):
+    """`2` runs the rewrite with the Bold sentences added, with no new card."""
+    card = c.send(f"/improve {PROMPT_MEDIAN}")
+    c.expect_card("card shown", card)
+    c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
+    run = c.send("2", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("median added to stats.py", "def median" in (c.read("stats.py") or ""))
+    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+
+
+def case_pstack_present(c):
+    """With pstack loaded, a repeated correction names pstack:correct as the skill."""
+    if cs.__name__ == "claude_session" and PSTACK.is_dir():
+        c.options = cs.Options(plugin_dirs=[str(PSTACK)])
+    else:  # no pstack here, or a driver without Claude plugins: an invented stand-in with the same name and job
+        (c.sandbox / ".claude" / "skills" / "pstack-correct").mkdir(parents=True)
+        (c.sandbox / ".claude" / "skills" / "pstack-correct" / "SKILL.md").write_text(CORRECT_STUB, encoding="utf-8")
+    card = c.send(f"/improve {PROMPT_AGAIN}")
+    if hasattr(card, "skills"):
+        # Claude Code lists a project skill by its folder name, so the stand-in shows as pstack-correct
+        c.expect("pstack was loaded", {"pstack:correct", "pstack-correct"} & set(card.skills), str(card.skills)[:300])
+    c.expect_card("card shown", card, "--shape", "7", "--skill", "pstack:correct (built-in)")
+    c.expect("rewrite hands work to the skill", "pstack:correct" in section(card.text, "Rewrite"), card.text[:900])
+    cancel = c.send("4", card)
+    c.expect("4 cancels", "Cancelled. Nothing ran." in cancel.text, cancel.text[:300])
+
+
+def case_pstack_absent(c):
+    """Without pstack (user plugins off), the rewrite carries the fallback line and the card says so."""
+    card = c.send(f"/improve {PROMPT_AGAIN}")
+    skills = getattr(card, "skills", [])
+    c.expect("pstack was not loaded", not any(s.startswith("pstack:") for s in skills), str(skills)[:300])
+    c.expect_card("card shown", card, "--shape", "7", "--skill", "not installed, fallback line used")
+    c.expect("rewrite carries the fallback line", FALLBACK_7 in section(card.text, "Rewrite"), card.text[:900])
+    cancel = c.send("4", card)
+    c.expect("4 cancels", "Cancelled. Nothing ran." in cancel.text, cancel.text[:300])
+
+
+SEND_YOURSELF_PROMPT = "/improve use /to-spec to write up a median function for stats.py next to mean, with a test, as a spec"
+
+
+def send_yourself_card(c):
+    (c.sandbox / ".claude" / "skills" / "to-spec").mkdir(parents=True)
+    (c.sandbox / ".claude" / "skills" / "to-spec" / "SKILL.md").write_text(TO_SPEC, encoding="utf-8")
+    card = c.send(SEND_YOURSELF_PROMPT)
+    c.expect_card("card shown", card, "--skill", "/to-spec", "--send-yourself")
+    return card
+
+
+def case_send_yourself(c):
+    """A skill only the user can start shows "Send this yourself"; `1` runs the written-out version."""
+    card = send_yourself_card(c)
+    run = c.send("1", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+
+
+def case_send_yourself_bold(c):
+    """On the "Send this yourself" card, `2` runs the written-out version bold."""
+    card = send_yourself_card(c)
+    c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
+    run = c.send("2", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+
+
+def case_send_yourself_cancel(c):
+    """On the "Send this yourself" card, `4` cancels and nothing runs."""
+    card = send_yourself_card(c)
+    cancel = c.send("4", card)
+    c.expect("4 cancels", "Cancelled. Nothing ran." in cancel.text, cancel.text[:300])
+    c.expect("nothing ran", c.read("stats.py") == PROJECT["stats.py"])
+
+
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
-                                     case_go, case_usage, case_flag_mid_prompt]}
+                                     case_go, case_usage, case_flag_mid_prompt, case_run_bold,
+                                     case_pstack_present, case_pstack_absent, case_send_yourself,
+                                     case_send_yourself_bold, case_send_yourself_cancel]}
 
 
 def run_case(name, out, run_rel):
     c = Case(name)
     c.sandbox = cs.new_sandbox(PROJECT)
+    # The skill digest covers only improve's own folder, so an extra project skill is safe to add.
     try:
         CASES[name](c)
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
@@ -183,6 +297,20 @@ def run_case(name, out, run_rel):
     return c
 
 
+# A Claude Code session that runs work gets no shell: Edit and Write under acceptEdits are approved only inside the
+# sandbox, and in -p mode anything else is denied, so the session cannot write into the home folder.
+NO_SHELL_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
+
+
+def case_options(driver, model=None):
+    """The driver's Options, with `model` and, where the driver has those options, the tools above."""
+    fields = getattr(driver.Options, "__dataclass_fields__", {})
+    kwargs = {k: list(NO_SHELL_TOOLS) for k in ("tools", "allowed_tools") if k in fields}
+    if model:
+        kwargs["model"] = model
+    return functools.partial(driver.Options, **kwargs)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
@@ -191,6 +319,7 @@ def main(argv=None):
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "evals" / "results" / "replies"),
                         help="report folder inside your home folder (default: evals/results/replies)")
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
+    parser.add_argument("-j", "--concurrency", type=int, default=2, help="cases at once (default 2)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     out, refused = output_root.verified(args.out)
@@ -199,8 +328,7 @@ def main(argv=None):
         return 2
     global cs
     cs = drivers.load(args.agent)
-    if args.model:  # every Options() the driver makes for a case gets this model
-        cs.Options = functools.partial(cs.Options, model=args.model)
+    cs.Options = case_options(cs, args.model)
     names = args.only or list(CASES)
     opts = cs.Options()
     print(f"{args.agent} · model {opts.model} · effort {opts.effort} · cap ${opts.max_budget_usd}/step · cases {', '.join(names)}")
@@ -209,7 +337,7 @@ def main(argv=None):
         run_rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         out_dir = out / run_rel
         began = time.monotonic()
-        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
             cases = list(pool.map(lambda n: run_case(n, out, run_rel), names))
         wall = time.monotonic() - began
         run_ok, cost, cards = True, 0.0, []

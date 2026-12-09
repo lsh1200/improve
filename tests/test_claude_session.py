@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -67,6 +68,37 @@ class Command(unittest.TestCase):
         self.assertNotIn("/improve", " ".join(cmd))
         self.assertIn("--resume", cs.command(cs.Options(), resume="s-1"))
 
+    def test_a_card_only_session_has_read_tools_only_and_leaves_no_session_behind(self):
+        cmd = cs.command(cs.Options(tools=["Read", "Glob", "Grep", "Skill"], allowed_tools=["Read", "Glob", "Grep",
+                                                                                              "Skill"], persist=False))
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Glob,Grep,Skill")
+        self.assertEqual(cmd.count("--tools"), 1)
+        self.assertNotIn("Bash(python *)", cmd)
+        self.assertIn("--no-session-persistence", cmd)
+
+    def test_removing_a_sandbox_removes_the_empty_project_folder_claude_made_for_it(self):
+        home = Path(tempfile.mkdtemp(prefix="home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        sbx = cs.new_sandbox({"stats.py": "x = 1\n"})
+        project = cs.project_folder(sbx, home)
+        (project / "memory").mkdir(parents=True)
+        kept = home / ".claude" / "projects" / "-other"
+        (kept / "memory").mkdir(parents=True)
+        cs.remove_sandbox(sbx, home)
+        self.assertFalse(sbx.exists())
+        self.assertFalse(project.exists())
+        self.assertTrue(kept.exists())
+
+    def test_a_project_folder_with_a_session_in_it_is_kept(self):
+        home = Path(tempfile.mkdtemp(prefix="home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        sbx = cs.new_sandbox({"stats.py": "x = 1\n"})
+        project = cs.project_folder(sbx, home)
+        project.mkdir(parents=True)
+        (project / "s-1.jsonl").write_text("{}", encoding="utf-8")
+        cs.remove_sandbox(sbx, home)
+        self.assertTrue((project / "s-1.jsonl").exists())
+
     def test_lean_by_default_and_real_settings_on_request(self):
         # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the
         # ship check use the full configuration, because their numbers must describe real use.
@@ -76,6 +108,15 @@ class Command(unittest.TestCase):
         full = cs.command(cs.Options(lean=False))
         for flag in cs.LEAN_ARGS:
             self.assertNotIn(flag, full)
+
+    def test_no_plugins_by_default(self):
+        # A "pstack absent" session must really lack pstack: no plugin is passed unless asked for.
+        self.assertNotIn("--plugin-dir", cs.command(cs.Options()))
+
+    def test_plugin_dirs_are_passed(self):
+        cmd = cs.command(cs.Options(plugin_dirs=["C:/p/pstack"]), resume="s-1")
+        self.assertEqual(cmd[cmd.index("--plugin-dir") + 1], "C:/p/pstack")
+        self.assertEqual(cmd[cmd.index("--resume") + 1], "s-1")
 
 
 class Sandbox(unittest.TestCase):

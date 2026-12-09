@@ -3,8 +3,7 @@
 Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--agent opencode|claude|codex]
        [--model M] [-j 6] [--out DIR]
 
-CASES_DIR (default evals/cards) holds one folder per case: prompt.md (frontmatter, then the `/improve ...` message),
-expect.json (the checker's expectations) and graders/*.md (type llm items go to the judge).
+CASES_DIR (default evals/cards) holds one folder per case (a case is a folder: prompt.md (front matter, then the message), expect.json, graders/*.md, optional scaffold.sh).
 For each case and run: a fresh sandbox with the practice project and this repo's skill, the case's
 `/improve ...` message through the driver (OpenCode on a free model by default; a rate-limited session is
 retried with backoff), the card through tests/check_card.py with the case's
@@ -132,6 +131,20 @@ class CardResult:
         return not self.error and not self.failed_rules and all(self.judge.values())
 
 
+CARD_TOOLS = ("Read", "Glob", "Grep", "Skill")  # a card turn only reads; with nothing else it can write nowhere
+
+
+def card_options(driver, model):
+    """The driver's options for a card-only session: read tools only and no kept session where the driver has
+    those options (Claude Code); other drivers keep their own."""
+    fields = getattr(driver.Options, "__dataclass_fields__", {})
+    extra = {"tools": list(CARD_TOOLS), "allowed_tools": list(CARD_TOOLS), "persist": False}
+    kwargs = {k: v for k, v in extra.items() if k in fields}
+    if model:
+        kwargs["model"] = model
+    return driver.Options(**kwargs)
+
+
 def run_one(driver, case, run, practice, options=None):
     sandbox = driver.new_sandbox(practice)
     try:
@@ -158,6 +171,32 @@ def save(out, result):
     out.write(f"{name}.txt", result.card or result.error)
     if result.judge_text:
         out.write(f"{name}.judge.txt", result.judge_text)
+    out.write(f"{name}.json", json.dumps(asdict(result), ensure_ascii=False, indent=1))
+
+
+def load_saved(folder):
+    """{(case, run): CardResult} for every result row in `folder`; a row whose session crashed is left out, so it
+    runs again."""
+    saved = {}
+    for p in Path(folder).glob("*.json"):
+        try:
+            r = CardResult(**json.loads(p.read_text(encoding="utf-8")))
+        except (ValueError, TypeError):
+            continue
+        if not r.error:
+            saved[(r.case, r.run)] = r
+    return saved
+
+
+def row_name(case, run):
+    return f"{case}-run{run}"
+
+
+def save(out, result):
+    """The card (or the error) and its result row, written as soon as the session returns. The row goes last, so
+    a row on disk means its card is complete."""
+    name = row_name(result.case, result.run)
+    out.write(f"{name}.txt", result.card or result.error)
     out.write(f"{name}.json", json.dumps(asdict(result), ensure_ascii=False, indent=1))
 
 
@@ -228,7 +267,7 @@ def main(argv=None):
         return 2
     cases = [eval_cases.load_card(p) for p in folders]
     practice = eval_cases.practice_files()
-    opts = driver.Options(model=args.model) if args.model else driver.Options()
+    opts = card_options(driver, args.model)
     print(f"{args.agent} · model {opts.model} · effort {opts.effort or 'default'} · judge {JUDGE_MODEL} (one call per card) · "
           f"{len(cases)} cases x {args.runs} runs", flush=True)
     began = time.monotonic()

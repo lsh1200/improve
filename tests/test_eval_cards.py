@@ -197,5 +197,114 @@ class SavedAsItGoes(unittest.TestCase):
         self.assertIn("| card-w-cleanup | 2 |", (self.out / "report.md").read_text(encoding="utf-8"))
 
 
+class FakeDriver:
+    """A driver whose sessions return a fixed card at once; `fail` names cases whose session crashes."""
+
+    class Options:
+        model, effort = "fake", None
+
+    class RateLimited(Exception):
+        pass
+
+    def __init__(self, out=None, fail=()):
+        self.out, self.fail, self.started, self.seen_on_disk = out, set(fail), [], []
+
+    def new_sandbox(self, files):
+        return None
+
+    def remove_sandbox(self, sandbox):
+        pass
+
+    def start(self, message, sandbox, options):
+        if self.out is not None:  # what was already saved when this session began
+            self.seen_on_disk.append(sorted(p.name for p in self.out.glob("*.json")))
+        self.started.append(message)
+        case = next(c for c in CASES if c in message.replace(" ", "-") or CASE_WORDS[c] in message)
+        if case in self.fail:
+            raise RuntimeError("Free usage limit reached")
+        shape = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / case).expect["shape"]
+        text = f"/improve · Shape ({shape}) · runner-up: none · Skill: none\n\nWhy: x"
+        return mock.Mock(text=text, wall_s=1.0, tokens=10, cost_usd=0.0)
+
+
+CASES = ["s06-bed", "s12-dead-code"]
+CASE_WORDS = {"s06-bed": "going to bed", "s12-dead-code": "dead code"}
+
+
+class CardOnly(unittest.TestCase):
+    def test_a_claude_card_session_can_read_but_not_write_or_run(self):
+        import claude_session
+        opts = ec.card_options(claude_session, "claude-haiku-5-5")
+        self.assertEqual(opts.model, "claude-haiku-5-5")
+        self.assertEqual(opts.tools, list(ec.CARD_TOOLS))
+        self.assertEqual(opts.allowed_tools, list(ec.CARD_TOOLS))
+        self.assertFalse(opts.persist)
+
+    def test_a_driver_without_those_options_keeps_its_own(self):
+        self.assertEqual(ec.card_options(FakeDriver(), None).model, "fake")
+
+
+class SavedAsItGoes(unittest.TestCase):
+    """A stop or a rate limit mid-set must not lose the cards that already came back, and a rerun with the same
+    --out runs only what is missing."""
+
+    def setUp(self):
+        results = ec.REPO / "evals" / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        self.out = Path(tempfile.mkdtemp(prefix="test-eval-cards-", dir=results))
+        self.addCleanup(shutil.rmtree, self.out, True)
+
+    def run_main(self, driver, runs=1):
+        with mock.patch.object(ec.drivers, "load", return_value=driver), \
+             mock.patch.object(ec.drivers, "with_backoff", side_effect=lambda d, call, *a, **k: call(*a, **k)), \
+             mock.patch.object(ec, "judge", return_value=({}, 0.0)), \
+             mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
+            return ec.main(["--only", *CASES, "--runs", str(runs), "-j", "1", "--out", str(self.out)])
+
+    def test_each_card_is_saved_when_its_session_returns(self):
+        driver = FakeDriver(out=self.out)
+        self.run_main(driver)
+        self.assertEqual(driver.seen_on_disk, [[], ["card-s06-bed-run1.json"]])
+
+    def test_a_rerun_skips_saved_cards_and_reports_them_all(self):
+        self.run_main(FakeDriver())
+        again = FakeDriver()
+        self.run_main(again)
+        self.assertEqual(again.started, [])
+        report = (self.out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| card-s06-bed | 1 |", report)
+        self.assertIn("| card-s12-dead-code | 1 |", report)
+
+    def test_a_crashed_session_is_reported_and_run_again(self):
+        self.run_main(FakeDriver(fail={"s12-dead-code"}))
+        self.assertIn("card-s12-dead-code run 1 error", (self.out / "report.md").read_text(encoding="utf-8"))
+        again = FakeDriver()
+        self.run_main(again)
+        self.assertEqual(len(again.started), 1)
+        self.assertIn("dead code", again.started[0])
+
+    def test_a_stop_file_starts_no_new_session_and_a_rerun_finishes_the_set(self):
+        (self.out / "STOP").write_text("", encoding="utf-8")
+        stopped = FakeDriver()
+        self.assertEqual(self.run_main(stopped), 1)
+        self.assertEqual(stopped.started, [])
+        self.assertIn("2 cards not run", (self.out / "report.md").read_text(encoding="utf-8"))
+        (self.out / "STOP").unlink()
+        again = FakeDriver()
+        self.run_main(again)
+        self.assertEqual(len(again.started), 2)
+
+    def test_the_runner_records_its_own_process_id(self):
+        self.run_main(FakeDriver())
+        self.assertEqual((self.out / "runner.pid").read_text(encoding="utf-8").strip(), str(os.getpid()))
+
+    def test_more_runs_later_adds_only_the_new_runs(self):
+        self.run_main(FakeDriver())
+        again = FakeDriver()
+        self.run_main(again, runs=2)
+        self.assertEqual(len(again.started), 2)
+        self.assertIn("| card-s06-bed | 2 |", (self.out / "report.md").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

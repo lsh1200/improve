@@ -18,6 +18,7 @@ the sandbox copy still matches the repo.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -53,7 +54,10 @@ class Options:
     timeout_s: int = DEFAULT_TIMEOUT_S
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     lean: bool = True       # False: the full configuration, for numbers that must describe real use
+    plugin_dirs: list = field(default_factory=list)   # e.g. pstack's folder; user plugins are off otherwise
     transcript: object = None  # a file path or a callable taking the text: each turn's raw stream-json output
+    tools: list = None      # the only built-in tools the session has (lean only); None: those in LEAN_ARGS
+    persist: bool = True    # False: no session file is kept (a session that is never resumed)
 
 
 @dataclass
@@ -180,7 +184,11 @@ def command(options, resume=None):
            "--permission-mode", "acceptEdits",
            "--allowedTools", *options.allowed_tools]
     if options.lean:
-        cmd += LEAN_ARGS
+        cmd += LEAN_ARGS[:-1] + [",".join(options.tools)] if options.tools else LEAN_ARGS
+    if not options.persist:
+        cmd += ["--no-session-persistence"]
+    for d in options.plugin_dirs:
+        cmd += ["--plugin-dir", str(d)]
     return cmd + ["--resume", resume] if resume else cmd
 
 
@@ -222,6 +230,21 @@ def reply(previous, message):
     return _run(message, previous.sandbox, previous.options, resume=previous.session_id)
 
 
-def remove_sandbox(sandbox):
-    """Delete a sandbox made by new_sandbox."""
+def project_folder(sandbox, home=None):
+    """The folder Claude Code keeps for a project under ~/.claude/projects: the project's real path with every
+    character other than a letter or digit turned into '-'."""
+    name = re.sub(r"[^A-Za-z0-9]", "-", str(Path(sandbox).resolve()))
+    return Path(home or Path.home()) / ".claude" / "projects" / name
+
+
+def remove_sandbox(sandbox, home=None):
+    """Delete a sandbox made by new_sandbox, and the project folder Claude Code made for it when that holds only
+    empty folders (Claude Code makes an empty memory/ even without a kept session); anything with a file stays."""
+    project = project_folder(sandbox, home)
     shutil.rmtree(sandbox, ignore_errors=True)
+    if project.is_dir():
+        for folder in sorted((p for p in project.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)) + [project]:
+            try:
+                folder.rmdir()  # only an empty folder goes
+            except OSError:
+                pass
