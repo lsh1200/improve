@@ -52,7 +52,7 @@ For an already strong prompt, the header reads `/improve · Just do it (4) · al
 
 ## Picking the skill
 
-improve's data folder is `$IMPROVE_DATA_DIR` when that variable is set, else `~/.claude/improve-data/`; print the variable to find out with exactly `echo "$IMPROVE_DATA_DIR"` (in PowerShell `$env:IMPROVE_DATA_DIR`) as a command of its own, with nothing chained before or after it, because a combined command needs an approval the user may not be there to give. The user's inventory is `inventory.md` in that folder, one entry per line:
+improve's data folder is `$IMPROVE_DATA_DIR` when that variable is set, else `~/.claude/improve-data/`. Find out first by running exactly `echo "$IMPROVE_DATA_DIR"` (in PowerShell `$env:IMPROVE_DATA_DIR`) as a command of its own, since a longer command may be refused; touch `~/.claude/improve-data/` only when it prints nothing. The user's inventory is `inventory.md` in that folder, one entry per line:
 
 ```
 - <kind of task> → <skill> · saved path: <the skill's folder> · fallback: <line>
@@ -128,7 +128,7 @@ Give one line per criterion in the run's Done means; for a `3` run, one line per
 1. Find the skills: with a folder given, its `<folder>/*/SKILL.md` files; without one, this session's skill list. Read only each skill's name and description (the frontmatter), and search no other folder.
 2. Keep the skills the user's words ask for; the others go on the Left out line.
 3. Draft one entry per kept skill in the format above: the kind of task from the user's words and the description, the skill's folder as an absolute path, and a fallback line only when the description gives the steps.
-4. Flag a clash under an entry when a saved entry or another drafted entry covers the same kind of task, so that one request would fit both; two skills for related but different tasks don't clash. Saving replaces the clashing saved entry; between two drafted entries the earlier one is kept. Flag a built-in override when the kind of task is what a shape's skill in `references/shapes.md` does, since the entry will then win.
+4. Flag a clash under an entry when a saved entry or another drafted entry covers the same kind of task, so that one request would fit both; two skills for related but different tasks don't clash. Saving replaces the clashing saved entry; between two drafted entries the earlier one is kept. Read `references/shapes.md` and flag a built-in override when a request for the entry's kind of task would get a shape whose built-in skill is named there, since the entry will then win over it.
 5. Show this card and end your turn:
 
 ```
@@ -144,7 +144,7 @@ Left out: <skills read but not asked for, or none>
 Reply: 1 Save all · 3 Edit · 4 Cancel · or a number and your change
 ```
 
-Show a Clash or Overrides built-in line only when it applies. Replies: `1` appends the entries to `inventory.md` (creating the folder and file if needed), removes the entries they replace, and replies `Saved <number> entries to <file path>.`; `1 <change>` saves with the change applied; `3` replies `Send the entries as you want them, one per line.` and shows the next message's lines on a new add card; `4` replies `Cancelled. Nothing saved.`; other text revises the card.
+Leave out a Clash or Overrides built-in line that would say none. Replies: `1` appends the entries to `inventory.md` (creating the folder and file if needed), removes the entries they replace, and replies `Saved <number> entries to <file path>.`; `1 <change>` saves with the change applied; `3` replies `Send the entries as you want them, one per line.` and shows the next message's lines on a new add card; `4` replies `Cancelled. Nothing saved.`; other text revises the card.
 
 **list:** reply with this, and change nothing:
 
@@ -173,12 +173,13 @@ Reply: 1 Remove · 4 Cancel
 
 `1` deletes exactly that line and replies `Removed: <the line>`; `4` replies `Cancelled. Nothing changed.` When no saved entry fits, say so and show the list's Your inventory section instead. Built-in entries can't be removed; a user's entry for that kind of task overrides one.
 
-**test <prompt>:** do steps 2 to 4 of the one pass for the prompt, run nothing, write nothing, and reply with:
+**test <prompt>:** do steps 2 to 4 of the one pass for the prompt, run nothing, write nothing, and reply with this instead of a card (its header starts `/improve !inv test ·`):
 
 ```
 /improve !inv test · <shape name> (<number>) · runner-up: <shape name (number), or none> · Skill: <skill> (<source>)
 
-Why: <why this shape>. Skill: <which step of Picking the skill chose it, and each entry skipped and why>.
+Why: <why this shape>.
+Skill: <which step of Picking the skill chose it, and each entry skipped and why>.
 
 Nothing ran.
 ```

@@ -103,9 +103,9 @@ class Learning:
 # ticket 20's inventory sessions) and, in reply turns, logging the run. No wildcard, so no other command matches;
 # with --permission-prompts none anything unmatched is denied. Reads and writes of the user's real improve data and
 # skills are denied outright.
-ECHO_RULES = ['Bash(echo "$IMPROVE_DATA_DIR")', "Bash(echo $IMPROVE_DATA_DIR)"]
-CARD_TOOLS = ["Read", "Glob", "Grep", "Skill"]
-REPLY_TOOLS = CARD_TOOLS + ["Edit", "Write"]
+ECHO_RULES = li.ECHO_RULES          # the same rules as ticket 20's inventory sessions
+CARD_TOOLS = li.CARD_TOOLS
+REPLY_TOOLS = li.WRITE_TOOLS_ALLOWED
 
 
 def log_rules(sandbox):
@@ -119,12 +119,6 @@ def log_rules(sandbox):
             for d in datas]
 
 
-def private_rules(home=None):
-    home = Path(home or Path.home()).resolve()
-    return [f"{tool}(/{home}/.claude/{folder}/**)" for tool in ("Read", "Edit", "Write")
-            for folder in ("improve-data", "skills")]
-
-
 def session_options(options, sandbox, reply_turn):
     """The Options for a card turn (read only, plus printing the data folder) or a reply turn (also Edit and Write
     inside the sandbox, and logging the run). Drivers without these fields keep their own options."""
@@ -134,7 +128,7 @@ def session_options(options, sandbox, reply_turn):
     tools = REPLY_TOOLS if reply_turn else CARD_TOOLS
     allowed = tools + ECHO_RULES + (log_rules(sandbox) if reply_turn else [])
     return dataclasses.replace(options, tools=tools + ["Bash"], allowed_tools=allowed,
-                               denied_tools=private_rules(), persist=True)
+                               denied_tools=li.guard_rules(), persist=True)
 
 
 PRIVATE = re.compile(r"(~|\$HOME|\$\{HOME\}|" + re.escape(str(Path.home())) + r")/\.claude/(improve-data|skills)\b")
