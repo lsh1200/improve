@@ -183,6 +183,23 @@ class OutsideHome(unittest.TestCase):
                     oc.new_sandbox({}, parent=alias / "inner")
         self.assertEqual(list(home.iterdir()), [])
 
+    def test_a_symlink_followed_by_dotdot_reaches_home(self):
+        # <outside>/link -> <home>/sub, so <outside>/link/../p is <home>/p; collapsing `..` in the text first
+        # gives <outside>/p, outside the home.
+        home = self.fake_home()
+        (home / "sub").mkdir()
+        outside = Path(tempfile.mkdtemp(prefix="oc-out-")).resolve()
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / "link").symlink_to(home / "sub")
+        sneaky = Path(str(outside / "link") + "/../p")
+        with mock.patch.object(oc.Path, "home", return_value=home):
+            self.assertTrue(oc.under_home(sneaky))
+            self.assertTrue(oc.under_home(str(outside / "link") + "/../p/deeper/not-yet"))
+            self.assertFalse(oc.under_home(outside / "p"))
+            with self.assertRaises(RuntimeError):
+                oc.new_sandbox({}, parent=sneaky)
+        self.assertFalse((home / "p").exists())
+
     @unittest.skipUnless(sys.platform == "darwin", "firmlinks are macOS only")
     def test_the_data_volume_spelling_of_home_counts_as_home(self):
         self.assertTrue(oc.under_home("/System/Volumes/Data" + str(Path.home().resolve()) + "/sbx"))

@@ -55,7 +55,8 @@ print(f"{took:.4f} {ok}")
 
 def copy_tree(src, dst, skip=("__pycache__",)):
     """Copy the folder `src` to `dst` without following any symlink: links (and the folder itself, if it is one)
-    are left out and returned as [{"path", "target"}]. Names in `skip` are left out silently."""
+    and hard-linked files are left out and returned as [{"path", "target"}]. Names in `skip` are left out
+    silently. Files are copied as bytes; nothing in `src` is opened as code."""
     src, dst = Path(src), Path(dst)
     links = []
     if src.is_symlink():
@@ -73,6 +74,9 @@ def copy_tree(src, dst, skip=("__pycache__",)):
             links += [{"path": (rel / l["path"]).as_posix(), "target": l["target"]}
                       for l in copy_tree(entry.path, dst / entry.name, skip)]
         elif entry.is_file(follow_symlinks=False):
+            if entry.stat(follow_symlinks=False).st_nlink > 1:  # a hard link may share a file outside the project
+                links.append({"path": rel.as_posix(), "target": "(hard link)"})
+                continue
             shutil.copy2(entry.path, dst / entry.name, follow_symlinks=False)
     return links
 

@@ -67,23 +67,36 @@ def permissions(allow_dirs=()):
                            "bash": shell, "shell": shell}}
 
 
-def seatbelt_profile(exe=None, home=None, allow_read=()):
-    """macOS sandbox profile for a process and every command it runs: no reading or writing under the user's
-    home, except reading the folder that holds `exe` and the folders in `allow_read` when they live there."""
-    home = Path(home or Path.home()).resolve()
-    rules = ["(version 1)", "(allow default)", f'(deny file-read* file-write* (subpath "{home}"))']
-    opened = ([Path(exe).resolve().parent] if exe else []) + [Path(d).resolve() for d in allow_read]
+def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None):
+    """macOS sandbox profiles (SBPL; a later rule wins over an earlier one).
+
+    Session profile (`writable` None), for opencode and every command it runs: everything is allowed except
+    reading or writing under the user's home; the folder holding `exe` and the folders in `allow_read` may still
+    be read when they live there. The model needs the network to reach its provider and may write anywhere else.
+
+    Collection profile (`writable` a folder), for the checks that copy and run what a session wrote: as above, and
+    also no network at all and no writes anywhere except inside `writable` (plus /dev/null and the process's own
+    descriptors), so the run's code cannot change the reference data, the checker or the run's own sandbox."""
+    home = real_path(home or Path.home())
+    rules = ["(version 1)", "(allow default)"]
+    if writable is not None:
+        rules += ["(deny network*)", "(deny file-write*)",
+                  f'(allow file-write* (subpath "{real_path(writable)}"))',
+                  '(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))']
+    rules.append(f'(deny file-read* file-write* (subpath "{home}"))')
+    opened = ([real_path(exe).parent] if exe else []) + [real_path(d) for d in allow_read]
     for folder in opened:
         if folder == home or home in folder.parents:
             rules.append(f'(allow file-read* (subpath "{folder}"))')
     return "".join(rules)
 
 
-def confine(argv, allow_read=()):
-    """`argv` run inside Seatbelt with the user's home closed on macOS; as is elsewhere. The session and every
-    check that later runs what the session wrote go through this."""
+def confine(argv, allow_read=(), writable=None):
+    """`argv` run inside Seatbelt on macOS (as is elsewhere): the session profile, or with `writable` the stricter
+    collection profile (see seatbelt_profile)."""
     if sys.platform == "darwin":
-        return ["/usr/bin/sandbox-exec", "-p", seatbelt_profile(argv[0], allow_read=allow_read)] + list(argv)
+        profile = seatbelt_profile(argv[0], allow_read=allow_read, writable=writable)
+        return ["/usr/bin/sandbox-exec", "-p", profile] + list(argv)
     return list(argv)
 
 
@@ -97,19 +110,26 @@ def _identity(path):
     return st.st_dev, st.st_ino
 
 
+def real_path(path):
+    """The path the filesystem reaches: symlinks resolved component by component before any `..` is applied
+    (os.path.abspath would apply `..` to the text first and land somewhere else). Components that do not exist
+    yet are kept as written below their nearest existing ancestor."""
+    return Path(os.path.realpath(os.path.join(os.getcwd(), os.fspath(path))))
+
+
 def under_home(path, home=None):
-    """True when `path` (existing or not) lies in the user's home, whatever spelling reaches it: a symlink, a
-    different letter case on a case-insensitive disk, or a firmlink such as /System/Volumes/Data/Users/<name>.
-    Each existing folder on the way, as written and resolved, is compared with the home folder by file identity."""
-    home_id = _identity(home or Path.home())
-    written = Path(os.path.abspath(path))
-    for chain in (written, written.resolve()):
-        for folder in (chain, *chain.parents):
-            try:
-                if _identity(folder) == home_id:
-                    return True
-            except OSError:  # not created yet, or not reachable: its parents decide
-                continue
+    """True when `path` (existing or not) lies in the user's home, whatever spelling reaches it: a symlink (also one
+    followed by `..`), a different letter case on a case-insensitive disk, or a firmlink such as
+    /System/Volumes/Data/Users/<name>. Decided on the real path only: it and each existing ancestor are compared
+    with the real home folder by file identity."""
+    home_id = _identity(real_path(home or Path.home()))
+    real = real_path(path)
+    for folder in (real, *real.parents):
+        try:
+            if _identity(folder) == home_id:
+                return True
+        except OSError:  # not created yet: its parents decide
+            continue
     return False
 
 

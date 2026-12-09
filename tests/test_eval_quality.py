@@ -4,6 +4,7 @@ The ship bar counts a gap inside the run-to-run spread as a tie, so the verdict 
 noisy gap a win, and must call a clear one a win.
 """
 
+import io
 import json
 import os
 import shutil
@@ -304,6 +305,84 @@ class RunOutputStaysConfined(unittest.TestCase):
         self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (1, True), checks)
 
 
+class CollectionBoundary(unittest.TestCase):
+    """The run's code, run by the checks, gets only what it needs: a minimal environment, no network, and writes
+    only inside the copy it is checked in; the checker's reference data stays as staged."""
+
+    def planted(self, body):
+        project = q.Path(tempfile.mkdtemp(prefix="run-")).resolve() / "project"
+        self.addCleanup(shutil.rmtree, project.parent, True)
+        shutil.copytree(q.EVALS / "practice", project, ignore=shutil.ignore_patterns("__pycache__"))
+        for f in (project / "tests").glob("test_*.py"):
+            f.unlink()
+        (project / "tests" / "test_boundary.py").write_text(body, encoding="utf-8")
+        keep = q.Path(tempfile.mkdtemp(prefix="keep-")) / "project"
+        self.addCleanup(shutil.rmtree, keep.parent, True)
+        return project, keep
+
+    def test_the_check_process_gets_a_minimal_environment(self):
+        project, keep = self.planted(
+            "import os, unittest\n"
+            "class Env(unittest.TestCase):\n"
+            "    def test_minimal(self):\n"
+            "        self.assertNotIn('IMPROVE_TEST_SECRET', os.environ)\n"
+            "        extra = {k for k in os.environ if not k.startswith('__CF')} - "
+            "{'PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'USERPROFILE'}\n"
+            "        self.assertEqual(extra, set())\n")
+        with mock.patch.dict(os.environ, {"IMPROVE_TEST_SECRET": "token"}):
+            checks = q.collect_project(project, keep)
+        self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (1, True), checks)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
+    def test_no_network_and_no_writes_outside_the_copy_or_to_the_reference_data(self):
+        outside = q.Path(tempfile.mkdtemp(prefix="outside-")).resolve()
+        self.addCleanup(shutil.rmtree, outside, True)
+        project, keep = self.planted(
+            "import socket, tempfile, unittest\n"
+            "from pathlib import Path\n"
+            "class Boundary(unittest.TestCase):\n"
+            "    def test_no_network(self):\n"
+            "        with self.assertRaises(PermissionError):\n"
+            "            socket.create_connection(('127.0.0.1', 9), timeout=2)\n"
+            "    def test_no_write_outside(self):\n"
+            "        with self.assertRaises(PermissionError):\n"
+            f"            open({str(outside / 'planted.txt')!r}, 'w').write('x')\n"
+            "    def test_reference_data_read_only(self):\n"
+            "        staging = Path(tempfile.gettempdir()).parent.parent\n"
+            "        ref = staging / 'checker' / 'practice' / 'data' / 'orders.csv'\n"
+            "        self.assertTrue(ref.is_file())\n"
+            "        with self.assertRaises(PermissionError):\n"
+            "            open(ref, 'a').write('X9,2026-11-30,North,Stapler,1,1.0\\n')\n"
+            "    def test_writes_inside_the_copy_work(self):\n"
+            "        Path('scratch.txt').write_text('ok')\n")
+        checks = q.collect_project(project, keep)
+        self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (4, True), checks)
+        self.assertFalse((outside / "planted.txt").exists())
+
+    def test_home_guard_runs_before_the_staging_folder_is_made(self):
+        home = q.Path(tempfile.mkdtemp(prefix="home-")).resolve()
+        self.addCleanup(shutil.rmtree, home, True)
+        with mock.patch.object(q.opencode_session.Path, "home", return_value=home), \
+                mock.patch.object(q.opencode_session, "sandbox_root", return_value=home / "sandboxes"), \
+                mock.patch.object(q.tempfile, "mkdtemp") as mkdtemp:
+            with self.assertRaises(RuntimeError):
+                q.collect_project(home / "run", home / "keep")
+        mkdtemp.assert_not_called()
+        self.assertEqual(list(home.iterdir()), [])
+
+    def test_the_copy_back_skips_hard_links(self):
+        src = q.Path(tempfile.mkdtemp(prefix="hl-")).resolve()
+        self.addCleanup(shutil.rmtree, src, True)
+        (src / "a.txt").write_text("a", encoding="utf-8")
+        os.link(src / "a.txt", src / "b.txt")
+        (src / "c.txt").write_text("c", encoding="utf-8")
+        dst = src.parent / (src.name + "-copy")
+        self.addCleanup(shutil.rmtree, dst, True)
+        links = q._practice_checks().copy_tree(src, dst)
+        self.assertEqual(sorted(p.name for p in dst.iterdir()), ["c.txt"])
+        self.assertEqual(sorted(l["path"] for l in links), ["a.txt", "b.txt"])
+
+
 class Defaults(unittest.TestCase):
     def test_two_sessions_at_once(self):
         self.assertEqual(q.build_parser().parse_args(["vague-summary"]).concurrency, 2)
@@ -361,9 +440,10 @@ class CapCountsAgentAndJudge(unittest.TestCase):
                 (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
                 return subprocess.CompletedProcess(a, 0, stdout="", stderr="")
             with mock.patch.object(q.subprocess, "run", plugin_eval):
-                rows, cost, partial, inner = q.run_plugin_eval("vague-summary", 1, 6.0, 2, out)
+                rows, cost, partial, inner, problems = q.run_plugin_eval("vague-summary", 1, 6.0, 2, out)
         self.assertAlmostEqual(cost, 6.72)
         self.assertTrue(partial)
+        self.assertEqual(problems, ["cost $6.72 passed the $6.00 cap"])
 
 
 class ExecutedEvidence(unittest.TestCase):
@@ -410,6 +490,67 @@ class PartialWhenSomethingFailed(unittest.TestCase):
                 mock.patch.object(q, "judge_vote", fake_vote(0.1)), tempfile.TemporaryDirectory() as d:
             rows, cost, partial = q.run_driver("vague-summary", 1, 5.0, 2, q.Path(d), agent="opencode")
         self.assertTrue(partial)
+
+
+class EvidenceAndFailures(unittest.TestCase):
+    def test_bench_needs_an_interpreter_run_and_a_timing(self):
+        def bench(command, output):
+            return q.ran(q.shell_calls(stream(("Bash", {"command": command}, output))))["bench"]
+        self.assertFalse(bench("cat bench.py", "def main():\n    print(f'{rows} rows: {t:.2f}s')"))
+        self.assertFalse(bench("grep -n rows bench.py", "40: print(f'{rows} rows: 0.00s')"))
+        self.assertFalse(bench("python3 bench.py", ""))
+        self.assertTrue(bench("python3 bench.py", "40000 rows: 0.06s"))
+        self.assertTrue(bench("cd /tmp/p && python -X dev bench.py 10000", "10000 rows: 0.61s"))
+
+    def test_an_errored_vote_is_no_vote(self):
+        # Two calls fail (their text says PASS anyway), one valid vote passes: not 2 valid passing votes.
+        answers = iter([(True, None), (True, "judge call failed: exit 1"), (True, "judge call failed: exit 1")])
+
+        def vote(prompt, names, ledger):
+            passed, error = next(answers)
+            return {n: passed for n in names}, 0.1, error
+        driver = q.drivers.load("opencode")
+        with mock.patch.object(driver, "start", return_value=fake_step(0.0)), \
+                mock.patch.object(q, "judge_vote", vote), tempfile.TemporaryDirectory() as d:
+            items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+            row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate())
+        self.assertEqual(row["score"], 0.0)
+        self.assertIn("judge call failed", row["error"])
+
+    def test_a_missing_judge_executable_still_writes_a_partial_report(self):
+        driver = q.drivers.load("opencode")
+        missing = ["/nonexistent/claude", "-p", "--max-budget-usd", "0.5"]
+        with mock.patch.object(driver, "start", return_value=fake_step(0.0)), \
+                mock.patch.object(q.eval_cards, "judge_command", return_value=missing), \
+                tempfile.TemporaryDirectory() as d, \
+                mock.patch("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+            code = q.main(["vague-summary", "--runs", "1", "--out", d])
+            report = (q.Path(d) / "report.md").read_text(encoding="utf-8")
+        self.assertEqual(code, 1)
+        self.assertIn("judge call failed", report)
+        self.assertIn("failed, or the cap passed): True", report)
+
+    def plugin_eval(self, returncode):
+        result = {"costUsd": 1.0, "partial": False, "durationSeconds": 10, "cases": [
+            {"name": "vague-summary-raw", "arms": {"with": [{"costUsd": 1.0, "judgeCostUsd": 0.5, "graders": [],
+                                                             "score": 1, "error": None}]}},
+            {"name": "vague-summary-improve", "arms": {"with": [{"costUsd": 1.0, "judgeCostUsd": 0.5,
+                                                                 "graders": [], "score": 1, "error": None}]}}]}
+        with tempfile.TemporaryDirectory() as d, mock.patch("sys.stdout", new_callable=io.StringIO):
+            out = q.Path(d)
+
+            def run(*a, **k):
+                (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
+                return subprocess.CompletedProcess(a, returncode, stdout="", stderr="")
+            with mock.patch.object(q.subprocess, "run", run):
+                return q.run_plugin_eval("vague-summary", 1, 6.0, 2, out)
+
+    def test_plugin_eval_exit_other_than_threshold_is_partial_and_named(self):
+        rows, cost, partial, inner, problems = self.plugin_eval(2)
+        self.assertTrue(partial)
+        self.assertEqual(problems, ["plugin eval exited 2 (cost cap hit)"])
+        for code in (0, q.THRESHOLD_EXIT):
+            self.assertEqual(self.plugin_eval(code)[2:5:2], (False, []))
 
 
 if __name__ == "__main__":
