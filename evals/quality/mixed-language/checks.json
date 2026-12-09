@@ -1,0 +1,15 @@
+{
+  "counts-and-averages": [
+    "counts_ok",
+    "averages_ok"
+  ],
+  "cause-fixed": [
+    "bug_fixed"
+  ],
+  "old-lines-kept": [
+    "existing_lines_unchanged"
+  ],
+  "shown-from-run": [
+    "tests_ok"
+  ]
+}
