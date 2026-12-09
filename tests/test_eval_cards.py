@@ -32,9 +32,21 @@ class JudgeVerdict(unittest.TestCase):
     def test_unclear_answer_fails(self):
         self.assertFalse(ec.parse_verdict("It mostly passes, I think."))
 
-    def test_majority_of_votes(self):
-        self.assertTrue(ec.majority([True, False, True]))
-        self.assertFalse(ec.majority([True, False, False]))
+    def test_one_call_grades_every_item(self):
+        # Token budget: one judge call per card, not one per item and vote.
+        answer = "checkable-done: PASS - names a test\nnames-files: FAIL - no paths\n"
+        self.assertEqual(ec.parse_items(answer, ["checkable-done", "names-files"]),
+                         {"checkable-done": True, "names-files": False})
+
+    def test_an_item_the_judge_skipped_fails(self):
+        self.assertEqual(ec.parse_items("checkable-done: PASS", ["checkable-done", "names-files"]),
+                         {"checkable-done": True, "names-files": False})
+
+    def test_judge_call_is_tool_free_with_its_own_short_system_prompt(self):
+        cmd = ec.judge_command()
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+        self.assertIn("--system-prompt", cmd)
+        self.assertIn("--strict-mcp-config", cmd)
 
 
 def result(case, run, expected, actual, failed_rules=(), judge=None):

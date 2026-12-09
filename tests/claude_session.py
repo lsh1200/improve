@@ -38,6 +38,13 @@ DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep",
                          "PowerShell(python *)", "PowerShell(git *)"]
 
 
+# Lean session flags (measured in C:/tmp/improve-v1/notes/loading-the-skill-under-test.md): per-machine text
+# moves out of the system prompt so fresh sessions share a cached prefix, no MCP servers, and only the built-in
+# tools a card or a practice run uses.
+LEAN_ARGS = ["--exclude-dynamic-system-prompt-sections", "--strict-mcp-config",
+             "--tools", "Read,Edit,Write,Glob,Grep,Bash,PowerShell,Skill"]
+
+
 @dataclass
 class Options:
     model: str = DEFAULT_MODEL
@@ -45,6 +52,7 @@ class Options:
     max_budget_usd: float = DEFAULT_BUDGET_USD
     timeout_s: int = DEFAULT_TIMEOUT_S
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
+    lean: bool = True       # False: the full configuration, for numbers that must describe real use
 
 
 @dataclass
@@ -170,6 +178,8 @@ def command(options, resume=None):
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
            "--allowedTools", *options.allowed_tools]
+    if options.lean:
+        cmd += LEAN_ARGS
     return cmd + ["--resume", resume] if resume else cmd
 
 

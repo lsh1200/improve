@@ -5,7 +5,7 @@ Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--ag
 CASES_DIR (default evals/cards) holds one folder per case (C:/tmp/improve-v1/notes/eval-case-format.md).
 For each case and run: a fresh sandbox with the practice project and this repo's skill, the case's
 `/improve ...` message through the driver, the card through tests/check_card.py with the case's
-expect.json, and each judge item (graders/*.md of type llm) put to Opus, passing on 2 of 3 votes.
+expect.json, and the judge items (graders/*.md of type llm) put to Opus in one tool-free call per card.
 
 Prints an accuracy table (case x run: expected shape against the card's, the checker's failed rules,
 the judge items) with totals, the cost and the time, and writes it to --out. Exits 1 if any card fails.
@@ -31,7 +31,6 @@ import eval_cases
 
 REPO = Path(__file__).resolve().parent.parent
 JUDGE_MODEL = "claude-opus-5-5"
-JUDGE_VOTES = 3
 
 HEADER_SHAPE = re.compile(r"^/improve · [^·\n]*?\((\d{1,2})\)", re.MULTILINE)
 
@@ -52,51 +51,50 @@ def parse_verdict(text):
     return bool(first) and first[0].strip(".:*-").upper() == "PASS"
 
 
-def majority(votes):
-    return sum(votes) * 2 > len(votes)
+def parse_items(answer, names):
+    """{item: passed} from lines `<item>: PASS|FAIL - why`; an item the judge left out fails."""
+    verdicts = {name: False for name in names}
+    for line in (answer or "").splitlines():
+        name, _, rest = line.strip().strip("*-` ").partition(":")
+        if name.strip() in verdicts:
+            verdicts[name.strip()] = parse_verdict(rest)
+    return verdicts
 
 
-JUDGE_PROMPT = """You are grading one review card produced by a prompt-rewriting tool, against one checklist item.
+JUDGE_SYSTEM = "You grade review cards against checklist items. Reply only in the format asked for."
 
-Checklist item:
-{criteria}
+JUDGE_PROMPT = """Grade this review card, produced by a prompt-rewriting tool, against each checklist item.
+
+{items}
 
 The card:
 <card>
 {card}
 </card>
 
-Answer with PASS or FAIL as the first word, then one sentence saying why."""
+Answer with one line per item, in this order and nothing else: `<item name>: PASS - <why, one sentence>` or
+`<item name>: FAIL - <why, one sentence>`."""
 
 
-def judge_vote(criteria, card):
-    """One Opus vote, in an empty folder with no tools, skills or user settings. Returns (passed, cost).
-    The prompt goes on stdin (see claude_session.command: cmd.exe cuts a multi-line argument)."""
+def judge_command():
+    """A tool-free call with its own short system prompt: no Claude Code base context, tools, MCP or skills."""
+    return [shutil.which("claude") or "claude", "-p", "--model", JUDGE_MODEL, "--system-prompt", JUDGE_SYSTEM,
+            "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
+            "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "0.5"]
+
+
+def judge(items, card):
+    """{item: passed} for every judge item of a card, from one call, and its cost. The prompt goes on stdin
+    (see claude_session.command: cmd.exe cuts a multi-line argument). No answer fails every item."""
+    listed = "\n\n".join(f"Item `{name}`:\n{criteria}" for name, criteria in items.items())
     with tempfile.TemporaryDirectory(prefix="improve-judge-") as d:
         try:
-            proc = subprocess.run(
-                [shutil.which("claude") or "claude", "-p",
-                 "--model", JUDGE_MODEL, "--tools", "", "--setting-sources", "project", "--disable-slash-commands",
-                 "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "0.5"],
-                cwd=d, input=JUDGE_PROMPT.format(criteria=criteria, card=card), capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=300)
-        except subprocess.TimeoutExpired:  # a vote that never came back counts as a FAIL, like an unclear one
-            return False, 0.0
-    try:
-        out = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return False, 0.0
-    return parse_verdict(out.get("result", "")), out.get("total_cost_usd", 0.0)
-
-
-def judge(items, card, votes=JUDGE_VOTES):
-    """{item: passed} with each item decided by a majority of votes, and the judge cost."""
-    verdicts, cost = {}, 0.0
-    for name, criteria in items.items():
-        results = [judge_vote(criteria, card) for _ in range(votes)]
-        verdicts[name] = majority([ok for ok, _ in results])
-        cost += sum(c for _, c in results)
-    return verdicts, cost
+            proc = subprocess.run(judge_command(), cwd=d, input=JUDGE_PROMPT.format(items=listed, card=card),
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+            out = json.loads(proc.stdout)
+        except (subprocess.TimeoutExpired, json.JSONDecodeError):
+            return {name: False for name in items}, 0.0
+    return parse_items(out.get("result", ""), list(items)), out.get("total_cost_usd", 0.0)
 
 
 @dataclass
@@ -183,7 +181,7 @@ def main(argv=None):
     cases = [eval_cases.load_card(p) for p in folders]
     practice = eval_cases.practice_files()
     opts = driver.Options()
-    print(f"{args.agent} · model {opts.model} · effort {opts.effort} · judge {JUDGE_MODEL} ({JUDGE_VOTES} votes) · "
+    print(f"{args.agent} · model {opts.model} · effort {opts.effort} · judge {JUDGE_MODEL} (one call per card) · "
           f"{len(cases)} cases x {args.runs} runs", flush=True)
     began = time.monotonic()
     jobs = [(c, run) for c in cases for run in range(1, args.runs + 1)]

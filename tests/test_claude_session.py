@@ -63,6 +63,16 @@ class Command(unittest.TestCase):
         self.assertNotIn("/improve", " ".join(cmd))
         self.assertIn("--resume", cs.command(cs.Options(), resume="s-1"))
 
+    def test_lean_by_default_and_real_settings_on_request(self):
+        # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the
+        # ship check use the full configuration, because their numbers must describe real use.
+        lean = cs.command(cs.Options())
+        for flag in cs.LEAN_ARGS:
+            self.assertIn(flag, lean)
+        full = cs.command(cs.Options(lean=False))
+        for flag in cs.LEAN_ARGS:
+            self.assertNotIn(flag, full)
+
 
 class Sandbox(unittest.TestCase):
     def setUp(self):

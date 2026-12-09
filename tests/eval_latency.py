@@ -5,7 +5,8 @@ Usage: python tests/eval_latency.py [--runs 10] [--case add-top-option] [-j 1] [
 Runs one card case's message N times, each in a fresh Claude Code session and a fresh copy of the
 practice project, through tests/claude_session.py, and reports the median and the worst of the wall
 time and of the tokens, split as far as Claude Code's JSON output allows. Runs go one at a time by
-default so they don't slow each other down.
+default so they don't slow each other down. Unlike every other test session, these use the driver's full
+configuration (Options(lean=False)): the number must describe what Henry waits for.
 """
 
 import argparse
@@ -51,7 +52,7 @@ What the numbers include
   between requests. The JSON gives no per-tool timing, so skill loading and look-ups are counted (calls),
   not timed apart: "skill reads" are calls that read the skill's own files (with Read or a shell `cat`),
   "look-ups" every other tool call. "Shell calls" are the Bash or PowerShell ones: on this machine each one
-  takes 15-35 s to start, against about 1 s for a Read, so they explain most of a slow card's tool time.
+  took 4 to 35 s (varying by run) against about 1 s for a Read, so they explain most of a slow card's tool time.
 - Tokens = input + output + cache read + cache write over every request of the turn. Most of it is the system
   prompt and the expanded skill re-read from cache on each request, so tokens grow with the number of requests
   (turns), not with the card's length. The skill's own text arrives inside the first request; the JSON can't
@@ -64,7 +65,7 @@ What the numbers include
 def run_one(message, practice, i):
     sandbox = cs.new_sandbox(practice)
     try:
-        step = cs.start(message, sandbox)
+        step = cs.start(message, sandbox, cs.Options(lean=False))  # real use: full configuration
     finally:
         cs.remove_sandbox(sandbox)
     calls = classify(step.tool_calls)
@@ -75,7 +76,7 @@ def run_one(message, practice, i):
 
 
 def render(rows, message, n):
-    out = [f"Card latency · `{message[:80]}` · model {cs.DEFAULT_MODEL} · effort {cs.DEFAULT_EFFORT} · {n} runs", "",
+    out = [f"Card latency · `{message[:80]}` · model {cs.DEFAULT_MODEL} · effort {cs.DEFAULT_EFFORT} · full configuration · {n} runs", "",
            "| run | wall s | start-up s | model s | tools+other s | requests | skill reads | look-ups | shell calls | tokens | "
            "in | out | cache read | cache write | $ | card |", "|" + "---|" * 16]
     for r in rows:
