@@ -18,11 +18,13 @@ Check the rows top to bottom; the first row whose signal the prompt carries wins
 | 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
 | 9 | Unattended work | "while I'm away", "keep going", "don't wait for me" | | 6 |
 | 10 | Old code to clear out | "legacy", "old", "clean up", "dead code" | | 12 |
-| 11 | Ambitious change | "rewrite", "faster", "slow", "delete", "overhaul" | | 5 |
+| 11 | Ambitious change, or a complaint about how something performs | "rewrite", "faster", "delete", "overhaul" | | 5 |
 | 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
 | — | None of the above | | | 4 |
 
-Runner-up: the next row down whose signal the prompt also carries and whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 6's "why" when a fix wins. When it is unclear whether the user wants a change in this run, the row that looks before changing wins and the other is the runner-up.
+When two rows fit, the one matching the next action wins and the other is the runner-up; the order above already puts the next action first. When it is unclear whether the user wants a change in this run, looking comes before changing.
+
+Runner-up: the next row down whose signal the prompt also carries and whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 6's "why" when a fix wins.
 
 Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording, and its card still has shape 4's Bold.
 
@@ -35,7 +37,7 @@ Skill: use the listed skill only when it is in this session's skill list. Then t
 ### 1 · Find the words
 Adds: first list 5 to 8 terms of the field, what an expert reads first and how they judge "good"; then restate the ask in those terms, same scope.
 Bold adds: what an expert would do differently.
-Skill: `pstack:reframe`, else `domain-modeling` → "List the field's key terms and how an expert judges success, then restate my ask in them without widening it."
+Skill: `grilling` with `domain-modeling`, or `pstack:reframe` → "List the field's key terms and how an expert judges success, then restate my ask in them without widening it."
 
 ### 2 · Align first
 Adds: the card's You want line is the alignment. Gaps you can't fill from the paste or the files become questions the executor asks all at once before starting.
@@ -55,7 +57,7 @@ Skill: none, improve writes the prompt (built-in). When the work spans many file
 ### 5 · Aim high
 Adds: no minimal patch; name the target (half the code, 10× faster measured first, every past bug as a test, prove or break each assumption); compare 2 or 3 runnable approaches; after a failed attempt, try different directions or combinations, not more of the same.
 Bold adds: all the targets at once; a full redesign is allowed.
-Skill: `pstack:poteto-mode` with its Refactoring or Perf playbook, and state the target because poteto-mode defaults to the smallest change → the targets and the compare-approaches line, written out.
+Skill: `pstack:poteto-mode` with its Refactoring or Perf playbook, and state the target because poteto-mode defaults to the smallest change; `pstack:arena` to compare the approaches → the targets and the compare-approaches line, written out.
 
 ### 6 · Run while I'm away
 Adds: keep going until done; the parts as a checklist the agent updates; one change → test → log line each; revert what didn't help; work through ordinary errors; name the stops that are wanted and the routine steps that need no approval; end with a one-page plain summary.
