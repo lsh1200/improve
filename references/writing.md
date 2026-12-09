@@ -31,7 +31,7 @@ Use these words, translated into the prompt's language (the Chinese wording is g
 - Every rewrite that changes code, features, refactors and speed-ups included, before `Done means:` (leave it out for read-only work, throwaway scripts and prototypes): "Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after."
   - An urgent hotfix is labelled a stopgap, with a note on where the real fix belongs.
   - When the same fault shows up in 2 or more places, also ask for a check that makes it impossible (a lint rule, a type, or code that can't express it), with no comments explaining workarounds.
-- A guess at why something happens, from the user or from what they pasted, goes on the rewrite's last line, and nowhere else. Without such a guess there is no lead line. A claim the task is checking is the Goal, and what your own look-ups found goes in Known as a fact; neither is a lead. The line: "Possible lead, check after you've traced it yourself: …".
+- A guess at why something happens, from the user or from what they pasted (each guess someone makes in a pasted chat counts), goes on the rewrite's last line, after `Proof to show:`, and nowhere else: not in the Goal, and not confirmed or ruled out in Known, even when your look-ups point elsewhere, because the executor checks it after its own trace. Without such a guess there is no lead line. A claim the task is checking is the Goal, and what your own look-ups found goes in Known as a fact; neither is a lead. The line: "Possible lead, check after you've traced it yourself: …".
 - The Bold version of code work in shapes 4, 5 and 12 adds: "You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff." No other rewrite has it.
 
 > Before: Done means: the invoice total is right. I think the tax rounding is off.
@@ -90,7 +90,7 @@ A term is the field's name for a concept (cache, invalidation), never a label th
 ## Domain lines
 
 - Design: name a direction, or ask for 3 or 4 distinct ones, and name the specific defaults to avoid.
-- Code review: every issue with its severity, then the issues ranked.
+- Code review, including "review these files before …": Done means asks for every issue with its severity, then the issues ranked.
 - Outside research: each key claim from 2 or more sources, with a confidence.
 - Writing, including a README section or a message: the audience, length and voice; one sample sentence beats adjectives.
 
