@@ -74,6 +74,7 @@ There is no length target. Before showing the card, read the rewrite once more a
 - states what the executor does anyway: temporary files in its scratchpad, the standard library when the project has no dependencies, unrelated files and behaviour left as they are;
 - on read-only work, says a second time that nothing changes;
 - restates what the chosen skill enforces. Name a skill only to override one of its choices.
+- in Bold, copies the shape's "Bold adds" words instead of saying what they mean for this task: "aim for the best version" becomes "also make every output path honour the flag, with a test for each".
 
 When the prompt is already strong, keep its own sentences and add only the parts it lacks.
 
