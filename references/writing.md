@@ -8,11 +8,11 @@ Write the card's words and the rewrite in the prompt's main language. Keep code 
 
 The rewrite is plain sentences under five labels, each label starting a line, in this order:
 
-- `Goal:` what should be true afterwards, in one sentence.
-- `Known:` what the executor can't see by opening the files: the symptom, the repro, the failing value, links, and the real paths and names it needs. Leave out what a file shows when opened (its functions, its tests, its entries).
-- `Constraints:` the limits the executor could plausibly break, each with its scope and reason, such as output someone downstream depends on. Behaviour the change doesn't touch needs no line.
-- `Done means:` checks that pass or fail on something observable. Read-only work has them too. "It compiles", "should work" and a time limit never count.
-- `Proof to show:` which real output, value or before/after to show, in a few words, without restating the checks.
+- `Goal:` what should be true afterwards, in one sentence, in words; the commands and thresholds that test it belong to Done means.
+- `Known:` what the executor can't see by opening the files: the symptom, the repro, the failing value, links. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out what a file shows when opened (its functions, its tests, its entries), what you looked up or ran (the card's Looked up says that), and what the user didn't give; write a missing fact as where to find it ("the pre-change load_orders is in git history").
+- `Constraints:` the limits the executor could plausibly break and that no Done means check covers, each with its scope and a concrete reason, such as finance pasting the summary into a sheet. A limit that can be checked ("output unchanged", "no files changed") goes in Done means only, as the check. Behaviour the change doesn't touch needs no line.
+- `Done means:` checks that pass or fail on something observable. Read-only work has them too. "It compiles", "should work" and a time limit never count. A check says what must be true, never what to show.
+- `Proof to show:` the outputs to paste into the report (command output, before/after, the diff), named in a few words. It is the only place that says "show".
 
 Every part has at least one sentence. Say what must be true, never numbered steps for how to get there.
 
@@ -65,7 +65,8 @@ Chinese wording:
 There is no length target. Before showing the card, read the rewrite once more and delete every sentence that:
 
 - says again what another sentence says: each fact sits in Known once, each check in Done means once, and a limit that Done means already checks is not also a constraint;
-- restates the Goal as a check ("the README has the new section"), or the prompt itself, or narrates what the user did or didn't say;
+- restates the Goal as a check ("the README has the new section"), or the prompt itself, or narrates what the user did or didn't say or what you looked up;
+- lists files or names the executor finds by opening the project;
 - repeats a fixed line in other words ("run it first", "the new test must fail first", "list the rest as follow-ups");
 - states what the executor does anyway: temporary files in its scratchpad, the standard library when the project has no dependencies, unrelated files and behaviour left as they are;
 - on read-only work, says a second time that nothing changes;
@@ -87,7 +88,7 @@ Shape 1 always uses the field's terms. Any other shape uses them only when the p
 - Design: name a direction, or ask for 3 or 4 distinct ones, and name the specific defaults to avoid.
 - Code review: every issue with its severity, then the issues ranked.
 - Outside research: each key claim from 2 or more sources, with a confidence.
-- Writing: the audience, length and voice; one sample sentence beats adjectives.
+- Writing, including a README section or a message: the audience, length and voice; one sample sentence beats adjectives.
 
 ## Sources
 
