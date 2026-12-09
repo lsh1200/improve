@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,7 +68,7 @@ def permissions(allow_dirs=()):
                            "bash": shell, "shell": shell}}
 
 
-def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None):
+def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None, mark=None):
     """macOS sandbox profiles (SBPL; a later rule wins over an earlier one).
 
     Session profile (`writable` None), for opencode and every command it runs: everything is allowed except
@@ -76,7 +77,10 @@ def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None):
 
     Collection profile (`writable` a folder), for the checks that copy and run what a session wrote: as above, and
     also no network at all and no writes anywhere except inside `writable` (plus /dev/null and the process's own
-    descriptors), so the run's code cannot change the reference data, the checker or the run's own sandbox."""
+    descriptors), so the run's code cannot change the reference data, the checker or the run's own sandbox.
+
+    Both take a `mark` folder (Confinement): reading its `mark` file and writing anywhere in it are denied, which
+    lets the host find every process of the run later, however it detached."""
     home = real_path(home or Path.home())
     rules = ["(version 1)", "(allow default)"]
     if writable is not None:
@@ -84,6 +88,9 @@ def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None):
                   f'(allow file-write* (subpath "{real_path(writable)}"))',
                   '(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))']
     rules.append(f'(deny file-read* file-write* (subpath "{home}"))')
+    if mark is not None:
+        rules += [f'(deny file-write* (subpath "{real_path(mark)}"))',
+                  f'(deny file-read* (literal "{real_path(mark) / "mark"}"))']
     opened = ([real_path(exe).parent] if exe else []) + [real_path(d) for d in allow_read]
     for folder in opened:
         if folder == home or home in folder.parents:
@@ -91,13 +98,135 @@ def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None):
     return "".join(rules)
 
 
-def confine(argv, allow_read=(), writable=None):
+def confine(argv, allow_read=(), writable=None, mark=None):
     """`argv` run inside Seatbelt on macOS (as is elsewhere): the session profile, or with `writable` the stricter
     collection profile (see seatbelt_profile)."""
     if sys.platform == "darwin":
-        profile = seatbelt_profile(argv[0], allow_read=allow_read, writable=writable)
+        profile = seatbelt_profile(argv[0], allow_read=allow_read, writable=writable, mark=mark)
         return ["/usr/bin/sandbox-exec", "-p", profile] + list(argv)
     return list(argv)
+
+
+class Confinement:
+    """One confined run whose processes can all be found and killed, including any that left the process group
+    or session (setsid, double fork). The profile denies reading <folder>/mark and writing <folder>, which the
+    run cannot undo; a process belongs to the run when the kernel says it is sandboxed, may not read `mark`,
+    and may read the `control` file beside it (another app's sandbox would deny both). macOS only; elsewhere
+    only the process group is killed.
+
+        with Confinement() as c:
+            proc = c.run(argv, cwd=..., env=..., timeout=...)  # returns once nothing of the run is alive"""
+
+    def __init__(self, writable=None, allow_read=()):
+        self.writable, self.allow_read = writable, allow_read
+        base = sandbox_root()
+        refuse_home(base, "a confinement marker")
+        base.mkdir(parents=True, exist_ok=True)
+        self.folder = Path(tempfile.mkdtemp(prefix="improve-mark-", dir=base))
+        for name in ("mark", "control"):
+            (self.folder / name).write_bytes(b"")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def argv(self, argv):
+        return confine(argv, allow_read=self.allow_read, writable=self.writable, mark=self.folder)
+
+    def processes(self):
+        """pids of the run still alive (macOS); [] elsewhere."""
+        if sys.platform != "darwin":
+            return []
+        for name in ("mark", "control"):  # without both files every unsandboxed process would look marked
+            if not (self.folder / name).is_file():
+                raise RuntimeError(f"confinement marker {self.folder / name} is gone")
+        check = _sandbox_check()
+        mark, control = (str(real_path(self.folder / n)).encode() for n in ("mark", "control"))
+        listing = subprocess.run(["/bin/ps", "-axo", "pid=,uid="], capture_output=True, text=True).stdout.split()
+        found = []
+        for pid, uid in zip(listing[::2], listing[1::2]):
+            pid = int(pid)
+            if int(uid) != os.getuid() or pid == os.getpid():
+                continue
+            if check(pid, None) == 1 and check(pid, mark) == 1 and check(pid, control) == 0:
+                found.append(pid)
+        return found
+
+    def kill_all(self, group=None, timeout_s=30):
+        """SIGKILL the process group and every marked process until none is left; raise if some survive."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            if group is not None and os.name != "nt":
+                try:
+                    os.killpg(group, 9)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            alive = self.processes()
+            if not alive:
+                return
+            for pid in alive:
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"processes of a confined run survived SIGKILL: {alive}")
+            time.sleep(0.05)
+
+    def run(self, argv, timeout=None, input=None, **kwargs):
+        """Run `argv` confined in its own session; when it exits (or times out), kill everything of the run and
+        wait until nothing is left, then return a CompletedProcess. Output is read until the direct child exits,
+        so a detached descendant holding the pipes cannot keep the caller waiting."""
+        kwargs = dict({"text": True, "encoding": "utf-8", "errors": "replace"}, **kwargs)
+        proc = subprocess.Popen(self.argv(argv), stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=os.name != "nt", **kwargs)
+        chunks = {"out": [], "err": []}
+        readers = [threading.Thread(target=lambda s, k: chunks[k].append(s.read()), args=(stream, key), daemon=True)
+                   for stream, key in ((proc.stdout, "out"), (proc.stderr, "err"))]
+        for r in readers:
+            r.start()
+        if input is not None:
+            proc.stdin.write(input)
+            proc.stdin.close()
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        self.kill_all(group=proc.pid)
+        proc.wait()
+        for r in readers:
+            r.join(timeout=10)
+        if timed_out:
+            raise subprocess.TimeoutExpired(argv, timeout, output="".join(chunks["out"]))
+        return subprocess.CompletedProcess(argv, proc.returncode, "".join(chunks["out"]), "".join(chunks["err"]))
+
+
+def _sandbox_check():
+    """check(pid, path or None) -> 1 denied / 0 allowed; with None, 1 when the process is sandboxed at all.
+    sandbox_check's path is a variadic argument, which Apple's arm64 ABI passes on the stack: the five unused
+    argument registers are filled so the path lands there (x86_64 reads it from the next register, also filled)."""
+    import ctypes
+    fn = ctypes.CDLL("/usr/lib/libSystem.B.dylib").sandbox_check
+    fn.restype = ctypes.c_int
+    no_report, path_filter = 0x40000000, 1
+
+    def check(pid, path):
+        if path is None:
+            return fn(ctypes.c_int(pid), None, ctypes.c_int(0))
+        if platform_machine() == "arm64":
+            return fn(ctypes.c_int(pid), b"file-read-data", ctypes.c_int(path_filter | no_report),
+                      *([ctypes.c_long(0)] * 5), ctypes.c_char_p(path))
+        return fn(ctypes.c_int(pid), b"file-read-data", ctypes.c_int(path_filter | no_report), ctypes.c_char_p(path))
+    return check
+
+
+def platform_machine():
+    import platform
+    return platform.machine()
 
 
 def launcher(exe):
@@ -386,9 +515,12 @@ def _run(message, sandbox, options, session=None):
         raise RuntimeError(f"refusing to run: OpenCode would also load {leaks}")
     sent, expanded = expand_skill(message, sandbox) if options.expand_skill else (message, False)
     began = time.monotonic()
-    proc = subprocess.run(launcher(opencode_exe()) + command(sent, options, session), cwd=sandbox,
-                          env=environment(sandbox, options.improve_data_dir, options.allow_dirs), stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=options.timeout_s)
+    # Confined in its own session; when opencode exits, everything it started (a shell job the model left
+    # running, however detached) is killed before the turn returns and the project is read.
+    with Confinement() as confinement:
+        proc = confinement.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
+                               env=environment(sandbox, options.improve_data_dir, options.allow_dirs),
+                               timeout=options.timeout_s)
     wall = time.monotonic() - began
     if options.transcript:
         Path(options.transcript).write_text(proc.stdout, encoding="utf-8")

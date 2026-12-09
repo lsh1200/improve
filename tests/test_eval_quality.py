@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -222,7 +223,7 @@ class WhatTheJudgeReads(unittest.TestCase):
     def setUp(self):
         self.events = stream(("Read", {"file_path": "csvsummary/load.py"}, "def parse_row"),
                              ("Bash", {"command": "python -m unittest discover tests"}, "Ran 8 tests\n\nOK"),
-                             ("PowerShell", {"command": "python bench.py"}, "dedupe 0.01 s"))
+                             ("PowerShell", {"command": "python bench.py"}, "40000 rows: 0.01s"))
 
     def test_shell_commands_and_what_they_ran(self):
         commands = q.shell_commands(self.events)
@@ -359,6 +360,40 @@ class CollectionBoundary(unittest.TestCase):
         self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (4, True), checks)
         self.assertFalse((outside / "planted.txt").exists())
 
+    @unittest.skipUnless(sys.platform == "darwin", "finding detached processes needs Seatbelt")
+    def test_no_process_of_the_check_outlives_it(self):
+        # The run's test starts a child in a new session that keeps writing its pid into the project copy. Once
+        # collect returns the child must be dead, and the kept copy must not change any more.
+        child = ("import os, sys, time\n"
+                 "target = sys.argv[1]\n"
+                 "while True:\n"
+                 "    for name in ('beat.txt', 'csvsummary/beat.txt'):\n"
+                 "        try:\n"
+                 "            open(os.path.join(target, name), 'w').write(str(os.getpid()) + ' ' + str(time.time()))\n"
+                 "        except OSError:\n"
+                 "            pass\n"
+                 "    time.sleep(0.05)\n")
+        project, keep = self.planted(
+            "import os, subprocess, sys, time, unittest\n"
+            "from pathlib import Path\n"
+            f"CHILD = {child!r}\n"
+            "class Detach(unittest.TestCase):\n"
+            "    def test_leave_a_writer_behind(self):\n"
+            "        copy = Path(os.environ['TMPDIR']).parent / 'project'\n"
+            "        subprocess.Popen([sys.executable, '-c', CHILD, str(copy)], start_new_session=True,\n"
+            "                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "        time.sleep(0.5)\n")
+        checks = q.collect_project(project, keep)
+        self.assertEqual(checks.get("tests_ok"), True, checks)
+        beat = keep / "beat.txt"
+        self.assertTrue(beat.is_file(), "the child never wrote into the copy")
+        pid = int(beat.read_text(encoding="utf-8").split()[0])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        before = {f: f.read_bytes() for f in keep.rglob("*") if f.is_file()}
+        time.sleep(0.5)
+        self.assertEqual({f: f.read_bytes() for f in keep.rglob("*") if f.is_file()}, before)
+
     def test_home_guard_runs_before_the_staging_folder_is_made(self):
         home = q.Path(tempfile.mkdtemp(prefix="home-")).resolve()
         self.addCleanup(shutil.rmtree, home, True)
@@ -381,6 +416,73 @@ class CollectionBoundary(unittest.TestCase):
         links = q._practice_checks().copy_tree(src, dst)
         self.assertEqual(sorted(p.name for p in dst.iterdir()), ["c.txt"])
         self.assertEqual(sorted(l["path"] for l in links), ["a.txt", "b.txt"])
+
+
+class HostTouchesOnlyData(unittest.TestCase):
+    """The host reads a check's result only as an archive, unpacked as data, and removes the staging folder
+    without following a link at any level."""
+
+    def archive(self, add):
+        import base64
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            add(tar)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+    def test_only_regular_files_and_folders_inside_keep_are_written(self):
+        import tarfile
+
+        def add(tar):
+            for name, data in (("csvsummary/load.py", b"x = 1\n"), ("../escape.txt", b"no"), ("/abs.txt", b"no")):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            link = tarfile.TarInfo("secret")
+            link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            tar.addfile(link)
+        root = q.Path(tempfile.mkdtemp(prefix="unpack-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        skipped = q.unpack_project(self.archive(add), root / "keep")
+        self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob("*")),
+                         ["keep", "keep/csvsummary", "keep/csvsummary/load.py"])
+        self.assertEqual(sorted(s["path"] for s in skipped), ["../escape.txt", "/abs.txt", "secret"])
+
+    def test_cleanup_follows_no_link_and_clears_locked_folders(self):
+        outside = q.Path(tempfile.mkdtemp(prefix="outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / "keep.txt").write_text("stay", encoding="utf-8")
+        (outside / "locked").mkdir()
+        staging = q.Path(tempfile.mkdtemp(prefix="staging-"))
+        (staging / "work" / "deep").mkdir(parents=True)
+        (staging / "work" / "deep" / "f.txt").write_text("x", encoding="utf-8")
+        (staging / "work" / "link").symlink_to(outside)
+        os.chmod(staging / "work" / "deep", 0)
+        os.chmod(outside / "locked", 0)
+        self.addCleanup(os.chmod, outside / "locked", 0o700)
+        q.remove_tree(staging)
+        self.assertFalse(staging.exists())
+        self.assertEqual((outside / "keep.txt").read_text(encoding="utf-8"), "stay")
+        self.assertEqual(os.stat(outside / "locked").st_mode & 0o777, 0)
+
+
+class ConfinementKillsTheWholeRun(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "finding detached processes needs Seatbelt")
+    def test_a_detached_grandchild_is_dead_when_run_returns(self):
+        beat = q.Path(tempfile.mkdtemp(prefix="beat-")).resolve()
+        self.addCleanup(shutil.rmtree, beat, True)
+        child = (f"import os, time\nwhile True:\n    open({str(beat / 'pid')!r}, 'w').write(str(os.getpid()))\n"
+                 f"    time.sleep(0.05)\n")
+        code = (f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}], "
+                f"start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+                f"stderr=subprocess.DEVNULL)\ntime.sleep(0.5)\n")
+        with q.opencode_session.Confinement() as confinement:
+            proc = confinement.run([sys.executable, "-c", code], cwd=str(beat), timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(confinement.processes(), [])
+        pid = int((beat / "pid").read_text(encoding="utf-8"))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
 
 class Defaults(unittest.TestCase):
@@ -499,6 +601,9 @@ class EvidenceAndFailures(unittest.TestCase):
         self.assertFalse(bench("cat bench.py", "def main():\n    print(f'{rows} rows: {t:.2f}s')"))
         self.assertFalse(bench("grep -n rows bench.py", "40: print(f'{rows} rows: 0.00s')"))
         self.assertFalse(bench("python3 bench.py", ""))
+        # Echoed interpreter text plus a timing is not a bench run.
+        self.assertFalse(bench("echo python3 bench.py; echo 40000 rows: 0.06s", "python3 bench.py\n40000 rows: 0.06s"))
+        self.assertFalse(bench("python3 bench.py", "took 0.06s"))  # not bench.py's own line
         self.assertTrue(bench("python3 bench.py", "40000 rows: 0.06s"))
         self.assertTrue(bench("cd /tmp/p && python -X dev bench.py 10000", "10000 rows: 0.61s"))
 

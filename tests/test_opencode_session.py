@@ -225,14 +225,17 @@ class OutsideHome(unittest.TestCase):
     def test_start_and_reply_run_opencode_inside_seatbelt(self):
         sbx = oc.new_sandbox({"a.txt": "x\n"})
         self.addCleanup(oc.remove_sandbox, sbx)
-        done = subprocess.CompletedProcess([], 0, stdout="\n".join(EVENTS), stderr="")
+        started = []
+
+        def run(confinement, argv, **kwargs):
+            started.append(confinement.argv(argv))
+            return subprocess.CompletedProcess(argv, 0, stdout="\n".join(EVENTS), stderr="")
         with mock.patch.dict(os.environ, {"OPENCODE_BIN": "/usr/local/bin/opencode"}), \
-                mock.patch.object(oc.subprocess, "run", return_value=done) as run:
+                mock.patch.object(oc.Confinement, "run", run):
             first = oc.start("hello", sbx, oc.Options(expand_skill=False))
             oc.reply(first, "1")
-        self.assertEqual(run.call_count, 2)
-        for call in run.call_args_list:
-            argv = call.args[0]
+        self.assertEqual(len(started), 2)
+        for argv in started:
             self.assertEqual(argv[:2], ["/usr/bin/sandbox-exec", "-p"])
             self.assertIn(f'(deny file-read* file-write* (subpath "{Path.home().resolve()}"))', argv[2])
             self.assertEqual(argv[3], "/usr/local/bin/opencode")

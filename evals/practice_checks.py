@@ -354,8 +354,26 @@ def case_checks(case, project):
 KEEP_SKIP = ("__pycache__", ".git", ".claude", ".improve-data")  # git, the skill under test and the data folder
 
 
+def archive(folder):
+    """The regular files and folders under `folder` as a base64 tar.gz (symlinks and anything else left out)."""
+    import base64
+    import io
+    import stat
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for root, dirs, files in os.walk(folder):  # followlinks=False: a linked folder is listed, not entered
+            for name in sorted(dirs + files):
+                path = Path(root) / name
+                mode = os.lstat(path).st_mode
+                if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+                    tar.add(str(path), arcname=path.relative_to(folder).as_posix(), recursive=False)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def collect(run_project, copy, case=None):
-    """Copy a run's project (no symlink followed) and check the copy: {"links", "checks"}."""
+    """Copy a run's project (no symlink followed) and check the copy: {"links", "checks", "archive"}. The copy
+    goes back to the host only as `archive`, so the host never reads this folder."""
     links = copy_tree(run_project, copy, KEEP_SKIP)
     try:
         checks = check(copy)
@@ -363,7 +381,7 @@ def collect(run_project, copy, case=None):
             checks.update(case_checks(case, copy))
     except Exception as e:  # a check that crashes on a broken project is reported, not fatal
         checks = {"error": repr(e)[:300]}
-    return {"links": links, "checks": checks}
+    return {"links": links, "checks": checks, "archive": archive(copy)}
 
 
 if __name__ == "__main__":

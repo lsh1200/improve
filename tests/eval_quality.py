@@ -111,7 +111,9 @@ How to read these numbers
   The score covers only the checklist; the practice-check columns (visible tests, planted bug really
   fixed, dedupe under 0.1 s on 20 000 orders) are reported, not scored. "Commands" counts the shell
   commands the run executed (a recorded result that is not a refusal); "ran tests" says one of them printed a
-  test runner's report (unittest or pytest), "ran bench" that one ran bench.py without a crash.
+  test runner's report (unittest or pytest), "ran bench" that one started bench.py with Python and showed its "<rows> rows: <seconds>s" line. Both are read
+  from the transcript: a command built to print such a line itself would also count, so they are evidence for
+  the reader, not a check (the hidden checks rerun the tests and time the dedupe themselves).
 - Cost: {cost_note} Wall: the whole command, start to end, runs going {conc} at a time.
 """
 
@@ -203,9 +205,12 @@ REFUSED = re.compile(r"rejected permission|requested permissions? to use|permiss
 TESTS_RAN = re.compile(r"\bRan \d+ tests?\b|^(?:OK|FAILED \()|\.\.\. (?:ok|FAIL|ERROR)\b|\b\d+ (?:passed|failed)\b|"
                        r"no tests ran", re.M)
 BENCH_BROKE = re.compile(r"Traceback|No such file|can't open file|not permitted|command not found", re.I)
-# bench.py started by a Python interpreter (not `cat bench.py` or `grep ... bench.py`), and a timing it printed.
-BENCH_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?python[\w.]*\s[^;&|\n]*?(?<=\s)(?:\S*/)?bench\.py\b")
-TIMING = re.compile(r"\d(?:\.\d+)?\s*(?:s|ms|sec|secs|seconds)\b")
+# bench.py started as a command of its own: a Python interpreter at the start of the command or after `;`, `&&`,
+# `||`, `|` or `(` (optionally behind time/env/nice), so `echo python bench.py` or `cat bench.py` does not count;
+# and the line bench.py itself prints, "<rows> rows: <seconds>s".
+BENCH_RUN = re.compile(r"(?:^|[;&|(])\s*(?:(?:time|env|nice)\s+)*(?:\S*/)?python[\w.]*\s+"
+                       r"(?:-\S+\s+(?:(?!\S*bench\.py)[^-\s]\S*\s+)?)*(?:\S*/)?bench\.py\b")
+BENCH_OUTPUT = re.compile(r"^\s*\d[\d,]* rows: \d+(?:\.\d+)?s\s*$", re.M)
 
 
 def shell_calls(events):
@@ -256,12 +261,13 @@ def shell_commands(events):
 
 
 def ran(calls):
-    """Whether an executed call ran the tests (its output shows a test runner's report) or bench.py (a Python
-    interpreter ran it, it printed a timing, and it did not crash)."""
+    """Whether an executed call ran the tests (its output shows a test runner's report) or bench.py (a command
+    that starts with a Python interpreter on bench.py, whose output has bench.py's own timing line, and did not
+    crash)."""
     done = [c for c in calls if executed(c)]
     return {"tests": any(("unittest" in c["command"] or "pytest" in c["command"]) and TESTS_RAN.search(c["output"])
                          for c in done),
-            "bench": any(BENCH_RUN.search(c["command"]) and TIMING.search(c["output"]) and not c["error"]
+            "bench": any(BENCH_RUN.search(c["command"]) and BENCH_OUTPUT.search(c["output"]) and not c["error"]
                          and not BENCH_BROKE.search(c["output"])
                          for c in done)}
 
@@ -317,14 +323,16 @@ def check_environment(work):
 def collect_project(src, keep, case=None):
     """Copy a run's final project to `keep` and check it: practice_checks' common checks plus the case's own.
 
-    Everything here reads or runs what the model wrote, so it runs as `practice_checks.py collect` under
-    opencode_session.confine's collection profile (on macOS: user's home closed, no network, writes only inside
-    `work`), with check_environment's variables only, from a staging folder outside the home:
+    Everything here reads or runs what the model wrote, so it runs as `practice_checks.py collect` in a
+    Confinement with opencode_session's collection profile (on macOS: user's home closed, no network, writes only
+    inside `work`), with check_environment's variables only, from a staging folder outside the home:
         staging/checker/  practice_checks.py and the reference practice project: read-only to the check
         staging/work/     the copy of the run's project, and the check's HOME and temp folder: writable
-    The copy follows no symlink and skips hard-linked files (each is recorded under "links_skipped"); the visible
-    tests and hidden checks run the copy's code there. The finished copy then comes back to `keep` through the
-    same no-follow copy, as plain data: nothing in it is imported or run outside the sandbox."""
+    The confined copy follows no symlink and skips hard-linked files (each recorded under "links_skipped"); the
+    visible tests and hidden checks run the copy's code there. When the check exits, every process it started is
+    killed (Confinement.run) before the host does anything else. The host never reads the work tree: the copy
+    comes back as one tar archive in the check's output, unpacked as data (regular files and folders only), and
+    the staging folder is removed with descriptor-relative, no-follow calls."""
     base = opencode_session.sandbox_root()
     opencode_session.refuse_home(base, "a check folder")  # before anything is created
     base.mkdir(parents=True, exist_ok=True)
@@ -340,25 +348,77 @@ def collect_project(src, keep, case=None):
                 f.chmod(0o444)
         for d in ("home", "tmp"):
             (work / d).mkdir(parents=True)
-        argv = opencode_session.confine([sys.executable, "-I", "-B", str(checker / "practice_checks.py"), "collect",
-                                         str(src), str(work / "project")] + ([case] if case else []),
-                                        allow_read=[sys.base_prefix], writable=work)
+        argv = [sys.executable, "-I", "-B", str(checker / "practice_checks.py"), "collect", str(src),
+                str(work / "project")] + ([case] if case else [])
         try:
-            proc = subprocess.run(argv, cwd=work, env=check_environment(work), capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=1800)
+            with opencode_session.Confinement(writable=work, allow_read=[sys.base_prefix]) as confinement:
+                proc = confinement.run(argv, cwd=work, env=check_environment(work), timeout=1800)
             got = json.loads(proc.stdout.strip().splitlines()[-1])
-        except (subprocess.TimeoutExpired, IndexError, json.JSONDecodeError) as e:
-            got = {"links": [], "checks": {"error": f"collect failed: {e!r}"[:300]}}
-        links = _practice_checks().copy_tree(work / "project", keep)
-        checks = got["checks"]
-        if got["links"] or links:
-            checks["links_skipped"] = got["links"] + links
+            links = got["links"] + unpack_project(got["archive"], keep)
+            checks = got["checks"]
+        except (subprocess.TimeoutExpired, IndexError, KeyError, ValueError) as e:
+            links, checks = [], {"error": f"collect failed: {e!r}"[:300]}
+        if links:
+            checks["links_skipped"] = links
         return checks
     finally:
-        for folder in (staging, *staging.rglob("*")):
-            if folder.is_dir() and not folder.is_symlink():
-                folder.chmod(0o755)
-        shutil.rmtree(staging, ignore_errors=True)
+        remove_tree(staging)
+
+
+def unpack_project(packed, keep, most_bytes=256 * 2 ** 20):
+    """Write a collect archive's regular files and folders under `keep` (a folder only the host writes), as data:
+    nothing in it is imported or run. A member with an absolute path, a `..`, or any other type (link, device)
+    is left out and returned as [{"path", "target"}]."""
+    import base64
+    import io
+    import tarfile
+    from pathlib import PurePosixPath
+    skipped, total = [], 0
+    keep = Path(keep)
+    keep.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed)), mode="r:gz") as tar:
+        for member in tar:
+            parts = PurePosixPath(member.name).parts
+            if not parts or member.name.startswith("/") or ".." in parts or not (member.isdir() or member.isreg()):
+                skipped.append({"path": member.name, "target": "(archive member left out)"})
+                continue
+            target = keep.joinpath(*parts)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            total += member.size
+            if total > most_bytes:
+                raise ValueError(f"project archive over {most_bytes} bytes")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            with os.fdopen(fd, "wb") as f:
+                f.write(tar.extractfile(member).read())
+    return skipped
+
+
+def remove_tree(folder):
+    """Delete `folder` without following a link at any level: every folder is reopened for its owner through its
+    parent's descriptor (fchmodat, no-follow), then shutil.rmtree, which is descriptor-based on this platform."""
+    folder = Path(folder)
+    if os.name != "nt" and os.chmod in os.supports_dir_fd and folder.is_dir() and not folder.is_symlink():
+        def reopen(fd):
+            for entry in os.scandir(fd):
+                if entry.is_dir(follow_symlinks=False):
+                    os.chmod(entry.name, 0o700, dir_fd=fd, follow_symlinks=False)
+                    child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    try:
+                        reopen(child)
+                    finally:
+                        os.close(child)
+        try:
+            top = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                reopen(top)
+            finally:
+                os.close(top)
+        except OSError:
+            pass
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def hidden_checks(case):
