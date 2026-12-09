@@ -3,7 +3,8 @@
 Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--agent opencode|claude|codex]
        [--model M] [-j 6] [--out DIR]
 
-CASES_DIR (default evals/cards) holds one folder per case (C:/tmp/improve-v1/notes/eval-case-format.md).
+CASES_DIR (default evals/cards) holds one folder per case: prompt.md (frontmatter, then the `/improve ...` message),
+expect.json (the checker's expectations) and graders/*.md (type llm items go to the judge).
 For each case and run: a fresh sandbox with the practice project and this repo's skill, the case's
 `/improve ...` message through the driver (OpenCode on a free model by default; a rate-limited session is
 retried with backoff), the card through tests/check_card.py with the case's
@@ -90,7 +91,8 @@ def judge_command(system=JUDGE_SYSTEM):
 
 
 def judge(items, card):
-    """{item: passed} for every judge item of a card, from one call, and its cost. The prompt goes on stdin
+    """{item: passed} for every judge item of a card, from one call, its cost and the judge's answer (the
+    quoted sentences behind a FAIL are the proof the issue asks for). The prompt goes on stdin
     (see claude_session.command: cmd.exe cuts a multi-line argument). No answer fails every item."""
     listed = "\n\n".join(f"Item `{name}`:\n{criteria}" for name, criteria in items.items())
     with tempfile.TemporaryDirectory(prefix="improve-judge-") as d:
@@ -99,8 +101,9 @@ def judge(items, card):
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
             out = json.loads(proc.stdout)
         except (subprocess.TimeoutExpired, json.JSONDecodeError):
-            return {name: False for name in items}, 0.0
-    return parse_items(out.get("result", ""), list(items)), out.get("total_cost_usd", 0.0)
+            return {name: False for name in items}, 0.0, "no answer from the judge"
+    answer = out.get("result", "")
+    return parse_items(answer, list(items)), out.get("total_cost_usd", 0.0), answer
 
 
 @dataclass
@@ -117,6 +120,7 @@ class CardResult:
     card: str
     error: str = ""
     judge_cost_usd: float = 0.0
+    judge_text: str = ""
 
     @property
     def passed(self):
@@ -133,9 +137,9 @@ def run_one(driver, case, run, practice, options=None):
     driver.remove_sandbox(sandbox)
     card = step.text
     failed = [name for name, detail in check_card.check(card, checker_args(case.expect, case.message)) if detail is not None]
-    verdicts, judge_cost = judge(case.judge_items, card) if case.judge_items else ({}, 0.0)
+    verdicts, judge_cost, answer = judge(case.judge_items, card) if case.judge_items else ({}, 0.0, "")
     return CardResult(case.name, run, case.expect["shape"], card_shape(card), failed, verdicts, step.wall_s,
-                      step.tokens, step.cost_usd, card, judge_cost_usd=judge_cost)
+                      step.tokens, step.cost_usd, card, judge_cost_usd=judge_cost, judge_text=answer)
 
 
 def totals(results):
@@ -200,6 +204,8 @@ def main(argv=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     for r in results:
         (out_dir / f"{r.case}-run{r.run}.txt").write_text(r.card or r.error, encoding="utf-8")
+        if r.judge_text:
+            (out_dir / f"{r.case}-run{r.run}.judge.txt").write_text(r.judge_text, encoding="utf-8")
     cost = sum(r.cost_usd + r.judge_cost_usd for r in results)
     report = (render(results) + f"\n\nCost: ${cost:.2f} (cards ${sum(r.cost_usd for r in results):.2f}, judge "
               f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s, {args.concurrency} at a time.")
