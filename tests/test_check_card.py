@@ -272,5 +272,16 @@ class LegitimateTextIsNotFlagged(unittest.TestCase):
         self.assert_passes(GOOD_CARD.replace("> Add a --verbose", "> <chat: 40 lines, passed on unchanged>\n> Add a --verbose"))
 
 
+class RunnerSeam(unittest.TestCase):
+    # Ticket 16's card-set runner calls check() with only the keys a case's expect.json has;
+    # a missing key means "not expected", never a crash.
+    def test_check_with_only_a_shape(self):
+        import argparse
+        sys.path.insert(0, os.path.dirname(CHECKER))
+        import check_card
+        results = dict(check_card.check(GOOD_CARD, argparse.Namespace(shape=4)))
+        self.assertEqual({k for k, v in results.items() if v is not None}, set(), results)
+
+
 if __name__ == "__main__":
     unittest.main()

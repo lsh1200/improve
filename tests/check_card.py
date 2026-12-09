@@ -154,7 +154,7 @@ def shape(card, args):
     fields = _header_fields(card)
     if fields is None:
         return "no header"
-    if args.shape is None:
+    if getattr(args, "shape", None) is None:
         labels = [_shape_label(n) for n in SHAPES]
         return None if fields[0] in labels else f"header shape {fields[0]!r} is not a shape"
     expected = _shape_label(args.shape)
@@ -165,9 +165,9 @@ def already_strong(card, args):
     """'already strong' sits in the header exactly when the prompt is labelled already strong."""
     fields = _header_fields(card) or []
     marked = "already strong" in fields
-    if marked == args.already_strong:
+    if marked == bool(getattr(args, "already_strong", False)):
         return None
-    return "header lacks 'already strong'" if args.already_strong else "header says 'already strong'"
+    return "header lacks 'already strong'" if getattr(args, "already_strong", False) else "header says 'already strong'"
 
 
 def runner_up(card, args):
@@ -179,7 +179,7 @@ def runner_up(card, args):
     labels = {_shape_label(n): n for n in SHAPES}
     if value != "none" and value not in labels:
         return f"runner-up {value!r} is not a shape"
-    if args.runner_up is not None:
+    if getattr(args, "runner_up", None) is not None:
         expected = "none" if args.runner_up == 0 else _shape_label(args.runner_up)
         if value != expected:
             return f"expected runner-up {expected!r}, header says {value!r}"
@@ -199,7 +199,7 @@ def skill(card, args):
     m = re.search(r"\(([^()]*)\)$", value)
     if not m or m.group(1) not in SKILL_SOURCES:
         return f"skill {value!r} does not end with its source, one of " + ", ".join(f"({s})" for s in SKILL_SOURCES)
-    if args.skill and args.skill not in value:
+    if getattr(args, "skill", None) and args.skill not in value:
         return f"expected the skill to name {args.skill!r}, header says {value!r}"
     return None
 
@@ -209,7 +209,7 @@ def send_yourself(card, args):
     lines = [l for l in card.strip().splitlines() if l.strip()]
     line = next((l for l in lines if l.startswith(SEND_YOURSELF)), None)
     if line is None:
-        return "no 'Send this yourself:' line" if args.send_yourself else None
+        return "no 'Send this yourself:' line" if getattr(args, "send_yourself", False) else None
     if not re.search(r"`/[^`\s]+[^`]*`", line):
         return "the 'Send this yourself:' line has no `/skill ...` command in code"
     if lines[-1].strip() != SEND_YOURSELF_REPLY:
