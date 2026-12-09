@@ -60,7 +60,7 @@ class JudgeVerdict(unittest.TestCase):
 def result(case, run, expected, actual, failed_rules=(), judge=None):
     return ec.CardResult(case=case, run=run, expected_shape=expected, actual_shape=actual,
                          failed_rules=list(failed_rules), judge=judge or {}, wall_s=20.0, tokens=100000,
-                         cost_usd=0.5, card="")
+                         cost_usd=0.5, card="", judge_wanted=len(judge or {}))
 
 
 class AccuracyTable(unittest.TestCase):
@@ -135,6 +135,38 @@ class FakeDriver:
 
 CASES = ["s06-bed", "s12-dead-code"]
 CASE_WORDS = {"s06-bed": "going to bed", "s12-dead-code": "dead code"}
+
+
+class Revision(unittest.TestCase):
+    def git(self, head, dirty):
+        def run(cmd, **k):
+            out = head if "rev-parse" in cmd else (" M SKILL.md" if dirty else "")
+            return mock.Mock(stdout=out + "\n")
+        return mock.patch.object(ec.subprocess, "run", side_effect=run)
+
+    def test_a_clean_tree_is_its_head(self):
+        with self.git("abc1234", dirty=False):
+            self.assertEqual(ec.revision(), "abc1234")
+
+    def test_a_dirty_tree_is_the_hash_of_the_skill_under_test(self):
+        with self.git("abc1234", dirty=True):
+            rev = ec.revision()
+        self.assertEqual(rev, "skill-" + ec.skill_hash())
+        self.assertNotIn("abc1234", rev)
+
+
+class Unjudged(unittest.TestCase):
+    def row(self, **k):
+        base = dict(case="c", run=1, expected_shape=4, actual_shape=4, failed_rules=[], judge={}, wall_s=1.0,
+                    tokens=1, cost_usd=0.0, card="x")
+        base.update(k)
+        return ec.CardResult(**base)
+
+    def test_a_card_that_wanted_a_judge_and_got_none_does_not_pass(self):
+        self.assertFalse(self.row(judge_wanted=1, judged=False).passed)
+        self.assertFalse(self.row(judge_wanted=1, judged=True, judge={}).passed)
+        self.assertTrue(self.row(judge_wanted=1, judged=True, judge={"item": True}).passed)
+        self.assertTrue(self.row(judge_wanted=0).passed)
 
 
 class RunnerLock(unittest.TestCase):
@@ -344,8 +376,12 @@ class SavedAsItGoes(unittest.TestCase):
             (self.out / "STOP").unlink()
             again = FakeDriver()
             self.run_main(again, judge_patch=False)
-            self.assertEqual(len(again.started), 2)  # the unjudged card, and the one never started
-            judge.assert_called()
+            self.assertEqual(len(again.started), 1)  # only the card never started; the saved one is judged
+            self.assertIn("dead code", again.started[0])
+            self.assertEqual(judge.call_count, 2)
+            report = (self.out / "report.md").read_text(encoding="utf-8")
+            self.assertIn("for the 1 sessions run this time", report)
+            self.assertNotIn("not judged", report)
 
     def test_the_report_names_what_the_driver_left_under_the_home_folder(self):
         driver = FakeDriver()

@@ -10,17 +10,20 @@ retried with backoff), the card through tests/check_card.py with the case's
 expect.json, and the judge items (graders/*.md of type llm) put to Opus in one tool-free call per card.
 
 Prints an accuracy table (case x run: expected shape against the card's, the checker's failed rules,
-the judge items) with totals, the cost and the time, and writes it to --out. Each card is saved in --out
-(<case>-run<n>.txt) the moment its session returns, and its result row (.json, with the git revision, a hash of
-the prompt, the model and the driver) once checked and judged; the report is built from what is saved. A rerun with
-the same --out runs only the cards with no row that matches the current revision, prompt, model and driver (or
-whose session crashed, or that were stopped before judging), so a stop or a rate limit loses no finished session.
---out/runner.pid holds the runner's process id while it runs and locks the folder against a second runner. A STOP
-file in --out is honoured before a session starts, before a backoff retry and before a judge call.
+the judge items) with totals, the cost and the time, and writes it to --out. The moment a session returns, its
+card is saved in --out as a checkpoint row (<case>-run<n>.json and .txt, with the revision: the git head, or a hash
+of SKILL.md and references/ when they differ from it; a hash of the prompt; the model; the driver); the row is
+rewritten once checked and judged, and the report is built from what is saved. A rerun with the same --out reuses
+rows that match the current revision, prompt, model and driver, judges a checkpoint without a new session, and runs
+the rest (and any crashed session), so a stop or a rate limit loses no finished session. A card that wanted a judge
+and did not get one never passes. --out/runner.pid holds the runner's pid and start time while it runs and locks
+the folder against a second runner. A STOP file in --out is honoured before a session starts, before a backoff
+retry and before a judge call.
 Exits 1 if any card fails.
 """
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -126,11 +129,14 @@ class CardResult:
     prompt_sha: str = ""    # sha256 of the case's message
     model: str = ""
     driver: str = ""
-    judged: bool = True     # False: stopped before its judge call, so it runs again
+    judged: bool = True     # False: a checkpoint (session done, not yet checked and judged); a rerun finishes it
+    judge_wanted: int = 0   # how many judge items the case has
+    ran_session: bool = False  # this row's session ran in this invocation (not saved, not resumed from a checkpoint)
 
     @property
     def passed(self):
-        return not self.error and not self.failed_rules and all(self.judge.values())
+        judge_done = self.judged and len(self.judge) == self.judge_wanted and all(self.judge.values())
+        return not self.error and not self.failed_rules and judge_done
 
 
 CARD_TOOLS = ("Read", "Glob", "Grep", "Skill")  # a card turn only reads; with nothing else it can write nowhere
@@ -151,11 +157,20 @@ class Stopped(Exception):
     """The STOP file appeared: start nothing new."""
 
 
+def skill_hash():
+    """sha256 over SKILL.md and every file under references/, paths included."""
+    h = hashlib.sha256()
+    for f in sorted([REPO / "SKILL.md"] + [p for p in (REPO / "references").rglob("*") if p.is_file()]):
+        h.update(f.relative_to(REPO).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()[:16]
+
+
 def revision():
-    """This checkout's git head, marked dirty when SKILL.md or references/ differ from it."""
+    """This checkout's git head; when SKILL.md or references/ differ from it, a hash of the skill under test."""
     git = lambda *a: subprocess.run(["git", *a], cwd=REPO, capture_output=True, text=True).stdout.strip()
-    head = git("rev-parse", "--short", "HEAD") or "unknown"
-    return head + ("-dirty" if git("status", "--porcelain", "--", "SKILL.md", "references") else "")
+    if git("status", "--porcelain", "--", "SKILL.md", "references"):
+        return "skill-" + skill_hash()
+    return git("rev-parse", "--short", "HEAD") or "unknown"
 
 
 def prompt_sha(case):
@@ -180,8 +195,8 @@ def stoppable_sleep(stopped, seconds):
 
 
 def run_one(driver, case, run, practice, options=None, out=None, stopped=lambda: False):
-    """One card: the session, its card saved the moment it returns (before the sandbox is removed and before
-    judging), then the checker and the judge. None when a STOP came first and no session ran."""
+    """One card: the session, then a checkpoint row with the card saved the moment it returns (before the sandbox
+    is removed), then finish() checks and judges it. None when a STOP came first and no session ran."""
     options = options or driver.Options()
     meta = provenance(driver, case, options)
     sandbox = driver.new_sandbox(practice)
@@ -194,16 +209,23 @@ def run_one(driver, case, run, practice, options=None, out=None, stopped=lambda:
     except Exception as e:  # a crashed session is a failed card; keep the others
         driver.remove_sandbox(sandbox)
         return CardResult(case.name, run, case.expect["shape"], None, ["session"], {}, 0.0, 0, 0.0, "", repr(e),
-                          **meta)
-    card = step.text
+                          judge_wanted=len(case.judge_items or {}), ran_session=True, **meta)
+    checkpoint = CardResult(case.name, run, case.expect["shape"], card_shape(step.text), [], {}, step.wall_s,
+                            step.tokens, step.cost_usd, step.text, judged=False,
+                            judge_wanted=len(case.judge_items or {}), ran_session=True, **meta)
     if out is not None:
-        out.write(f"{row_name(case.name, run)}.txt", card)
+        save(out, checkpoint)
     driver.remove_sandbox(sandbox)
-    failed = [name for name, detail in check_card.check(card, checker_args(case.expect)) if detail is not None]
-    judged = not (case.judge_items and stopped())
-    verdicts, judge_cost = judge(case.judge_items, card) if case.judge_items and judged else ({}, 0.0)
-    return CardResult(case.name, run, case.expect["shape"], card_shape(card), failed, verdicts, step.wall_s,
-                      step.tokens, step.cost_usd, card, judge_cost_usd=judge_cost, judged=judged, **meta)
+    return finish(case, checkpoint, stopped)
+
+
+def finish(case, row, stopped=lambda: False):
+    """Check a saved card and judge it unless a STOP came first; a row left unjudged stays a checkpoint."""
+    failed = [name for name, detail in check_card.check(row.card, checker_args(case.expect)) if detail is not None]
+    if case.judge_items and stopped():
+        return dataclasses.replace(row, failed_rules=failed, judged=False)
+    verdicts, judge_cost = judge(case.judge_items, row.card) if case.judge_items else ({}, 0.0)
+    return dataclasses.replace(row, failed_rules=failed, judge=verdicts, judge_cost_usd=judge_cost, judged=True)
 
 
 def row_name(case, run):
@@ -219,22 +241,23 @@ def save(out, result):
 
 
 def load_saved(folder, current=None):
-    """{(case, run): CardResult} for every result row in `folder` that can stand: not a crashed session, judged,
-    and, when `current` gives {case name: provenance}, made at the same revision with the same prompt, model and
-    driver. Any other row runs again."""
+    """{(case, run): CardResult} for every result row in `folder` that can stand or be finished: not a crashed
+    session and, when `current` gives {case name: provenance}, made at the same revision with the same prompt,
+    model and driver. A row with judged False is a checkpoint: its card is checked and judged on resume, not made
+    again. Any other row runs again."""
     saved = {}
     for p in Path(folder).glob("*.json"):
         try:
             r = CardResult(**json.loads(p.read_text(encoding="utf-8")))
         except (ValueError, TypeError):
             continue
-        if r.error or not r.judged:
+        if r.error:
             continue
         if current is not None:
             want = current.get(r.case)
             if want is None or any(getattr(r, k) != v for k, v in want.items()):
                 continue
-        saved[(r.case, r.run)] = r
+        saved[(r.case, r.run)] = dataclasses.replace(r, ran_session=False)
     return saved
 
 
@@ -394,15 +417,22 @@ def main(argv=None):
 
 def run_set(driver, cases, practice, opts, args, out):
     began = time.monotonic()
-    saved = load_saved(out.path, {c.name: provenance(driver, c, opts) for c in cases})
+    loaded = load_saved(out.path, {c.name: provenance(driver, c, opts) for c in cases})
     wanted = [(c, run) for c in cases for run in range(1, args.runs + 1)]
+    stopped = lambda: (out / "STOP").exists()
+    saved = {}
+    for c, run in wanted:  # a checkpoint is checked and judged now, with no new session
+        row = loaded.get((c.name, run))
+        if row is not None and not row.judged and not stopped():
+            row = finish(c, row, stopped)
+            save(out, row)
+        if row is not None:
+            saved[(c.name, run)] = row
     jobs = [(c, run) for c, run in wanted if (c.name, run) not in saved]
     if len(jobs) < len(wanted):
         print(f"{len(wanted) - len(jobs)} cards already saved in {out.path}; running the other {len(jobs)}", flush=True)
 
     print(f"To stop: create {out / 'STOP'} (no new session starts; running ones finish and are saved)", flush=True)
-
-    stopped = lambda: (out / "STOP").exists()
 
     def run_and_save(job):
         if stopped():
@@ -421,13 +451,14 @@ def run_set(driver, cases, practice, opts, args, out):
     results = [r for r in results if r]
     cost = sum(r.cost_usd + r.judge_cost_usd for r in results)
     report = (render(results) + f"\n\nCost: ${cost:.2f} (cards ${sum(r.cost_usd for r in results):.2f}, judge "
-              f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s for the {len(jobs)} sessions this time, "
+              f"${sum(r.judge_cost_usd for r in results):.2f}). Wall time: {wall:.0f} s for the {sum(r.ran_session for r in results)} sessions run this time, "
               f"{args.concurrency} at a time.")
     for r in results:
         if r.error:
             report += f"\n{r.case} run {r.run} error: {r.error[:300]}"
         if not r.judged:
-            report += f"\n{r.case} run {r.run} not judged (stopped before its judge call); it runs again on a rerun."
+            report += (f"\n{r.case} run {r.run} not judged (stopped before its judge call); a rerun with the same "
+                       "--out judges it without a new session.")
     if not_run:
         report += f"\n{not_run} cards not run (stopped); rerun with the same --out to finish the set."
     report += left_behind(driver)
