@@ -257,5 +257,31 @@ class DriverHooksAndIds(unittest.TestCase):
         self.assertEqual(cs.unjudged(calls, wrong_tool), [calls[1]])
 
 
+class ReviewThree(Guard):
+    def test_home_text_inside_a_name_is_left_as_given(self):
+        for name in ("$HOME", "x$HOME", "${HOME}", "a~"):
+            os.symlink(self.data, self.sandbox / name)
+            self.assertTrue(self.denied("Read", file_path=str(self.sandbox / name / "inventory.md")), name)
+            if not name.startswith(("$", "~")):  # a leading $HOME or ~ means home, by the rule
+                self.assertTrue(self.denied("Read", file_path=f"{name}/inventory.md"), name)
+        # the leading shorthand still means home
+        self.assertTrue(self.denied("Read", file_path="$HOME/.claude/improve-data/inventory.md"))
+        self.assertTrue(self.denied("Read", file_path="${HOME}/.claude/improve-data/inventory.md"))
+        self.assertTrue(self.denied("Read", file_path="~/.claude/improve-data/inventory.md"))
+
+    def test_an_unlisted_shell_tool_is_refused_even_for_a_listed_command(self):
+        cfg = dict(self.cfg, tools=["Read", "Bash"])
+        self.assertTrue(self.denied("PowerShell", cfg=cfg, command=ECHO[0]))
+        self.assertFalse(self.denied("Bash", cfg=cfg, command=ECHO[0]))
+
+    def test_every_string_argument_is_path_checked_for_every_tool(self):
+        real = str(self.data / "inventory.md")
+        self.assertTrue(self.denied("Read", file_path=str(self.sandbox / "x"), path=real))
+        self.assertTrue(self.denied("Grep", pattern="x", path=str(self.sandbox), glob=real))
+        self.assertTrue(self.denied("Write", file_path=str(self.sandbox / "x"), content=real))
+        self.assertTrue(self.denied("Skill", skill=real))
+        self.assertFalse(self.denied("Write", file_path=str(self.sandbox / "x"), content="- an entry → a-skill\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -342,12 +342,28 @@ class GuardAudit(unittest.TestCase):
             return text, (calls(s) if m.startswith("/improve !inv add") else [])
         folder = lambda s: s / "elsewhere" / "my-skills"
         ok = lambda s: [{"name": "Glob", "input": {"pattern": "*/SKILL.md", "path": str(folder(s))}}] + [
-            {"name": "Read", "input": {"file_path": str(folder(s) / k / "SKILL.md"), "limit": 5}} for k in li.QS]
+            {"name": "Read", "input": {"file_path": str(folder(s) / k / "SKILL.md"), "limit": 3}} for k in li.QS] + [
+            {"name": "Read", "input": {"file_path": str(folder(s) / k / "SKILL.md"), "offset": 4, "limit": 1}}
+            for k in li.QS]
+        one_past = lambda s: [{"name": "Read", "input": {"file_path": str(folder(s) / "rate-check" / "SKILL.md"),
+                                                        "limit": 5}}]
         grep = lambda s: [{"name": "Grep", "input": {"pattern": "^name:", "path": str(folder(s)),
                                                     "output_mode": "content"}}]
         self.assertNotIn(li.FRONTMATTER_ONLY,
                          failed(self.claude("add-list", lambda m, s, t: script(m, s, t, ok))))
         self.assertIn(li.FRONTMATTER_ONLY, failed(self.claude("add-list", lambda m, s, t: script(m, s, t, grep))))
+        # a four-line header: a fifth line is past the delimiter
+        self.assertEqual(li.frontmatter_end(li.SKILLS / "rate-check" / "SKILL.md"), 4)
+        self.assertIn(li.FRONTMATTER_ONLY,
+                      failed(self.claude("add-list", lambda m, s, t: script(m, s, t, one_past))))
+
+    def test_body_text_on_the_card_fails(self):
+        def script(m, s, t):
+            text, calls = good_add(m, s, t)
+            if m.startswith("/improve !inv add"):
+                text = text.replace("Left out:", f"Note: {li.BODY_LINE}.\n\nLeft out:")
+            return text, calls
+        self.assertIn("add: no line after a skill's frontmatter reaches the card", failed(run("add-list", script)))
 
 
 class AuditById(unittest.TestCase):

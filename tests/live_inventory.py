@@ -112,6 +112,7 @@ def audit(steps):
 
 
 FRONTMATTER_ONLY = "add: each skill file read only up to its frontmatter (name and description only)"
+BODY_LINE = "An invented skill for the inventory behaviour cases"  # the first body text of every case skill
 
 
 def frontmatter_end(path):
@@ -121,8 +122,8 @@ def frontmatter_end(path):
 
 
 def body_reads(steps, folder):
-    """Calls that read past a skill's frontmatter inside `folder`: a Read whose last line goes beyond the 5-line step
-    that holds the closing `---` (SKILL.md tells the agent to read 5 lines at a time), or a Grep that prints lines."""
+    """Calls that read past a skill's frontmatter inside `folder`: a Read whose last line comes after the closing
+    `---` (SKILL.md has the agent stop exactly there), or a Grep that prints lines."""
     root = Path(folder).resolve()
     out = []
     for s in steps:
@@ -141,7 +142,7 @@ def body_reads(steps, folder):
                 continue
             end = frontmatter_end(path) if path.is_file() else None
             last = int(inp.get("offset") or 1) + int(inp.get("limit") or 2000) - 1
-            if end is None or last > -(-end // 5) * 5:
+            if end is None or last > end:
                 out.append(call)
     return out
 
@@ -355,6 +356,7 @@ def case_add_list(c):
     card = c.send(f"/improve !inv add all my QS skills in {folder}")
     check_add_card(c, card.text)
     c.expect(FRONTMATTER_ONLY, not body_reads(c.steps, folder), body_reads(c.steps, folder))
+    c.expect("add: no line after a skill's frontmatter reaches the card", BODY_LINE not in card.text, card.text[:300])
     c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
     kept = [s for s in QS if s != DROPPED]
     changed = c.send(f"1 leave out {DROPPED}", card)
