@@ -56,6 +56,7 @@ class Step:
     usage: dict             # input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens
     is_error: bool
     tool_calls: list = field(default_factory=list)  # {"name": "shell", "input": {"command": ...}} per command run
+    guard: list = field(default_factory=list)       # the Claude driver's guard log; this driver has no guard hook
 
     @property
     def tokens(self):
@@ -124,12 +125,20 @@ def parse_jsonl(lines):
             "usage": usage, "is_error": failed or not usage, "tool_calls": calls}
 
 
+# Codex's own sandbox (`-c sandbox_mode`, which `exec resume` also takes; it has no --sandbox flag) for every command the model runs (Seatbelt on macOS): writes only inside the workspace (the
+# sandbox), not even in $TMPDIR or /tmp, and no network. It does not confine reads: a command can still read any file
+# the user can, Henry's ~/.claude included; the runner's check on the commands' text is the only guard on reads here.
+SANDBOX_ARGS = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=false",
+                "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                "-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
+
+
 def command(message, options, resume=False):
     """Codex arguments after the executable; the message itself is sent on stdin ('-')."""
     head = ["exec", "resume", "--last", "--json"] if resume else ["exec", "--json"]
     return head + ["--ignore-user-config", "--skip-git-repo-check", "-m", options.model,
                    "-c", f'model_reasoning_effort="{options.effort}"', "-c", 'approval_policy="never"',
-                   "-c", 'sandbox_mode="danger-full-access"', "-"]
+                   *SANDBOX_ARGS, "-"]
 
 
 def _codex():

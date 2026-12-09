@@ -46,7 +46,20 @@ Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 
 When you name a skill only you can start (one with `disable-model-invocation: true`), the card shows `Send this yourself: /skill …` and replies `1` (run a written-out version instead), `2` (run it bold) or `4` (cancel).
 
-`/improve` with nothing after it prints `Usage: /improve [!go] <prompt>`.
+`/improve` with nothing after it prints `Usage: /improve [!go] <prompt>`; `/improve !inv` alone prints the inventory command's usage.
+
+## Your skills (the inventory)
+
+improve picks a skill for each rewrite in this order: a skill you name in the prompt, then your own inventory entries, then its built-in ones (one per shape, in `references/shapes.md`), else it writes the prompt itself. The card header says where the skill came from: `(your prompt)`, `(your inventory)` or `(built-in)`.
+
+| Command | What happens |
+|---|---|
+| `/improve !inv add all my QS skills in ~/.claude/skills` | Reads only the name and description of each skill in that folder (or, with no folder, this session's skills), drafts one entry per skill you asked for, flags clashes and built-in overrides, and shows a card: `1` save all · `3` edit · `4` cancel · a number and your change. Nothing is saved without `1`. |
+| `/improve !inv list` | Your entries (and whether each is usable in this session) and the built-in ones. |
+| `/improve !inv remove <entry>` | Shows the line to delete; `1` deletes it. |
+| `/improve !inv test <prompt>` | The shape and skill that prompt would get, and why. Runs nothing. |
+
+`!inventory` is the long form of `!inv`. Entries live in `~/.claude/improve-data/inventory.md` (or `$IMPROVE_DATA_DIR/inventory.md`), outside the skill folder, so reinstalling or updating improve leaves them alone, and Claude Code and Codex share them. Each line is `- <kind of task> → <skill> · saved path: <folder>` with an optional `· fallback: <line>`. An entry counts when its skill is installed in the session; otherwise, when `<folder>/SKILL.md` exists (Codex, for a Claude Code skill), the rewrite says to read that file and follow it; otherwise it is skipped and the card says so.
 
 ## Install
 
@@ -76,7 +89,11 @@ tests/
 ├── test_check_card.py    # its tests: a good card, and one failing card per rule
 ├── claude_session.py     # driver: run /improve in a fresh Claude Code session, then reply in the same session
 ├── test_claude_session.py
-└── live_replies.py       # live check of the card and every reply (real sessions, costs money)
+├── live_replies.py       # live check of the card and every reply (real sessions, costs money)
+├── live_inventory.py     # live inventory cases: add, list, remove, test, precedence, saved path (Codex), skipped entry
+└── test_live_inventory.py
+evals/skills/             # invented skills the inventory cases install or save (never real ones)
+evals/inventory_seed.py   # writes and reads inventory entries for the cases
 .github/workflows/offline-tests.yml   # runs the offline tests on pushes and pull requests
 ```
 
@@ -98,6 +115,7 @@ Live check of the replies (each step prints time and tokens):
 
 ```bash
 python tests/live_replies.py --runs 3
+python tests/live_inventory.py            # 7 sessions on OpenCode (9 turns) and 1 Codex session
 ```
 
 Live sessions run on OpenCode with a free model by default (`tests/opencode_session.py`, model `opencode/seaglass-alpha-free`); `--agent claude` and `--agent codex` pick the other drivers, which have the same interface. Each session runs in a temp folder outside your home holding this repo's copy of the skill as a project skill, so an installed copy is never the one tested, and `IMPROVE_DATA_DIR` points at a temp folder. OpenCode loads skills and instruction files from every folder above the project, so the driver refuses a sandbox inside your home (`IMPROVE_SANDBOX_ROOT` moves the root) and points HOME at an empty folder; on macOS it also runs opencode under Seatbelt (`sandbox-exec`) with your home closed to reading and writing. Claude Code runs with `--setting-sources project,local`; Codex runs `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`.
