@@ -146,7 +146,8 @@ def session_options(options, sandbox, reply_turn):
     log = {"script": str(skill / "scripts" / "log_run.py"), "data": str(real / ".improve-data")}
     return dataclasses.replace(options, tools=tools + ["Bash"], allowed_tools=allowed, denied_tools=li.guard_rules(),
                                persist=True, guard=True, shell_only=list(li.ECHO_COMMANDS),
-                               log_command=log if reply_turn else None, read_only=[str(skill)])
+                               log_command=log if reply_turn else None, read_only=[str(skill)],
+                               list_dirs=False)  # the folder listing belongs to the inventory cases only
 
 
 class LearningCase(li.Case):

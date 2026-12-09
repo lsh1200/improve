@@ -364,10 +364,13 @@ class GuardHook(unittest.TestCase):
 
     def cfg(self, reply_turn):
         import claude_session as cs
-        opts = ll.session_options(cs.Options(model="claude-haiku-5-5"), self.sandbox, reply_turn)
+        # start from the inventory runner's options, which turn the folder listing on
+        start = ll.li.session_options(cs, "claude-haiku-5-5")
+        opts = ll.session_options(start, self.sandbox, reply_turn)
         return {"sandbox": str(self.sandbox), "home": str(self.root / "home"), "log": str(self.root / "log.jsonl"),
                 "protect": [str(self.root / "home/.claude/improve-data")], "shell_only": opts.shell_only,
-                "tools": opts.tools, "log_command": opts.log_command, "read_only": opts.read_only}
+                "tools": opts.tools, "log_command": opts.log_command, "read_only": opts.read_only,
+                "list_dirs": opts.list_dirs, "sandboxed_shell": opts.sandboxed_shell}
 
     def decide(self, tool, inp, reply_turn):
         return self.sg.decide({"tool_name": tool, "tool_input": inp, "cwd": str(self.sandbox)}, self.cfg(reply_turn))
@@ -380,6 +383,13 @@ class GuardHook(unittest.TestCase):
         self.assertEqual(self.decide("Bash", {"command": self.LOG}, True)[1], self.sg.LOG_REASON)
         self.assertFalse(self.allowed(self.LOG, False))
         self.assertTrue(self.allowed('echo "$IMPROVE_DATA_DIR"', False))
+
+    def test_the_inventory_folder_listing_is_refused_in_card_and_reply_turns(self):
+        import claude_session as cs
+        self.assertTrue(ll.li.session_options(cs, "claude-haiku-5-5").list_dirs)  # on where the learning options start
+        for cmd in (f"ls -1A -- {self.sandbox}", f"ls -1A -- {self.sandbox}/.improve-data", "ls -1A -- ."):
+            for reply_turn in (False, True):
+                self.assertFalse(self.allowed(cmd, reply_turn), (cmd, reply_turn))
 
     def test_absolute_paths_to_the_same_files_are_the_same_command(self):
         s = self.sandbox
