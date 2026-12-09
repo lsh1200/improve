@@ -22,7 +22,7 @@ Flags count only at the start, before the first word that isn't a flag; a flag l
 4. Pick the skill for the shape with `references/shapes.md`.
 5. Write the rewrite with `references/writing.md`, show the card, and end your turn without starting the work or answering the prompt, even when it is a question or says to keep going or not to wait for the user: only `!go` skips the card.
 6. Read the reply (see Replies).
-7. Run the chosen version as if the user had typed it as their message.
+7. Run the chosen version as if the user had typed it as their message. Where the card shows a `<pasted: …>` line, the run has the user's paste back in full at that line, inside `<pasted>` and `</pasted>`, before the ask.
 8. End with the Done means check.
 
 ## The card
@@ -42,10 +42,12 @@ Rewrite
 Bold
 > <only the sentences the shape's "Bold adds" puts on top of the rewrite>
 
+Words: <only when references/writing.md calls for it>
+
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 ```
 
-For an already strong prompt, the header reads `/improve · Just do it (4) · already strong · runner-up: …`.
+For an already strong prompt, the header adds `already strong` after the shape and keeps every other field: `/improve · Just do it (4) · already strong · runner-up: <shape name (number), or none> · Skill: <skill> (<where it came from>)`.
 
 A skill named in the prompt wins when it is in this session's skill list; the card then says `(your prompt)` as its source. When the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. If neither file exists, say in Why that the skill isn't here and use the shape's skill.
 
@@ -54,7 +56,7 @@ A skill named in the prompt wins when it is in this session's skill list; the ca
 The user's next message after a card is the reply.
 
 - `1`: run the rewrite.
-- `2`: run the rewrite with the Bold sentences added.
+- `2`: run the rewrite with the Bold sentences added after its `Proof to show:` part, so a `Possible lead` line stays last.
 - `3`: reply `Send the prompt to run; it runs exactly as you type it.` and end your turn. Run the user's next message exactly as typed, with no card and no rewrite.
 - `4`: reply `Cancelled. Nothing ran.` and do nothing else.
 - A number followed by text: `1 <text>` or `2 <text>` runs that version with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.
