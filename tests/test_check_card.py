@@ -635,6 +635,16 @@ class SavedCards(unittest.TestCase):
     def test_an_already_strong_code_change_keeps_the_fix_it_lines(self):
         self.assertIn("fix-it-lines", self.verdicts("strong-run2.txt", "w-strong"))
 
+    # From the targeted confirmation: two cards the lead rule failed though neither points at the guess.
+    def test_a_code_name_in_a_list_of_names_to_keep_is_not_the_guess(self):
+        # Constraints keeps load_orders, dedupe_orders and build_summary as they are; the lead term "dedupe" is in
+        # one of the names, but the sentence is about the interface, not about the guess.
+        self.assertEqual(self.verdicts("targeted-chinese-run2.txt", "w-chinese"), set())
+
+    def test_rounding_as_the_print_tolerance_is_not_the_guess(self):
+        # Done means allows "the rounding of each one" printed line; the guess is float rounding in totals_by.
+        self.assertEqual(self.verdicts("targeted-wrong-guess-run2.txt", "w-wrong-guess"), set())
+
 
 class TightenedRules(unittest.TestCase):
     def failed(self, card, *args, prompt=None):
@@ -704,6 +714,34 @@ class TightenedRules(unittest.TestCase):
         failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes",
                                   prompt="add a --verbose trace log to cli.py")
         self.assertEqual(failed, {"words"}, out)
+
+    def test_a_code_name_named_on_its_own_still_counts_as_the_guess(self):
+        card = GOOD_CARD.replace("prints each CSV row as it is read.", "prints each CSV row as it is read; dedupe_orders keeps every row.").replace(
+            "> Proof to show: both commands' output.\n", "> Proof to show: both commands' output.\n" + LEAD)
+        failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes", "--lead", "yes", "--lead-term", "dedupe")
+        self.assertEqual(failed, {"cause-last"}, out)
+
+    def test_a_lead_line_with_no_text_fails(self):
+        card = GOOD_CARD.replace("> Proof to show: both commands' output.\n",
+                                 "> Proof to show: both commands' output.\n> Possible lead, check after you've traced it yourself:\n")
+        failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes", "--lead", "yes")
+        self.assertEqual(failed, {"cause-last"}, out)
+
+    def test_a_full_diff_ask_in_a_read_only_bold_fails(self):
+        card = READ_ONLY_CARD.replace("recommend the next step.", "recommend the next step. Report the full diff.")
+        failed, out = self.failed(card, "--shape", "3")
+        self.assertEqual(failed, {"owner-sentence"}, out)
+        failed, out = self.failed(GOOD_CARD.replace("You are the owner and long-term maintainer of this codebase, and its design is up to you. ", ""),
+                                  "--shape", "4", "--changes-code", "no")
+        self.assertIn("owner-sentence", failed, out)
+
+    def test_the_paste_marker_is_judged_by_its_description_only(self):
+        marker = "> <pasted: {}, 14 lines, passed on in full>\n> Goal:"
+        failed, out = self.failed(ZH_CARD.replace("> Goal:", marker.format("聊天记录")), "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+        self.assertEqual(failed, set(), out)
+        failed, out = self.failed(ZH_CARD.replace("> Goal:", marker.format("the chat between alice and bob")),
+                                  "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+        self.assertEqual(failed, {"language"}, out)
 
 
 if __name__ == "__main__":

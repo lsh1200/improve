@@ -329,13 +329,30 @@ def cause_last(card, args):
         return "the Rewrite has a lead, but the prompt carried no guess at the cause"
     if len(fixed) > 1:
         return "more than one lead line"
+    if not any(block[fixed[0]][len(m):].strip() for m in LEAD if block[fixed[0]].startswith(m)):
+        return "the lead line has no text after its opening"
     if fixed[0] != len(block) - 1:
         return "the lead is not the Rewrite's last line"
-    others = " ".join(block[:-1]).lower()
+    others = _without_name_lists(" ".join(block[:-1]).lower())
     named = [t for t in (getattr(args, "lead_terms", None) or []) if _starts_word(others, t)]
     if named:
         return "the guess also appears outside the lead line: " + ", ".join(named)
     return None
+
+
+CODE_NAME = re.compile(r"[A-Za-z]\w*_\w+")
+
+
+def _without_name_lists(text):
+    """The text with the code names taken out of every sentence that names three or more of them: such a sentence is
+    about the code's interface (keep these names and parameters), not about the guess, even when one name holds a
+    lead term ("dedupe" in dedupe_orders). A code name in any other sentence still counts."""
+    out = []
+    for sentence in re.split(r"(?<=[.;!?])\s+|(?<=[。；！？])\s*", text):
+        if len(set(CODE_NAME.findall(sentence))) >= 3:
+            sentence = CODE_NAME.sub(" ", sentence)
+        out.append(sentence)
+    return " ".join(out)
 
 
 FIX_IT = [  # one phrase per fix-it sentence: English, Chinese
@@ -385,15 +402,20 @@ def owner_sentence(card, args):
         return None
     bold = _flat(bold)
     has_owner = any(_has(bold, o) for o in OWNER)
+    has_diff = any(_has(bold.lower(), d) for d in FULL_DIFF)
     if getattr(args, "shape", None) is None:
         return None  # no expected shape: the shape rule judges the header alone
     changes = _changes_code(args)
     if changes is None:
-        return None if not has_owner or args.shape in OWNER_SHAPES else "owner sentence on the Bold of shape " + str(args.shape)
+        if args.shape in OWNER_SHAPES or not (has_owner or has_diff):
+            return None
+        return "owner sentence or full-diff ask on the Bold of shape " + str(args.shape)
     expected = changes and args.shape in OWNER_SHAPES
+    if has_diff and not expected:
+        return "the Bold asks for the full diff, but this is not code work in shapes 4, 5 or 12"
     if expected and not has_owner:
         return "Bold of code work in shape %d lacks the owner sentence" % args.shape
-    if expected and not any(_has(bold.lower(), d) for d in FULL_DIFF):
+    if expected and not has_diff:
         return "Bold has the owner sentence but does not ask for the full diff"
     if has_owner and not expected:
         return "owner sentence on a Bold that is not code work in shapes 4, 5 or 12"
@@ -472,6 +494,7 @@ def long_paste(card, args):
 
 
 PASTE_MARKER = re.compile(r"<pasted: .+, \d+ lines, passed on in full>")
+PASTE_MARKER_PARTS = re.compile(r"<pasted: (.+), \d+ lines, passed on in full>")  # the fixed English around the description
 
 
 CARD_LABELS = re.compile(r"\b(?:Why|Assumed|Looked up|You want|Words|Goal|Known|Constraints|Done means|Proof to show|"
@@ -492,7 +515,7 @@ def language(card, args):
     prompt = _prompt(args)
     if prompt is None:
         return Skip("needs --prompt-file")
-    lines = [l for l in card.strip().splitlines()
+    lines = [PASTE_MARKER_PARTS.sub(r"\1", l) for l in card.strip().splitlines()
              if not l.startswith(HEADER_PREFIX) and not l.startswith("Reply:") and not l.startswith("Words:")]
     body = CARD_LABELS.sub(" ", "\n".join(l.lstrip("> ") for l in lines))
     want, got = main_language(prompt), main_language(body)
