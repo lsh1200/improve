@@ -6,6 +6,7 @@ fault (or starts flagging a good card) fails here before a real card slips past 
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,33 @@ Rewrite
 > without the flag matches today's output byte for byte, and test_cli.py passes.
 > Proof to show: both commands' output.
 
-Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+Bold
+> Also make --verbose print the row number and flag rows that fail to parse, with a test for each.
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full
+> diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+"""
+
+SEND_YOURSELF_CARD = """/improve · Align first (2) · runner-up: Just do it (4) · Skill: /to-spec, only you can start it (your prompt)
+
+Why: you named /to-spec, which only you can start. Assumed: nothing. Looked up: .claude/skills/to-spec/SKILL.md.
+
+You want: the CSV summary plan turned into a spec you can file.
+
+Send this yourself: `/to-spec the CSV summary tool: add a --verbose flag and a per-column report`
+
+Rewrite
+> Goal: a spec for the CSV summary tool covering a --verbose flag and a per-column report.
+> Known: the tool is csvsummary; the per-column report is new.
+> Constraints: the spec is a plan only; the code changes come after it is filed.
+> Done means: the spec names each change, its acceptance check and what is out of scope.
+> Proof to show: the spec.
+
+Bold
+> Also propose a better way first if one exists, and list the open questions all at once.
+
+Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel
 """
 
 
@@ -69,6 +96,27 @@ class GoodCardPasses(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(set(verdicts.values()), {"PASS"}, out)
 
+    def test_send_yourself_card_passes(self):
+        code, verdicts, out = run_checker(SEND_YOURSELF_CARD, "--shape", "2", "--runner-up", "4",
+                                          "--skill", "/to-spec", "--send-yourself")
+        self.assertEqual(code, 0, out)
+
+    def test_expected_runner_up_skill_and_already_strong(self):
+        card = GOOD_CARD.replace("Just do it (4) · runner-up: none · Skill: none, improve writes the prompt (built-in)",
+                                 "Just do it (4) · already strong · runner-up: Look, don't touch (3) · Skill: pstack:poteto-mode (built-in)")
+        code, verdicts, out = run_checker(card, "--shape", "4", "--runner-up", "3", "--skill", "poteto-mode", "--already-strong")
+        self.assertEqual(code, 0, out)
+
+    def test_shape_can_be_left_out(self):
+        # A live case may not know the shape (a slash-only skill card); the header must still name a real one.
+        code, _, out = run_checker(GOOD_CARD)
+        self.assertEqual(code, 0, out)
+
+    def test_unknown_shape_fails_without_expected_shape(self):
+        card = GOOD_CARD.replace("Just do it (4) ·", "Do it fast (13) ·")
+        code, verdicts, out = run_checker(card)
+        self.assertEqual(verdicts.get("shape"), "FAIL", out)
+
     def test_shape_can_be_given_by_name(self):
         code, _, out = run_checker(GOOD_CARD, "--shape", "Just do it")
         self.assertEqual(code, 0, out)
@@ -96,8 +144,78 @@ class OneFailingCardPerRule(unittest.TestCase):
 
     def test_reply_line(self):
         # Without "4 Cancel" Henry has no way to stop the run from the card.
-        card = GOOD_CARD.replace("Reply: 1 Run · 3 Edit · 4 Cancel · or type a change", "Reply: 1 Run · 3 Edit · or type a change")
+        card = GOOD_CARD.replace("Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change", "Reply: 1 Run · 2 Run bold · 3 Edit · or type a change")
         self.assert_only_rule_fails(card, "reply-line")
+
+    def test_reply_line_offers_bold(self):
+        # Bold is offered on every card, so `2` must be on every reply line.
+        card = GOOD_CARD.replace("1 Run · 2 Run bold · 3 Edit", "1 Run · 3 Edit")
+        self.assert_only_rule_fails(card, "reply-line")
+
+    def test_bold_section(self):
+        # Every card carries a Bold section between the rewrite and the reply line.
+        card = re.sub(r"Bold\n(?:>.*\n)+\n", "", GOOD_CARD)
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assert_only_rule_fails(card, "section-order")
+
+    def test_bold_section_has_text(self):
+        card = re.sub(r"(Bold\n)(?:>.*\n)+", r"\1", GOOD_CARD)
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assert_only_rule_fails(card, "section-order")
+
+    def test_runner_up_in_header(self):
+        # Henry reads the runner-up to see which other situation was close.
+        card = GOOD_CARD.replace(" · runner-up: none", "")
+        self.assert_only_rule_fails(card, "runner-up")
+
+    def test_runner_up_is_a_named_shape(self):
+        card = GOOD_CARD.replace("runner-up: none", "runner-up: Do it fast (13)")
+        self.assert_only_rule_fails(card, "runner-up")
+
+    def test_expected_runner_up(self):
+        # On a labelled tie the runner-up is part of the answer.
+        code, verdicts, out = run_checker(GOOD_CARD, "--shape", "4", "--runner-up", "3")
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"runner-up"}, out)
+
+    def test_skill_names_its_source(self):
+        # Henry needs to know whether a skill came from his inventory or the built-in one.
+        card = GOOD_CARD.replace("Skill: none, improve writes the prompt (built-in)", "Skill: none, improve writes the prompt")
+        self.assert_only_rule_fails(card, "skill")
+
+    def test_skill_in_header(self):
+        card = GOOD_CARD.replace(" · Skill: none, improve writes the prompt (built-in)", "")
+        self.assert_only_rule_fails(card, "skill")
+
+    def test_expected_skill(self):
+        code, verdicts, out = run_checker(GOOD_CARD, "--shape", "4", "--skill", "pstack:correct")
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"skill"}, out)
+
+    def test_already_strong_expected(self):
+        code, verdicts, out = run_checker(GOOD_CARD, "--shape", "4", "--already-strong")
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"already-strong"}, out)
+
+    def test_already_strong_not_expected(self):
+        # Marking a weak prompt "already strong" would skip the rewrite it needs.
+        card = GOOD_CARD.replace("Just do it (4) · runner-up", "Just do it (4) · already strong · runner-up")
+        self.assert_only_rule_fails(card, "already-strong")
+
+    def test_send_yourself_reply_line(self):
+        # A slash-only skill cannot be edited into a typed run: the reply line offers 1, 2 and 4 only.
+        card = SEND_YOURSELF_CARD.replace("Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel",
+                                          "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change")
+        self.assert_only_rule_fails(card, "send-yourself", shape="2")
+
+    def test_send_yourself_expected(self):
+        code, verdicts, out = run_checker(GOOD_CARD, "--shape", "4", "--send-yourself")
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"send-yourself"}, out)
+
+    def test_send_yourself_line_shows_the_command(self):
+        card = SEND_YOURSELF_CARD.replace("Send this yourself: `/to-spec the CSV", "Send this yourself: to-spec the CSV").replace("column report`", "column report")
+        self.assert_only_rule_fails(card, "send-yourself", shape="2")
 
     def test_reply_line_is_last(self):
         card = GOOD_CARD + "\nLet me know what you think!\n"
@@ -150,6 +268,10 @@ class LegitimateTextIsNotFlagged(unittest.TestCase):
         # Field acronyms and constants in code spans are names, not shouting.
         self.assert_passes(GOOD_CARD.replace("Be empirical:", "Keep `MAX_ROWS` and the CSV/API names. Be empirical:"))
 
+    def test_adjacent_acronyms(self):
+        # Seen in a live card (s09, ticket 17): "an HTTP API" is two names side by side, not shouting.
+        self.assert_passes(GOOD_CARD.replace("Be empirical:", "Upload through the finance share's HTTP API. Be empirical:"))
+
     def test_code_braces_and_links(self):
         self.assert_passes(GOOD_CARD.replace(
             "Be empirical:",
@@ -179,10 +301,7 @@ LEAD = "> Possible lead, check after you've traced it yourself: the bug may come
 OWNER = ("> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full\n"
          "> diff.\n")
 
-BOLD_CARD = GOOD_CARD.replace(
-    "\nReply:",
-    "\nBold\n> Aim for the best version of the flag, not just one that passes: every output path honours it.\n"
-    + OWNER + "\nReply:")
+BOLD_CARD = GOOD_CARD
 
 READ_ONLY_CARD = """\
 /improve · Look, don't touch (3) · runner-up: none · Skill: none, improve writes the prompt (built-in)
@@ -199,7 +318,10 @@ Rewrite
 > Done means: the cause is named at file:line and shown with the traceback from a real call.
 > Proof to show: the command you ran and its full output.
 
-Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+Bold
+> Trace every caller of mean() and find every place an empty list can reach it.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 """
 
 ZH_PROMPT = "stats.py 的 mean 遇到空列表会崩溃，帮我修一下，加个测试。我猜是 len 返回了负数。"
@@ -222,7 +344,11 @@ Rewrite
 > Proof to show: 修复前后测试的输出。
 > 可能的线索，请先自己追查后再核对：len 返回了负数。
 
-Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+Bold
+> 追求最好的版本，而不只是能通过的版本。
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 """
 
 EN_PROMPT = "mean in stats.py crashes on an empty list, fix it and add a test. I think len returns a negative number."
@@ -333,7 +459,7 @@ class WritingRules(unittest.TestCase):
 
     def test_fix_it_lines_on_read_only_task(self):
         # A notes file is not code: the expectation says so even though the shape is 4.
-        self.assert_only_rule_fails(GOOD_CARD, "fix-it-lines", "--shape", "4", "--changes-code", "no")
+        self.assert_only_rule_fails(GOOD_CARD.replace(OWNER, ""), "fix-it-lines", "--shape", "4", "--changes-code", "no")
 
     # owner sentence
     def test_owner_sentence_in_rewrite(self):
@@ -374,7 +500,7 @@ class WritingRules(unittest.TestCase):
         self.assertEqual(verdicts["words"], "PASS")
 
     def test_words_always_on_shape_one(self):
-        card = GOOD_CARD.replace("Just do it (4)", "Find the words (1)")
+        card = GOOD_CARD.replace(OWNER, "").replace("Just do it (4)", "Find the words (1)")
         self.assert_only_rule_fails(card, "words", "--shape", "1", "--changes-code", "yes")
 
     def test_words_after_rewrite(self):
@@ -426,6 +552,18 @@ class InProcessExpectations(unittest.TestCase):
         v = self.verdicts(GOOD_CARD, shape=4)
         self.assertEqual(type(v["fix-it-lines"]).__name__, "Skip")
         self.assertEqual(type(v["language"]).__name__, "Skip")
+
+
+class RunnerSeam(unittest.TestCase):
+    # Ticket 16's card-set runner calls check() with only the keys a case's expect.json has;
+    # a missing key means "not expected", never a crash.
+    def test_check_with_only_a_shape(self):
+        import argparse
+        sys.path.insert(0, os.path.dirname(CHECKER))
+        import check_card
+        results = dict(check_card.check(GOOD_CARD, argparse.Namespace(shape=4)))
+        self.assertEqual({k for k, v in results.items() if v is not None and not isinstance(v, check_card.Skip)},
+                         set(), results)
 
 
 if __name__ == "__main__":

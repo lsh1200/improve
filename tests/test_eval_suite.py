@@ -1,4 +1,4 @@
-"""Offline checks on the eval suite in evals/ (see C:/tmp/improve-v1/notes/eval-case-format.md).
+"""Offline checks on the eval suite in evals/.
 
 A malformed case makes `claude plugin eval` refuse the whole run, or worse, makes the two quality
 arms differ in more than the `/improve !go` prefix, so a score gap would measure the wrong thing.

@@ -3,8 +3,8 @@
 Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--agent opencode|claude|codex]
        [--model M] [-j 6] [--out DIR]
 
-CASES_DIR (default evals/cards) holds one folder per case: prompt.md (frontmatter, then the `/improve ...` message),
-expect.json (the checker's expectations) and graders/*.md (type llm items go to the judge).
+CASES_DIR (default evals/cards) holds one folder per case: prompt.md (front matter, then the `/improve ...` message),
+expect.json (the checker's expectations), graders/*.md (type llm items go to the judge) and an optional scaffold.sh.
 For each case and run: a fresh sandbox with the practice project and this repo's skill, the case's
 `/improve ...` message through the driver (OpenCode on a free model by default; a rate-limited session is
 retried with backoff), the card through tests/check_card.py with the case's

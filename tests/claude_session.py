@@ -53,6 +53,7 @@ class Options:
     timeout_s: int = DEFAULT_TIMEOUT_S
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     lean: bool = True       # False: the full configuration, for numbers that must describe real use
+    plugin_dirs: list = field(default_factory=list)   # e.g. pstack's folder; user plugins are off otherwise
     transcript: object = None  # a file path or a callable taking the text: each turn's raw stream-json output
 
 
@@ -181,6 +182,8 @@ def command(options, resume=None):
            "--allowedTools", *options.allowed_tools]
     if options.lean:
         cmd += LEAN_ARGS
+    for d in options.plugin_dirs:
+        cmd += ["--plugin-dir", str(d)]
     return cmd + ["--resume", resume] if resume else cmd
 
 

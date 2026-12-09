@@ -77,6 +77,15 @@ class Command(unittest.TestCase):
         for flag in cs.LEAN_ARGS:
             self.assertNotIn(flag, full)
 
+    def test_no_plugins_by_default(self):
+        # A "pstack absent" session must really lack pstack: no plugin is passed unless asked for.
+        self.assertNotIn("--plugin-dir", cs.command(cs.Options()))
+
+    def test_plugin_dirs_are_passed(self):
+        cmd = cs.command(cs.Options(plugin_dirs=["C:/p/pstack"]), resume="s-1")
+        self.assertEqual(cmd[cmd.index("--plugin-dir") + 1], "C:/p/pstack")
+        self.assertEqual(cmd[cmd.index("--resume") + 1], "s-1")
+
 
 class Sandbox(unittest.TestCase):
     def setUp(self):
