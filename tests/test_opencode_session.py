@@ -139,6 +139,29 @@ class ProviderFile(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         oc.environment(Path(d) / "project")
 
+    def test_only_a_plain_endpoint_on_this_machine_is_accepted(self):
+        import tempfile
+        from unittest import mock
+        bad = ["http://127.0.0.1:1/v1?subscription-key=abc", "http://user:pw@127.0.0.1:1/v1", "https://example.com/v1",
+               "http://127.0.0.1:1/v1#abc", "file:///etc/passwd", ""]
+        for url in bad + ["http://localhost:8089/v1"]:
+            with tempfile.TemporaryDirectory() as d:
+                cfg = Path(d) / "opencode.json"
+                cfg.write_text(json.dumps({"provider": {"p": {"options": {"baseURL": url}}}}), encoding="utf-8")
+                with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                    if url in bad:
+                        with self.assertRaises(RuntimeError, msg=url):
+                            oc.environment(Path(d) / "project")
+                    else:
+                        self.assertIn("localhost:8089", oc.environment(Path(d) / "project")["OPENCODE_CONFIG_CONTENT"])
+        with tempfile.TemporaryDirectory() as d:  # an option beside baseURL is refused too
+            cfg = Path(d) / "opencode.json"
+            cfg.write_text(json.dumps({"provider": {"p": {"options": {"baseURL": "http://127.0.0.1:1/v1", "extra": "abc"}}}}),
+                           encoding="utf-8")
+            with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                with self.assertRaises(RuntimeError):
+                    oc.environment(Path(d) / "project")
+
     def test_without_the_variable_no_provider_is_added(self):
         from unittest import mock
         with mock.patch.dict(os.environ):

@@ -40,6 +40,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from claude_session import REPO, SKILL_FILES, skill_digest
 
@@ -539,6 +540,13 @@ def extra_providers():
     if found:
         raise RuntimeError(f"refusing {path}: its provider block holds {found}, which the model's shell could read "
                            "from the environment; only credential-free providers (a local server) can be used here")
+    for name, provider in block.items():
+        options = provider.get("options") or {}
+        url = urlsplit(str(options.get("baseURL", "")))
+        if (set(options) != {"baseURL"} or url.scheme not in ("http", "https") or url.username or url.password
+                or url.query or url.fragment or url.hostname not in ("127.0.0.1", "localhost", "::1")):
+            raise RuntimeError(f"refusing {path}: provider {name!r} must have options holding only a baseURL on this "
+                               "machine (127.0.0.1, localhost or ::1) with no user, password, query or fragment")
     return {"provider": block}
 
 
