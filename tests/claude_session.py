@@ -18,6 +18,7 @@ the sandbox copy still matches the repo.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -55,6 +56,8 @@ class Options:
     lean: bool = True       # False: the full configuration, for numbers that must describe real use
     plugin_dirs: list = field(default_factory=list)   # e.g. pstack's folder; user plugins are off otherwise
     transcript: object = None  # a file path or a callable taking the text: each turn's raw stream-json output
+    tools: list = None      # the only built-in tools the session has (lean only); None: those in LEAN_ARGS
+    persist: bool = True    # False: no session file is kept (a session that is never resumed)
 
 
 @dataclass
@@ -102,9 +105,11 @@ def skill_digest(root):
     return h.hexdigest()
 
 
-def new_sandbox(files=None, parent=None):
-    """A temp project folder with this repo's improve installed as a project skill, plus `files`."""
+def new_sandbox(files=None, parent=None, home=None):
+    """A temp project folder with this repo's improve installed as a project skill, plus `files`. It is recorded,
+    so remove_sandbox can clean up what it causes under `home` (default: the user's home)."""
     sandbox = Path(tempfile.mkdtemp(prefix="improve-sbx-", dir=parent))
+    _record(sandbox, home)
     skill_dir = sandbox / SKILL_SUBDIR
     skill_dir.mkdir(parents=True)
     for name in SKILL_FILES:
@@ -171,17 +176,40 @@ def _claude():
     return exe
 
 
-def command(options, resume=None):
+FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
+# Writes outside the working directory are refused in every permission mode (Claude Code permissions docs); a deny
+# rule could not leave the sandbox open, because deny always beats allow.
+CONFINED_SETTINGS = json.dumps({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
+
+
+def allow_rules(allowed_tools, sandbox=None):
+    """The allow rules: a file tool is approved only under the sandbox's real path (`//` marks an absolute path in
+    a rule), since a bare `Edit` or `Write` would also approve paths outside it; with no sandbox, not at all."""
+    rules = []
+    for tool in allowed_tools:
+        if tool in FILE_TOOLS:
+            if sandbox is not None:
+                rules.append(f"{tool}(/{Path(sandbox).resolve()}/**)")
+        else:
+            rules.append(tool)
+    return rules
+
+
+def command(options, resume=None, sandbox=None):
     """CLI arguments after the executable. The message goes on stdin: claude is a .CMD shim on Windows,
-    and cmd.exe cuts an argument at its first newline (and escapes `!`)."""
+    and cmd.exe cuts an argument at its first newline (and escapes `!`). Anything that would ask for permission
+    is denied (`--permission-prompts none`)."""
     cmd = ["-p", "--output-format", "stream-json", "--verbose",
            "--setting-sources", "project,local",
+           "--settings", CONFINED_SETTINGS, "--permission-prompts", "none",
            "--model", options.model, "--effort", options.effort,
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
-           "--allowedTools", *options.allowed_tools]
+           "--allowedTools", *allow_rules(options.allowed_tools, sandbox)]
     if options.lean:
-        cmd += LEAN_ARGS
+        cmd += LEAN_ARGS[:-1] + [",".join(options.tools)] if options.tools else LEAN_ARGS
+    if not options.persist:
+        cmd += ["--no-session-persistence"]
     for d in options.plugin_dirs:
         cmd += ["--plugin-dir", str(d)]
     return cmd + ["--resume", resume] if resume else cmd
@@ -193,7 +221,7 @@ def _run(message, sandbox, options, resume=None):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
     env = dict(os.environ, IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
     began = time.monotonic()
-    proc = subprocess.run([_claude()] + command(options, resume), cwd=sandbox, env=env, input=message,
+    proc = subprocess.run([_claude()] + command(options, resume, sandbox), cwd=sandbox, env=env, input=message,
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
@@ -225,6 +253,42 @@ def reply(previous, message):
     return _run(message, previous.sandbox, previous.options, resume=previous.session_id)
 
 
+def project_name(sandbox):
+    """The name Claude Code gives a project's folder under ~/.claude/projects: the project's real path with every
+    character other than a letter or digit turned into '-'. Different paths can share a name."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(Path(sandbox).resolve()))
+
+
+# Every sandbox this process made: {the path new_sandbox returned: its project folder under ~/.claude/projects}.
+# The driver deletes nothing under ~/.claude; left_projects() lists what Claude Code made there for the user.
+_LIVE = {}
+_MADE = []  # (home, project folder name) of every sandbox made, removed or not
+
+
+def _record(sandbox, home):
+    _LIVE[str(sandbox)] = True
+    _MADE.append((Path(home) if home else None, project_name(sandbox)))
+
+
 def remove_sandbox(sandbox):
-    """Delete a sandbox made by new_sandbox."""
+    """Delete a sandbox this driver made, given by the very path new_sandbox returned (an alias or any other folder
+    is refused). Nothing outside the sandbox is touched: Claude Code's folders under ~/.claude/projects stay, and
+    left_projects() lists them."""
+    key = str(sandbox)
+    if key not in _LIVE or Path(sandbox).is_symlink():
+        raise ValueError(f"not a sandbox this driver made in this run: {sandbox}")
+    del _LIVE[key]
     shutil.rmtree(sandbox, ignore_errors=True)
+
+
+def left_projects(home=None):
+    """The folders Claude Code made under <home>/.claude/projects for this process's sandboxes and that still
+    exist, for the run report: the user deletes them, the driver never does."""
+    found = []
+    for made_home, name in _MADE:
+        if (made_home or Path.home()) != Path(home or Path.home()):
+            continue
+        path = Path(home or Path.home()) / ".claude" / "projects" / name
+        if os.path.lexists(path) and path not in found:
+            found.append(path)
+    return found

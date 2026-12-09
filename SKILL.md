@@ -21,7 +21,7 @@ Flags count only at the start, before the first word that isn't a flag; a flag l
 2. Read the learning files (see Learning), then pick the shape with `references/shapes.md`.
 3. Look up the files, folders and names the prompt mentions, so the rewrite uses real names and paths. Read files only: run no commands, tests or benchmarks before the reply, because the run does that once the user approves. The one exception is finding the data folder (see Picking the skill).
 4. Pick the skill (see Picking the skill).
-5. Write the rewrite with `references/writing.md`, following your saved defaults, add a proposal when one is due (see Learning), show the card, and end your turn without starting the work.
+5. Write the rewrite with `references/writing.md`, following your saved defaults, add a proposal when one is due (see Learning), show the card, and end your turn without starting the work or answering the prompt, even when it is a question or says to keep going or not to wait for the user: only `!go` skips the card.
 6. Read the reply (see Replies).
 7. Log the run (see Learning), then run the chosen version as if the user had typed it as their message.
 8. End with the Done means check.
