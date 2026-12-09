@@ -73,12 +73,15 @@ def judge_vote(criteria, card):
     """One Opus vote, in an empty folder with no tools, skills or user settings. Returns (passed, cost).
     The prompt goes on stdin (see claude_session.command: cmd.exe cuts a multi-line argument)."""
     with tempfile.TemporaryDirectory(prefix="improve-judge-") as d:
-        proc = subprocess.run(
-            [shutil.which("claude") or "claude", "-p",
-             "--model", JUDGE_MODEL, "--tools", "", "--setting-sources", "project", "--disable-slash-commands",
-             "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "0.5"],
-            cwd=d, input=JUDGE_PROMPT.format(criteria=criteria, card=card), capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=300)
+        try:
+            proc = subprocess.run(
+                [shutil.which("claude") or "claude", "-p",
+                 "--model", JUDGE_MODEL, "--tools", "", "--setting-sources", "project", "--disable-slash-commands",
+                 "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "0.5"],
+                cwd=d, input=JUDGE_PROMPT.format(criteria=criteria, card=card), capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=300)
+        except subprocess.TimeoutExpired:  # a vote that never came back counts as a FAIL, like an unclear one
+            return False, 0.0
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:

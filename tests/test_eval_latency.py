@@ -26,7 +26,16 @@ class ToolCalls(unittest.TestCase):
             {"name": "Grep", "input": {"pattern": "By product"}},
             {"name": "Read", "input": {"file_path": "C:\\sbx\\csvsummary\\cli.py"}},
         ]
-        self.assertEqual(lat.classify(calls), {"skill_reads": 2, "lookups": 2})
+        self.assertEqual(lat.classify(calls), {"skill_reads": 2, "lookups": 2, "shell_calls": 0})
+
+    def test_skill_read_through_the_shell_counts_as_skill_loading(self):
+        # Seen 2026-12-09: half the cards read the references with `cat` in one Bash call, and each Bash call
+        # took 15-35 s to start on this machine, against about 1 s for Read calls.
+        calls = [
+            {"name": "Bash", "input": {"command": 'cd "C:/sbx" && cat .claude/skills/improve/references/shapes.md'}},
+            {"name": "Bash", "input": {"command": 'cd "C:/sbx" && cat csvsummary/cli.py'}},
+        ]
+        self.assertEqual(lat.classify(calls), {"skill_reads": 1, "lookups": 1, "shell_calls": 2})
 
 
 if __name__ == "__main__":

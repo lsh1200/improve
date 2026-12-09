@@ -20,17 +20,24 @@ import claude_session as cs
 import eval_cases
 
 REPO = Path(__file__).resolve().parent.parent
-SKILL_MARK = "/.claude/skills/improve/"
 
 
 def median_and_worst(values):
     return statistics.median(values), max(values)
 
 
+SHELLS = ("Bash", "PowerShell")
+
+
 def classify(tool_calls):
-    """Reads of the skill's own files (loading it) apart from every other tool call (looking the prompt up)."""
-    skill = sum(1 for c in tool_calls if SKILL_MARK in str(c.get("input", {}).get("file_path", "")).replace("\\", "/"))
-    return {"skill_reads": skill, "lookups": len(tool_calls) - skill}
+    """Calls that read the skill's own files (loading it), apart from every other call (looking the prompt up),
+    whether the read went through Read or a shell `cat`; and how many calls went through a shell."""
+    def touches_skill(call):
+        target = call.get("input", {}).get("file_path") or call.get("input", {}).get("command") or ""
+        return ".claude/skills/improve/" in str(target).replace("\\", "/")
+    skill = sum(1 for c in tool_calls if touches_skill(c))
+    return {"skill_reads": skill, "lookups": len(tool_calls) - skill,
+            "shell_calls": sum(1 for c in tool_calls if c.get("name") in SHELLS)}
 
 
 EXPLAIN = """\
@@ -42,7 +49,9 @@ What the numbers include
 - Model time = `duration_api_ms`, the time spent waiting on API requests within the turn.
 - Tools and other = `duration_ms` minus `duration_api_ms`: running the tool calls and Claude Code's own work
   between requests. The JSON gives no per-tool timing, so skill loading and look-ups are counted (calls),
-  not timed apart: "skill reads" are Read calls on the skill's own files, "look-ups" every other tool call.
+  not timed apart: "skill reads" are calls that read the skill's own files (with Read or a shell `cat`),
+  "look-ups" every other tool call. "Shell calls" are the Bash or PowerShell ones: on this machine each one
+  takes 15-35 s to start, against about 1 s for a Read, so they explain most of a slow card's tool time.
 - Tokens = input + output + cache read + cache write over every request of the turn. Most of it is the system
   prompt and the expanded skill re-read from cache on each request, so tokens grow with the number of requests
   (turns), not with the card's length. The skill's own text arrives inside the first request; the JSON can't
@@ -67,12 +76,12 @@ def run_one(message, practice, i):
 
 def render(rows, message, n):
     out = [f"Card latency · `{message[:80]}` · model {cs.DEFAULT_MODEL} · effort {cs.DEFAULT_EFFORT} · {n} runs", "",
-           "| run | wall s | start-up s | model s | tools+other s | requests | skill reads | look-ups | tokens | "
-           "in | out | cache read | cache write | $ | card |", "|" + "---|" * 15]
+           "| run | wall s | start-up s | model s | tools+other s | requests | skill reads | look-ups | shell calls | tokens | "
+           "in | out | cache read | cache write | $ | card |", "|" + "---|" * 16]
     for r in rows:
         u = r["usage"]
         out.append(f"| {r['run']} | {r['wall']:.1f} | {r['wall'] - r['cc']:.1f} | {r['api']:.1f} | "
-                   f"{r['cc'] - r['api']:.1f} | {r['turns']} | {r['skill_reads']} | {r['lookups']} | {r['tokens']} | "
+                   f"{r['cc'] - r['api']:.1f} | {r['turns']} | {r['skill_reads']} | {r['lookups']} | {r['shell_calls']} | {r['tokens']} | "
                    f"{u.get('input_tokens', 0)} | {u.get('output_tokens', 0)} | {u.get('cache_read_input_tokens', 0)} | "
                    f"{u.get('cache_creation_input_tokens', 0)} | {r['cost']:.2f} | {'yes' if r['card'] else 'NO'} |")
     out += ["", "| measure | median | worst |", "|---|---|---|"]
@@ -86,6 +95,7 @@ def render(rows, message, n):
             ("  cache write", [r["usage"].get("cache_creation_input_tokens", 0) for r in rows], "{:.0f}"),
             ("  output", [r["usage"].get("output_tokens", 0) for r in rows], "{:.0f}"),
             ("requests", [r["turns"] for r in rows], "{:.0f}"),
+            ("shell calls", [r["shell_calls"] for r in rows], "{:.0f}"),
             ("cost $", [r["cost"] for r in rows], "{:.2f}")):
         med, worst = median_and_worst(values)
         out.append(f"| {label} | {fmt.format(med)} | {fmt.format(worst)} |")

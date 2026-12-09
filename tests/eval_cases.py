@@ -151,3 +151,12 @@ def lint_quality(case_dir):
     if not any(m.get("type") == "llm" for m, _ in graders(case_dir / "raw").values()):
         problems.append("no llm grader: the quality checklist is judged")
     return problems
+
+
+def overlapping_quality_names_in(names):
+    """Pairs (a, b) where b starts with a + "-": the glob `a-*` that selects a's arms would also select b's."""
+    return [(a, b) for a in sorted(names) for b in sorted(names) if a != b and b.startswith(a + "-")]
+
+
+def overlapping_quality_names(quality_dir):
+    return overlapping_quality_names_in([p.name for p in Path(quality_dir).iterdir() if p.is_dir()])

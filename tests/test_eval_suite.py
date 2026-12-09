@@ -32,6 +32,13 @@ class RealSuite(unittest.TestCase):
         for case in cases:
             self.assertEqual(ec.lint_quality(case), [], case.name)
 
+    def test_no_quality_case_name_extends_another(self):
+        # The quality runner selects a case's arms with the glob `<case>-*`; `vague-summary-long` would be
+        # run (and paid for) along with `vague-summary`.
+        self.assertEqual(ec.overlapping_quality_names(EVALS / "quality"), [])
+        self.assertEqual(ec.overlapping_quality_names_in(["vague", "vague-summary", "paste"]),
+                         [("vague", "vague-summary")])
+
     def test_every_card_case_is_well_formed(self):
         cases = sorted(p for p in (EVALS / "cards").iterdir() if p.is_dir())
         self.assertGreaterEqual(len(cases), 2)
