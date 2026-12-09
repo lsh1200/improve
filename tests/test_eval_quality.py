@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from unittest import mock
 
@@ -119,14 +120,48 @@ class SealedWorkspace(unittest.TestCase):
         self.assertFalse(root.exists())
 
 
+class UnplantedScore(unittest.TestCase):
+    def test_only_the_whole_suite_gate_is_swapped(self):
+        self.assertEqual(q.unplanted({"a": ["tests_ok", "dedupe_ok"], "b": ["bug_fixed"]}),
+                         {"a": ["no_new_test_failures", "dedupe_ok"], "b": ["bug_fixed"]})
+
+    def test_the_official_gate_is_unchanged(self):
+        self.assertEqual(q.hidden_checks("still-slow")["nothing-else"], ["tests_ok"])
+
+
 class CostCap(unittest.TestCase):
     # The runner, not the CLI, owns the cap in the driver backend: once it is reached nothing new may start,
     # and a session never gets more than what is left.
     def test_shares_never_exceed_the_cap_and_nothing_starts_after_it(self):
         ledger = q.Ledger(6.0)
         self.assertEqual(ledger.reserve(5.0), 5.0)
-        self.assertEqual(ledger.reserve(5.0), 1.0)
+        ledger.settle(5.0, 5.0)
+        self.assertEqual(ledger.reserve(5.0), 1.0)  # nothing else is running: the last of the money
+        ledger.settle(1.0, 1.0)
         self.assertIsNone(ledger.reserve(5.0))
+
+    def test_a_call_waits_for_running_calls_instead_of_starting_with_too_little(self):
+        # Seen 2026-12-10: under a 3.10 USD cap a judge vote was handed the few cents left beside the running calls,
+        # hit its own --max-budget-usd (error_max_budget_usd, exit 1, no verdict) and the run scored 0 on every item.
+        ledger = q.Ledger(1.0)
+        first = ledger.reserve(0.8)
+        got = []
+        waiter = threading.Thread(target=lambda: got.append(ledger.reserve(0.5)))
+        waiter.start()
+        waiter.join(0.2)
+        self.assertTrue(waiter.is_alive())  # 0.2 left beside a running 0.8: it waits
+        ledger.settle(first, 0.1)
+        waiter.join(5)
+        self.assertEqual(got, [0.5])
+
+    def test_a_smaller_session_share_lets_both_arms_start_under_a_small_cap(self):
+        # Seen 2026-12-10: with a 5 USD cap each Haiku session reserved 5 USD, so the improve arm never started.
+        driver = q.drivers.load("claude")
+        with mock.patch.object(driver, "start", return_value=fake_step(0.02)), \
+                mock.patch.object(q, "judge_vote", fake_vote(0.1)), home_tmp() as d:
+            rows, cost, partial = q.run_driver("vague-summary", 1, 5.0, 2, q.Path(d), agent="claude",
+                                               session_budget=0.5)
+        self.assertEqual([len(rows["raw"]), len(rows["improve"])], [1, 1])
 
     def test_money_not_spent_comes_back(self):
         ledger = q.Ledger(6.0)
@@ -615,6 +650,19 @@ class CapCountsAgentAndJudge(unittest.TestCase):
             row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), ledger, q.drivers.Gate())
         self.assertAlmostEqual(ledger.spent, 1.0 + 3 * 0.4)
         self.assertAlmostEqual(row["cost"], 1.0 + 3 * 0.4)
+
+    def test_a_setup_that_fails_gives_its_share_back(self):
+        # Before: a share reserved for a session whose sandbox setup raised was never settled, so the cap shrank
+        # for the whole run and a call waiting on it could wait forever.
+        driver = q.drivers.load("claude")
+        ledger = q.Ledger(1.0)
+        items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+        with mock.patch.object(driver, "new_sandbox", side_effect=RuntimeError("scaffold failed")), home_tmp() as d:
+            with self.assertRaises(RuntimeError):
+                q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), ledger, q.drivers.Gate(),
+                             session_budget=0.8)
+        self.assertAlmostEqual(ledger.reserved, 0.0)
+        self.assertEqual(ledger.reserve(0.8), 0.8)  # does not wait
 
     def test_plugin_eval_over_the_cap_counting_the_judge_is_partial(self):
         result = {"costUsd": 3.70, "partial": False, "durationSeconds": 84, "cases": [
