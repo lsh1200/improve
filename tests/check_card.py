@@ -621,7 +621,8 @@ def split_suggestion(card, args):
 
 
 def _part_texts(card):
-    """{n: text an ask is looked for in}: the part line and the part's Goal and Done means, lower-cased."""
+    """{n: text an ask is looked for in}: the part line, the part's title line and its Goal and Done means,
+    lower-cased."""
     def labelled(lines, labels):
         out, keep = [], False
         for line in lines:
@@ -634,7 +635,8 @@ def _part_texts(card):
         return {1: labelled(_block(card, "Rewrite") or [], ("Goal:", "Done means:")).lower()}
     lines = _part_lines(card)
     _, rewrites = _split_by_part(_block(card, "Rewrite"))
-    return {n: (" ".join(lines.get(n, ("", 0, "", ""))[i] for i in (0, 3)) + " " +
+    titles = {int(m.group(1)): line for line in _block(card, "Rewrite") or [] for m in [PART_START.match(line)] if m}
+    return {n: (" ".join(lines.get(n, ("", 0, "", ""))[i] for i in (0, 3)) + " " + titles.get(n, "") + " " +
                 labelled(rewrites.get(n, []), ("Goal:", "Done means:"))).lower()
             for n in sorted(set(lines) | set(rewrites))}
 

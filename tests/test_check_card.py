@@ -785,6 +785,14 @@ class MultiPart(unittest.TestCase):
         expect = dict(MULTI_EXPECT, parts=2, groups=[["cause"], ["fix", "readme"]])
         self.assertEqual(set(self.failing(MULTI_CARD, **expect)), {"part-count", "part-merges"})
 
+    def test_ask_found_in_the_part_title(self):
+        # Seen live: the word that names an ask sat only in the part's title line.
+        card = MULTI_CARD.replace("Goal: the cause of the gap", "Goal: the reason for the gap").replace(
+            "Done means: the cause at file:line, with real output", "Done means: named at file:line, with real output").replace(
+            "the cause is named at file:line", "it is named at file:line")
+        expect = dict(MULTI_EXPECT, asks=dict(MULTI_EXPECT["asks"], cause=r"why"))
+        self.assertEqual(self.failing(card, **expect), {})
+
     def test_ask_not_found(self):
         expect = dict(MULTI_EXPECT, asks=dict(MULTI_EXPECT["asks"], readme=r"changelog"))
         self.assertEqual(set(self.failing(MULTI_CARD, **expect)), {"part-merges"})

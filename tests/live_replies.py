@@ -305,9 +305,14 @@ def part_lines(card):
     return {int(m.group(1)): m.group(0) for m in PART_LINE.finditer(card)}
 
 
+PART_TITLE = re.compile(r"^> Part (\d+) · (.+)$", re.MULTILINE)
+
+
 def part_with(card, pattern):
-    """The number of the first part whose card line matches pattern, or None."""
-    return next((n for n, line in sorted(part_lines(card).items()) if re.search(pattern, line, re.IGNORECASE)), None)
+    """The number of the first part whose card line or rewrite title ("> Part n · ...") matches pattern, or None."""
+    titles = {int(m.group(1)): m.group(2) for m in PART_TITLE.finditer(card)}
+    return next((n for n, line in sorted(part_lines(card).items())
+                 if re.search(pattern, line + " " + titles.get(n, ""), re.IGNORECASE)), None)
 
 
 def parts_report(text):

@@ -130,6 +130,12 @@ class PartsCases(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("FAIL part-count: expected 4 parts, the card has 3", rep)
 
+    def test_a_part_is_found_by_its_rewrite_title(self):
+        # Seen live: the part lines named only the checks; the asks were in the "Part n · title" lines.
+        three = THREE.replace("prints HELLO, WORLD", "prints the greeting in capitals").replace(
+            "notes.md describes mean and median", "the file describes mean and median")
+        self.assertEqual((lr.part_with(three, "shout"), lr.part_with(three, "notes")), (2, 3))
+
     def test_report_parser(self):
         self.assertEqual(lr.parts_report(report((1, "done"), (2, "blocked"))),
                          {1: ("done", ""), 2: ("blocked", "the flag clashes with argparse")})

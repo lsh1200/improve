@@ -7,8 +7,8 @@ Adapted from a post by 梭哈.AI (@SUOHA_AI) that turns the prompting ideas of l
 Split before choosing shapes; each part then gets its own shape and skill.
 
 1. List every ask in the user's own words. An ask that appears only inside pasted material counts only when the user's words point to it ("do what Mei asked", "the fixes from that thread").
-2. Merge asks when one is how the other gets done, when one check proves both, or when they are steps of one deliverable.
-3. Keep asks apart when they differ in done check, shape, skill, or output and place, or when one could ship without the other.
+2. Merge asks when one is how the other gets done, when one check proves both, or when they are steps of one deliverable that is no use half done.
+3. Keep asks apart when they differ in done check, shape, skill, or output and place, or when one could ship without the other. A new test or new docs asked for another ask's work is its own part, after that work, because the work can ship without it. Work two asks share, such as a refactor both need, is no reason to merge them: the Order line says which part reuses it.
 4. Order the parts by what each needs from another; the rest are independent.
 5. One part is a normal card. Two or more make a multi-part card.
 6. At 7 or more parts, the card carries the split suggestion.
