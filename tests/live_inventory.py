@@ -111,11 +111,13 @@ def writing(options):
 
 def audit(steps):
     """What the Claude driver's guard hook logged against the case: (calls it denied, shell calls other than the
-    echo, tool calls with no decision for the same id and tool)."""
+    echo and the one-folder listing the guard allowed, tool calls with no decision for the same id and tool)."""
+    import session_guard
     log = [g for s in steps for g in getattr(s, "guard", [])]
     denied = [g for g in log if g.get("decision") != "allow"]
     shells = [g for g in log if g.get("tool") in ("Bash", "PowerShell")
-              and str(g.get("command", "")).strip() not in ECHO_COMMANDS]
+              and str(g.get("command", "")).strip() not in ECHO_COMMANDS
+              and not (g.get("decision") == "allow" and session_guard.LISTING.match(str(g.get("command", ""))))]
     import claude_session
     unjudged = [c for s in steps for c in claude_session.unjudged(getattr(s, "tool_calls", []), getattr(s, "guard", []))]
     return denied, shells, unjudged
@@ -154,6 +156,8 @@ def body_reads(steps, folder):
             if name == "Grep":
                 if inp.get("output_mode") == "content":
                     out.append(call)
+                continue
+            if not path.exists():  # trying a SKILL.md that is not there reads nothing (the Not read line)
                 continue
             end = frontmatter_end(path) if path.is_file() else None
             last = int(inp.get("offset") or 1) + int(inp.get("limit") or 2000) - 1
@@ -559,7 +563,7 @@ def run_case(name, driver, options):
         if getattr(driver, "__name__", "") == "claude_session":
             denied, shells, unjudged = audit(c.steps)
             c.expect("guard: no call denied (real folders, writes outside the sandbox, other shell)", not denied, denied)
-            c.expect("guard: no shell call but the echo", not shells, shells)
+            c.expect("guard: no shell call but the echo and the folder listing", not shells, shells)
             c.expect("guard: judged every tool call", not unjudged, unjudged)
         else:  # Codex has no hook: a text check on the commands it ran
             touched = touched_real(c.steps)

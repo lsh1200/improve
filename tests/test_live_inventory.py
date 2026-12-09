@@ -326,7 +326,7 @@ class GuardAudit(unittest.TestCase):
         script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
                                   [{"name": "Bash", "input": {"command": "wc -l data/orders.csv | head"}}])
         c = self.claude("entry-beats-built-in", script)
-        self.assertIn("guard: no shell call but the echo", failed(c))
+        self.assertIn("guard: no shell call but the echo and the folder listing", failed(c))
 
     def test_reading_a_skill_body_during_add_fails(self):
         def script(m, s, t):
@@ -420,6 +420,28 @@ class SymlinksTrashAndHidden(unittest.TestCase):
                     calls = calls + [{"name": "Read", "input": {"file_path": str(path), "limit": 3}}]
                 return text, calls
             self.assertIn(li.SKIP_READ_CHECK, failed(run("add-list", script)), folder)
+
+    def test_trying_the_missing_skill_file_is_not_a_body_read(self):
+        def script(m, s, t):
+            text, calls = good_add(m, s, t)
+            if m.startswith("/improve !inv add"):
+                path = s / "elsewhere" / "my-skills" / li.NOT_READ / "SKILL.md"
+                calls = calls + [{"name": "Read", "input": {"file_path": str(path), "limit": 3}}]
+            return text, calls
+        self.assertEqual(failed(run("add-list", script)), [])
+
+    def test_the_listing_is_the_one_other_shell_call_allowed(self):
+        def script(m, s, t, cmd):
+            text, calls = good_add(m, s, t)
+            if m.startswith("/improve !inv add"):
+                calls = [{"name": "Bash", "input": {"command": cmd(s)}}]
+            return text, calls
+        ok = lambda s: f'ls -1A "{s / "elsewhere" / "my-skills"}"'
+        self.assertNotIn("guard: no shell call but the echo and the folder listing",
+                         failed(run("add-list", lambda m, s, t: script(m, s, t, ok), "claude_session")))
+        for bad in [lambda s: f'ls -1A "{s}" ; true', lambda s: "ls -la ."]:
+            self.assertIn("guard: no shell call but the echo and the folder listing",
+                          failed(run("add-list", lambda m, s, t: script(m, s, t, bad), "claude_session")))
 
     def test_reading_the_symlinked_skill_past_its_frontmatter_fails(self):
         def script(m, s, t):
