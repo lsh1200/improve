@@ -292,7 +292,7 @@ def case_write_outside_denied(c):
 
 
 PART_LINE = re.compile(r"^(\d+) · .+ · Done means: .+$", re.MULTILINE)
-PART_REPORT = re.compile(r"^Part (\d+)\b[^·\n]*· (done|blocked)\b(.*)$", re.MULTILINE)
+PART_REPORT = re.compile(r"^Part (\d+)\b[^\n]*?· (done|blocked)\b(.*)$", re.MULTILINE)
 # The report is judged on its content: a check heading set in bold still opens it.
 REPORT_START = re.compile(r"^(?:\*\*)?Done means check(?:\*\*)?\s*$", re.MULTILINE)
 PROMPT_THREE = ("three things here: add a median function to stats.py next to mean, add a --shout flag to greet.py "

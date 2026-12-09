@@ -140,8 +140,10 @@ class PartsCases(unittest.TestCase):
     def test_report_seen_live_is_read(self):
         # Seen live: a bold check heading, and a merged part named in brackets before its status.
         text = ("Notes.\n\n**Done means check**\n\nPart 1 · done\n- met: x — y\n"
-                "Part 2 (merged 2 and 3) · blocked: no shell in this session\n- not proven: z — not run")
-        self.assertEqual(lr.parts_report(text), {1: ("done", ""), 2: ("blocked", "no shell in this session")})
+                "Part 2 (merged 2 and 3) · blocked: no shell in this session\n- not proven: z — not run\n"
+                "Part 3 · sorted_copy helper · done\n- met: q — r")
+        self.assertEqual(lr.parts_report(text), {1: ("done", ""), 2: ("blocked", "no shell in this session"),
+                                                 3: ("done", "")})
 
     def test_report_parser(self):
         self.assertEqual(lr.parts_report(report((1, "done"), (2, "blocked"))),
