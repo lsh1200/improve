@@ -1,0 +1,30 @@
+/improve · Just do it (4) · already strong · runner-up: none
+
+Why: No shape row fits. The prompt already gives a clear goal, a pass/fail check (exactly 3 lines, a test that fails before the change) and the files, so it is already strong. Assumed: ties in revenue are ordered by product name; an N larger than the product count lists every product; only the By product section changes. Looked up: csvsummary/cli.py, csvsummary/report.py, csvsummary/stats.py, tests/test_report.py, data/orders.csv (40 rows, 5 products), and the improve skill's references.
+
+You want: Add a `--top N` option so `python -m csvsummary data/orders.csv --top 3` lists only the 3 products with the highest revenue under `By product:`, highest first, with a test in tests/test_report.py that fails before the change.
+
+Rewrite
+> Goal: `python -m csvsummary data/orders.csv --top N` prints only the N products with the highest revenue under `By product:`, highest first, with ties ordered by product name; when N is more than the number of products, all of them are listed.
+>
+> Known: `main` in `csvsummary/cli.py` (lines 9–12) parses only the `path` argument, and `build_summary` in `csvsummary/report.py` (lines 19–21) sorts the By product lines by name. Revenue per product comes from `stats.totals_by` (`csvsummary/stats.py`, lines 12–16).
+>
+> Constraints: keep the existing tests in `tests/test_report.py` unchanged, because `test_product_lines_sorted` checks the alphabetical order that runs without `--top` keep.
+>
+> Be empirical: base each claim on something you ran or read, and show it.
+>
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+>
+> Done means:
+> - `python -m csvsummary data/orders.csv --top 3` prints exactly 3 lines after `By product:`, and they are the 3 products with the highest revenue in `data/orders.csv`, highest first.
+> - `python -m csvsummary data/orders.csv` prints the same output as before the change.
+> - The new `--top` test in `tests/test_report.py` passes, and the rest of the test suite passes.
+>
+> Proof to show: the `--top 3` output, the default output before and after, the new test failing before the change, and the full test run.
+
+Bold
+> Also reject an N that is zero, negative or not an integer with a clear argparse error, and cover that with a test.
+>
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
