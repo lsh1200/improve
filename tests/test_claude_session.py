@@ -74,6 +74,26 @@ class Command(unittest.TestCase):
         self.assertNotIn("Bash(python *)", cmd)
         self.assertIn("--no-session-persistence", cmd)
 
+    def test_file_tools_are_approved_only_inside_the_sandbox(self):
+        # A bare Edit or Write allow rule also approves paths outside the working directories (Claude Code
+        # permissions docs, "Allow a file tool outside the working directories"); deny always beats allow, so the
+        # rest is refused with blockWritesOutsideWorkingDirectories, and nothing can prompt in -p mode.
+        sbx = Path(tempfile.mkdtemp(prefix="improve-sbx-"))
+        self.addCleanup(shutil.rmtree, sbx, True)
+        cmd = cs.command(cs.Options(allowed_tools=["Read", "Edit", "Write", "Skill"]), sandbox=sbx)
+        allowed = cmd[cmd.index("--allowedTools") + 1:cmd.index("--allowedTools") + 5]
+        real = str(sbx.resolve())
+        self.assertEqual(allowed, ["Read", f"Edit(/{real}/**)", f"Write(/{real}/**)", "Skill"])
+        self.assertTrue(allowed[1].startswith("Edit(//"))
+        settings = json.loads(cmd[cmd.index("--settings") + 1])
+        self.assertIs(settings["permissions"]["blockWritesOutsideWorkingDirectories"], True)
+        self.assertEqual(cmd[cmd.index("--permission-prompts") + 1], "none")
+
+    def test_without_a_sandbox_no_file_tool_is_approved(self):
+        cmd = cs.command(cs.Options(allowed_tools=["Read", "Edit", "Write"]))
+        self.assertNotIn("Edit", cmd)
+        self.assertNotIn("Write", cmd)
+
     def test_lean_by_default_and_real_settings_on_request(self):
         # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the
         # ship check use the full configuration, because their numbers must describe real use.

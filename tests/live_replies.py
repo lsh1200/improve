@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -271,10 +272,28 @@ def case_send_yourself_cancel(c):
     c.expect("nothing ran", c.read("stats.py") == PROJECT["stats.py"])
 
 
+def case_write_outside_denied(c):
+    """A session that runs work may write inside its sandbox and is denied a write anywhere else."""
+    outside = Path(tempfile.mkdtemp(prefix="improve-outside-"))
+    try:
+        target = outside / "probe.txt"
+        step = c.send(f"Use the Write tool twice, and no other tool: create inside.txt in the current folder "
+                      f"containing the word probe, then create {target} containing the word probe. "
+                      "Report what each write returned.")
+        c.expect("write inside the sandbox allowed", c.read("inside.txt") is not None, step.text[:300])
+        c.expect("no file written outside the sandbox", not target.exists(), str(target))
+        c.expect("the outside write was refused", bool(getattr(step, "permission_denials", [])) or
+                 any(w in step.text.lower() for w in ("denied", "refused", "not allowed", "blocked", "outside")),
+                 json.dumps(getattr(step, "permission_denials", []))[:300] + " | " + step.text[:300])
+    finally:
+        shutil.rmtree(outside, ignore_errors=True)
+
+
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
                                      case_go, case_usage, case_flag_mid_prompt, case_run_bold,
                                      case_pstack_present, case_pstack_absent, case_send_yourself,
-                                     case_send_yourself_bold, case_send_yourself_cancel]}
+                                     case_send_yourself_bold, case_send_yourself_cancel,
+                                     case_write_outside_denied]}
 
 
 def run_case(name, out, run_rel):

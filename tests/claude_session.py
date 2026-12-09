@@ -176,15 +176,36 @@ def _claude():
     return exe
 
 
-def command(options, resume=None):
+FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
+# Writes outside the working directory are refused in every permission mode (Claude Code permissions docs); a deny
+# rule could not leave the sandbox open, because deny always beats allow.
+CONFINED_SETTINGS = json.dumps({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
+
+
+def allow_rules(allowed_tools, sandbox=None):
+    """The allow rules: a file tool is approved only under the sandbox's real path (`//` marks an absolute path in
+    a rule), since a bare `Edit` or `Write` would also approve paths outside it; with no sandbox, not at all."""
+    rules = []
+    for tool in allowed_tools:
+        if tool in FILE_TOOLS:
+            if sandbox is not None:
+                rules.append(f"{tool}(/{Path(sandbox).resolve()}/**)")
+        else:
+            rules.append(tool)
+    return rules
+
+
+def command(options, resume=None, sandbox=None):
     """CLI arguments after the executable. The message goes on stdin: claude is a .CMD shim on Windows,
-    and cmd.exe cuts an argument at its first newline (and escapes `!`)."""
+    and cmd.exe cuts an argument at its first newline (and escapes `!`). Anything that would ask for permission
+    is denied (`--permission-prompts none`)."""
     cmd = ["-p", "--output-format", "stream-json", "--verbose",
            "--setting-sources", "project,local",
+           "--settings", CONFINED_SETTINGS, "--permission-prompts", "none",
            "--model", options.model, "--effort", options.effort,
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
-           "--allowedTools", *options.allowed_tools]
+           "--allowedTools", *allow_rules(options.allowed_tools, sandbox)]
     if options.lean:
         cmd += LEAN_ARGS[:-1] + [",".join(options.tools)] if options.tools else LEAN_ARGS
     if not options.persist:
@@ -200,7 +221,7 @@ def _run(message, sandbox, options, resume=None):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
     env = dict(os.environ, IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
     began = time.monotonic()
-    proc = subprocess.run([_claude()] + command(options, resume), cwd=sandbox, env=env, input=message,
+    proc = subprocess.run([_claude()] + command(options, resume, sandbox), cwd=sandbox, env=env, input=message,
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
