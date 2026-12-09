@@ -1,0 +1,29 @@
+{
+ "parts": 2,
+ "changes_code": true,
+ "asks": {
+  "cause": "cause|why|where",
+  "fix": "fix|add(s)? up|sum to|match|correct|count"
+ },
+ "groups": [
+  [
+   "cause"
+  ],
+  [
+   "fix"
+  ]
+ ],
+ "after": [
+  [
+   "cause",
+   "fix"
+  ]
+ ],
+ "shapes": {
+  "cause": 3
+ },
+ "why_fix": [
+  "cause",
+  "fix"
+ ]
+}

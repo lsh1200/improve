@@ -45,6 +45,16 @@ Chinese wording:
 - 可能的线索，请先自己追查后再核对：…
 - 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
 
+## Several parts
+
+With two or more parts (`shapes.md`, Several parts), the Rewrite is:
+
+- An `Order:` line first: which part needs which part's result, and that the others are independent and may run in parallel. Say nothing about subagents or how to run parts in parallel.
+- Then this line: "Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why." In Chinese: 把各部分当作清单，除非受阻，否则完成每一部分。最后逐部分报告：已完成的附上证据，受阻的说明原因。
+- Then each part in order, opening with a line `Part <n> · <a few words naming it>`, followed by its own skill line, its own five skeleton labels, the fixed lines that apply to it, and its own lead as its last line. Each part reads alone: a fact two parts need sits in both, and a part that needs another's result names it ("the cause part 1 found").
+
+The keep-a-sentence test applies within each part.
+
 ## Writing lines
 
 1. No placeholders such as `[...]`, `{...}` or `‹...›`: use the real name, or say what to find out.

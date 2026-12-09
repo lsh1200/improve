@@ -1,0 +1,43 @@
+/improve · 3 parts
+
+Why: The prompt has three asks that can ship separately: the region total bug, the `--region` flag, and the `--csv` export. The CSV test is a step of the export, so it merges into part 3. Part 1 goes first because parts 2 and 3 build on the corrected region totals. Each part is a plain code change with a clear check, so each is Just do it (4). Assumed: `--region` narrows the whole summary (Orders, Revenue, Median, products) to that region and matches names ignoring case and surrounding spaces; `--csv` still prints the summary to the terminal and writes the file with `section,name,value` rows; the test goes in tests/test_export.py. Looked up: csvsummary/cli.py, load.py, report.py, stats.py, tests/test_report.py, tests/test_stats.py, README.md, and data/orders.csv. Lines 37, 39 and 41 hold `North ` with a trailing space, and load.py's parse_row strips every field except region. Nothing was run.
+
+You want: csvsummary gets a `--region` filter, region totals that add up to revenue, and a `--csv` export for Excel, with a test that keeps the export from breaking.
+
+1 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: region lines add up to Revenue, existing test passes
+2 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--region North` shows only North, bad name exits 2
+3 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--csv` file has section,name,value rows that add up, with a test
+
+Rewrite
+> Order: part 1 comes first, because parts 2 and 3 both build on the corrected region totals. Parts 2 and 3 are independent of each other and may run in parallel. Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+> Part 1 · fix the region totals
+> Goal: `python -m csvsummary data/orders.csv` prints By region lines that add up to the Revenue line.
+> Known: rows A1034, A1036 and A1038 of data/orders.csv have the region `North ` with a trailing space. parse_row in csvsummary/load.py strips every text field except region, so their revenue is keyed under `North ` and never reaches the North line.
+> Constraints: the Orders, Revenue, Median and By product lines keep their current values.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: `python -m unittest discover -s tests -t .` passes, including test_region_totals_add_up_to_revenue, which fails on the current code; and the output of `python -m csvsummary data/orders.csv` differs from the current output only in the North line.
+> Proof to show: the failing test output before the fix, and the summary output before and after.
+> Part 2 · add --region
+> Goal: `python -m csvsummary data/orders.csv --region North` prints a summary built only from North orders, with By region listing North alone and By product covering those orders.
+> Known: cli.py defines one positional argument and calls build_summary(load_orders(path)) with no filter. The valid names are the REGIONS tuple in csvsummary/report.py. Part 1 fixes the trailing-space region values this filter has to match.
+> Constraints: the flag only narrows the orders the summary is built from; the layout of the summary stays as it is.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: `python -m csvsummary data/orders.csv --region North` shows Orders equal to the count of distinct North order ids and a By region section with only North, equal to Revenue; `--region north` gives the same output; `--region Mars` exits with status 2 and names the four valid regions; `python -m csvsummary data/orders.csv` output is unchanged from before this change.
+> Proof to show: the output of the North run, the Mars error, and the no-flag run before and after.
+> Part 3 · add the --csv export
+> Goal: `python -m csvsummary data/orders.csv --csv summary.csv` writes the summary as a CSV with the header `section,name,value`, then a summary row each for Orders, Revenue and Median order, a region row per region, and a product row per product; with --region too, the file holds that region's summary; the summary still prints to the terminal.
+> Known: build_summary in csvsummary/report.py builds the printed text from stats.py totals, and cli.py prints it. Part 1 fixes the region figures the file has to add up to. Part 2 adds the --region filter the file follows.
+> Constraints: write the file as UTF-8 with a byte-order mark so Excel reads non-ASCII names correctly, and write numbers as plain digits with two decimals and no thousands separators so Excel reads each value as a number. The CSV rows come from the same totals as the printed summary, not a second calculation. The test writes to a temporary directory, not into the repo.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: `python -m csvsummary data/orders.csv --csv <file>` writes the file; read back with Python's csv module, its first row is `section,name,value` and its region rows add up to its Revenue row to 2 decimals; the new test in tests/test_export.py calls the CLI with --csv, checks the header, row count and region sum, and fails before this change because --csv does not exist.
+> Proof to show: the first lines of the written CSV, and the test output before and after.
+
+Bold
+> Part 1: the test also covers a region with a trailing space and one in lower case, not only the rows in data/orders.csv. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 2: list the four names in the --help text, and add tests for the unknown-name error and for a region with no orders. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 3: add a test for a product name containing a comma, so the CSV quotes it and it stays in one cell. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
