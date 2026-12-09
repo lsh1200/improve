@@ -31,6 +31,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import shutil
 import statistics
 import subprocess
@@ -46,6 +47,7 @@ import drivers
 import eval_cards
 import eval_cases
 import opencode_session
+import output_root
 
 REPO = Path(__file__).resolve().parent.parent
 EVALS = REPO / "evals"
@@ -320,8 +322,13 @@ def check_environment(work):
     return env
 
 
-def collect_project(src, keep, case=None):
-    """Copy a run's final project to `keep` and check it: practice_checks' common checks plus the case's own.
+def as_root(out):
+    return out if isinstance(out, output_root.OutputRoot) else output_root.OutputRoot(out)
+
+
+def collect_project(src, out, rel, case=None):
+    """Copy a run's final project to `rel` under the output root `out` and check it: practice_checks' common
+    checks plus the case's own.
 
     Everything here reads or runs what the model wrote, so it runs as `practice_checks.py collect` in a
     Confinement with opencode_session's collection profile (on macOS: user's home closed, no network, writes only
@@ -354,7 +361,7 @@ def collect_project(src, keep, case=None):
             with opencode_session.Confinement(writable=work, allow_read=[sys.base_prefix]) as confinement:
                 proc = confinement.run(argv, cwd=work, env=check_environment(work), timeout=1800)
             got = json.loads(proc.stdout.strip().splitlines()[-1])
-            links = got["links"] + unpack_project(got["archive"], keep, also_refuse=[src])
+            links = got["links"] + unpack_project(got["archive"], out, rel)
             checks = got["checks"]
         except (subprocess.TimeoutExpired, IndexError, KeyError, ValueError) as e:
             links, checks = [], {"error": f"collect failed: {e!r}"[:300]}
@@ -365,77 +372,71 @@ def collect_project(src, keep, case=None):
         remove_tree(staging)
 
 
-MODEL_WRITABLE = ("improve-oc-", "improve-sbx-", "improve-collect-", "improve-markers")  # sandboxes, staging
+def unpack_project(packed, out, rel, most_bytes=256 * 2 ** 20):
+    """Write a collect archive's regular files and folders to `rel` under the output root `out` (an OutputRoot,
+    or a path that must pass its check), as data: nothing in it is imported or run.
 
-
-def model_writable(path, also=()):
-    """True when `path` lies in a folder a session or check could write: a sandbox, a staging folder, the markers
-    root, or one of `also` (the run's own project)."""
-    real = opencode_session.real_path(path)
-    chain = (real, *real.parents)
-    return (any(f.name.startswith(MODEL_WRITABLE) for f in chain) or
-            any(opencode_session.real_path(a) in chain for a in also))
-
-
-def unpack_project(packed, keep, most_bytes=256 * 2 ** 20, also_refuse=()):
-    """Write a collect archive's regular files and folders to `keep`, as data: nothing in it is imported or run.
-
-    `keep` must not exist yet and must not lie in a model-writable folder (model_writable). The archive goes into
-    a fresh folder the runner makes beside `keep`, every folder on a member's way is opened through its parent's
-    descriptor without following a link (so neither a planted parent nor a member can lead outside), and the
-    finished folder is renamed to `keep`. A member with an absolute path, a `..`, another type (link, device)
-    or a way that fails is left out and returned as [{"path", "target"}]."""
+    `rel` must not exist yet. Everything goes through the root's open descriptor: the archive is unpacked into a
+    fresh folder made beside `rel`, every folder on a member's way is opened from its parent without following a
+    link, files are created without following one, and the finished folder is renamed into place. A member with
+    an absolute path, a `..`, another type (link, device) or a way that fails is left out and returned as
+    [{"path", "target"}]."""
     import base64
     import io
     import tarfile
     from pathlib import PurePosixPath
-    keep = Path(keep)
-    if model_writable(keep, also_refuse):
-        raise ValueError(f"refusing to unpack into {keep}: it lies in a folder a run can write")
-    if os.path.lexists(keep):
-        raise ValueError(f"refusing to unpack into {keep}: it already exists")
-    keep.parent.mkdir(parents=True, exist_ok=True)
-    fresh = Path(tempfile.mkdtemp(prefix=".unpack-", dir=keep.parent))
-    skipped, total = [], 0
-    nofollow = os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0)
-    root = os.open(fresh, os.O_RDONLY | nofollow)
+    out = as_root(out)
+    parts = out.parts(rel)
+    parent = out.open_dir(parts[:-1])
     try:
-        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed)), mode="r:gz") as tar:
-            for member in tar:
-                parts = PurePosixPath(member.name).parts
-                if (not parts or member.name.startswith("/") or ".." in parts or "." in parts
-                        or not (member.isdir() or member.isreg())):
-                    skipped.append({"path": member.name, "target": "(archive member left out)"})
-                    continue
-                folders = parts if member.isdir() else parts[:-1]
-                fds = [root]
-                try:
-                    for name in folders:
-                        try:
-                            os.mkdir(name, 0o755, dir_fd=fds[-1])
-                        except FileExistsError:
-                            pass
-                        fds.append(os.open(name, os.O_RDONLY | nofollow, dir_fd=fds[-1]))
-                    if member.isreg():
-                        total += member.size
-                        if total > most_bytes:
-                            raise ValueError(f"project archive over {most_bytes} bytes")
-                        fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
-                                     dir_fd=fds[-1])
-                        with os.fdopen(fd, "wb") as f:
-                            f.write(tar.extractfile(member).read())
-                except OSError as e:
-                    skipped.append({"path": member.name, "target": f"(left out: {e.strerror})"})
-                finally:
-                    for fd in fds[1:]:
-                        os.close(fd)
-    except BaseException:
+        try:
+            os.stat(parts[-1], dir_fd=parent, follow_symlinks=False)
+            raise ValueError(f"refusing to unpack into {out / rel}: it already exists")
+        except FileNotFoundError:
+            pass
+        fresh = ".new-" + secrets.token_hex(8)
+        os.mkdir(fresh, 0o755, dir_fd=parent)
+        root = os.open(fresh, output_root.DIR_FLAGS, dir_fd=parent)
+        skipped, total = [], 0
+        try:
+            with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed)), mode="r:gz") as tar:
+                for member in tar:
+                    names = PurePosixPath(member.name).parts
+                    if (not names or member.name.startswith("/") or ".." in names or "." in names
+                            or not (member.isdir() or member.isreg())):
+                        skipped.append({"path": member.name, "target": "(archive member left out)"})
+                        continue
+                    folders = names if member.isdir() else names[:-1]
+                    fds = [root]
+                    try:
+                        for name in folders:
+                            try:
+                                os.mkdir(name, 0o755, dir_fd=fds[-1])
+                            except FileExistsError:
+                                pass
+                            fds.append(os.open(name, output_root.DIR_FLAGS, dir_fd=fds[-1]))
+                        if member.isreg():
+                            total += member.size
+                            if total > most_bytes:
+                                raise ValueError(f"project archive over {most_bytes} bytes")
+                            fd = os.open(names[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
+                                         dir_fd=fds[-1])
+                            with os.fdopen(fd, "wb") as f:
+                                f.write(tar.extractfile(member).read())
+                    except OSError as e:
+                        skipped.append({"path": member.name, "target": f"(left out: {e.strerror})"})
+                    finally:
+                        for fd in fds[1:]:
+                            os.close(fd)
+        except BaseException:
+            os.close(root)
+            remove_tree(out.path.joinpath(*parts[:-1], fresh))
+            raise
         os.close(root)
-        remove_tree(fresh)
-        raise
-    os.close(root)
-    os.rename(fresh, keep)
-    return skipped
+        os.rename(fresh, parts[-1], src_dir_fd=parent, dst_dir_fd=parent)
+        return skipped
+    finally:
+        os.close(parent)
 
 
 def remove_tree(folder):
@@ -491,30 +492,33 @@ def unsealed_workspace(temp_root):
     return temp_root / "home" / "cwd"
 
 
-def collect_run(run, keep_dir, case=None):
-    """Copy what a run produced out of plugin eval's kept temp folder, check it, then delete the temp folder."""
+def collect_run(run, out, rel, case=None):
+    """Copy what a run produced out of plugin eval's kept temp folder to `rel` under the output root `out`, check
+    it, then delete the temp folder."""
     trace = Path(run["tracePath"])
     temp_root = trace.parents[1]
     workspace = unsealed_workspace(temp_root)
-    keep_dir.mkdir(parents=True, exist_ok=True)
-    (keep_dir / "final.txt").write_text(final_text(trace), encoding="utf-8")
-    if trace.exists():
-        shutil.copy2(trace, keep_dir / "trace.jsonl")
-    checks = collect_project(workspace, keep_dir / "project", case) if workspace.is_dir() else {}
+    out.mkdir(rel)
+    out.write(f"{rel}/final.txt", final_text(trace))
+    if trace.is_file() and not trace.is_symlink():
+        out.write(f"{rel}/trace.jsonl", trace.read_bytes())
+    checks = collect_project(workspace, out, f"{rel}/project", case) if workspace.is_dir() else {}
     shutil.rmtree(temp_root, ignore_errors=True)
     return checks
 
 
-def run_rows(result, case, out_dir):
+def run_rows(result, case, out):
     """Per arm, per run: score, the items passed, practice checks, cost, time, error."""
+    out = as_root(out)
     rows = {a: [] for a in ARMS}
     for c in result["cases"]:
         arm_name = c["name"][len(case) + 1:]
         if arm_name not in rows:
             continue
         for i, run in enumerate(c["arms"]["with"], 1):
-            keep = out_dir / "runs" / f"{arm_name}-{i}"
-            checks = collect_run(run, keep, case) if run.get("tracePath") else {}
+            rel = f"runs/{arm_name}-{i}"
+            keep = out / rel
+            checks = collect_run(run, out, rel, case) if run.get("tracePath") else {}
             items, gated = gate({g["name"]: g["passed"] for g in run.get("graders", [])}, checks, hidden_checks(case))
             graded = [v for v in items.values()]
             calls = shell_calls(stream_events(keep / "trace.jsonl"))
@@ -619,7 +623,7 @@ def judge_vote(prompt, names, ledger):
     return verdicts, cost, error
 
 
-def driver_run(driver, case, arm_name, i, items, out_dir, ledger, pause):
+def driver_run(driver, case, arm_name, i, items, out, ledger, pause):
     """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
     the cap was reached before it started."""
     meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
@@ -627,8 +631,9 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, pause):
     budget = ledger.reserve(SESSION_BUDGET_USD) if paid else 0.0
     if budget is None:
         return None
-    keep = out_dir / "runs" / f"{arm_name}-{i}"
-    keep.mkdir(parents=True, exist_ok=True)
+    out = as_root(out)
+    rel = f"runs/{arm_name}-{i}"
+    keep = out.mkdir(rel)
     scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
     if driver.__name__ == "opencode_session":
         sandbox = driver.new_sandbox(scaffold=scaffold)
@@ -641,7 +646,7 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, pause):
             raise RuntimeError(f"{case} needs its setup.sh, which only the opencode backend runs")
         sandbox, extra = driver.new_sandbox(eval_cases.practice_files()), {}
     opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
-                          transcript=keep / "trace.jsonl", **extra)
+                          transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
     row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model}
     started = True
     try:
@@ -653,11 +658,11 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, pause):
     except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
         ledger.settle(budget, 0.0)
         row["error"], final, started = repr(e)[:300], "", False
-    (keep / "final.txt").write_text(final, encoding="utf-8")
+    out.write(f"{rel}/final.txt", final)
     events = stream_events(keep / "trace.jsonl")
     calls = shell_calls(events)
     row["commands"], row["ran"] = [c["command"] for c in calls if executed(c)], ran(calls)
-    row["checks"] = collect_project(sandbox, keep / "project", case)
+    row["checks"] = collect_project(sandbox, out, f"{rel}/project", case)
     driver.remove_sandbox(sandbox)
     names = list(items)
     prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
@@ -677,8 +682,9 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, pause):
     return row
 
 
-def run_driver(case, runs, cap, concurrency, out_dir, agent="opencode", model=None):
+def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None):
     """Both arms through a session driver. Returns (rows, cost, partial)."""
+    out = as_root(out)
     driver = drivers.load(agent)
     if model:
         driver.Options = functools.partial(driver.Options, model=model)
@@ -686,7 +692,7 @@ def run_driver(case, runs, cap, concurrency, out_dir, agent="opencode", model=No
     ledger, pause = Ledger(cap), drivers.Gate()
     jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out_dir, ledger, pause), jobs))
+        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out, ledger, pause), jobs))
     rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
     partial = any(r is None or r["error"] for r in done) or ledger.refused > 0
     return rows, ledger.spent, partial
@@ -695,19 +701,21 @@ def run_driver(case, runs, cap, concurrency, out_dir, agent="opencode", model=No
 THRESHOLD_EXIT = 1  # plugin eval's exit when a case scores under --threshold; 2 means its cost cap was hit
 
 
-def run_plugin_eval(case, runs, cap, concurrency, out_dir):
+def run_plugin_eval(case, runs, cap, concurrency, out):
     """Both arms through claude plugin eval. Returns (rows, cost, partial, inner seconds, problems) or an error
     string."""
+    out = as_root(out)
+    out_dir = out.path
     cmd = plugin_eval_cmd(case, runs, cap, out_dir, concurrency)
     env = dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL=EFFORT, MSYS_NO_PATHCONV="1")
     print("$ " + " ".join(cmd), flush=True)
     proc = subprocess.run([shutil.which("claude") or "claude"] + cmd[1:], cwd=REPO, env=env,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    (out_dir / "plugin-eval.stderr.txt").write_text(proc.stderr, encoding="utf-8")
+    out.write("plugin-eval.stderr.txt", proc.stderr)
     if not (out_dir / "result.json").exists():
         return f"plugin eval exited {proc.returncode} without a result:\n{proc.stderr[-2000:]}"
     result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
-    rows, cost = run_rows(result, case, out_dir), total_cost(result)
+    rows, cost = run_rows(result, case, out), total_cost(result)
     problems = []
     if proc.returncode not in (0, THRESHOLD_EXIT):
         problems.append(f"plugin eval exited {proc.returncode}" + (" (cost cap hit)" if proc.returncode == 2 else ""))
@@ -771,7 +779,8 @@ def build_parser():
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
     parser.add_argument("-j", "--concurrency", type=int, default=2,
                         help="runs at once (default 2: other workers share the free tier)")
-    parser.add_argument("--out", help="report folder (default: evals/results/quality-<case>-<backend>-<time>)")
+    parser.add_argument("--out", help="report folder inside your home folder (default: "
+                        "evals/results/quality-<case>-<backend>-<time>)")
     return parser
 
 
@@ -785,17 +794,20 @@ def main(argv=None):
         print("case does not follow the format:\n- " + "\n- ".join(problems))
         return 2
     items = sorted(eval_cases.graders(EVALS / "quality" / args.case / "raw"))
-    out_dir = Path(args.out or EVALS / "results" /
-                   time.strftime(f"quality-{args.case}-{args.backend}-%Y%m%d-%H%M%S")).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out, refused = output_root.verified(args.out or EVALS / "results" /
+                                        time.strftime(f"quality-{args.case}-{args.backend}-%Y%m%d-%H%M%S"))
+    if refused:  # checked before any session starts
+        print(refused)
+        return 2
+    out_dir = out.path
     began = time.monotonic()
     inner, problems = None, []
     if args.backend != "plugin-eval":
         print(f"{args.backend} · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
-        rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir,
+        rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out,
                                          agent=args.backend, model=args.model)
     else:
-        got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir)
+        got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out)
         if isinstance(got, str):
             print(got)
             return 1
@@ -807,7 +819,7 @@ def main(argv=None):
     cmp = compare([r["score"] for r in rows["raw"]], [r["score"] for r in rows["improve"]])
     report = render(args.case, args.backend, rows, cmp, cost, partial, wall, args.runs, args.concurrency, items, inner,
                     problems)
-    (out_dir / "report.md").write_text(report + "\n", encoding="utf-8")
+    out.write("report.md", report + "\n")
     print(report)
     print(f"\nReport folder: {out_dir}")
     return 0 if not partial and all(not r["error"] for a in ARMS for r in rows[a]) else 1

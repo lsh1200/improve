@@ -302,7 +302,7 @@ class Options:
     effort: str = ""            # OpenCode's model variant (provider/model#variant); empty for the default
     timeout_s: int = DEFAULT_TIMEOUT_S
     max_budget_usd: float = 0.0  # free models: no cost; kept so callers can treat every driver alike
-    transcript: object = None    # a file path: each turn's raw JSON events are written there
+    transcript: object = None    # a file path or a callable taking the text: each turn's raw JSON events
     improve_data_dir: object = None  # IMPROVE_DATA_DIR for the session (default: <project>/.improve-data)
     allow_dirs: list = field(default_factory=list)  # folders outside the project the file tools may read
     expand_skill: bool = True    # send `/improve ...` expanded, as Claude Code does (False: literal, model finds it)
@@ -546,7 +546,9 @@ def _run(message, sandbox, options, session=None):
                                env=environment(sandbox, options.improve_data_dir, options.allow_dirs),
                                timeout=options.timeout_s)
     wall = time.monotonic() - began
-    if options.transcript:
+    if callable(options.transcript):  # a runner's writer (eval_quality writes through its output root)
+        options.transcript(proc.stdout)
+    elif options.transcript:
         Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
     try:
         parsed = parse_events(proc.stdout.splitlines())

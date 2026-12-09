@@ -21,6 +21,7 @@ import check_card
 import claude_session as cs
 import drivers
 import eval_cases
+import output_root
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -125,9 +126,14 @@ def main(argv=None):
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--case", default="add-top-option", help="card case folder under evals/cards/")
     parser.add_argument("-j", "--concurrency", type=int, default=1)
-    parser.add_argument("--out", help="report folder (default: evals/results/latency-<time>)")
+    parser.add_argument("--out", help="report folder inside your home folder (default: evals/results/latency-<time>)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
+    out, refused = output_root.verified(args.out or REPO / "evals" / "results" /
+                                        time.strftime("latency-%Y%m%d-%H%M%S"))
+    if refused:  # checked before any session starts
+        print(refused)
+        return 2
     global cs
     cs = drivers.load(args.agent)
     case = eval_cases.load_card(REPO / "evals" / "cards" / args.case)
@@ -136,11 +142,9 @@ def main(argv=None):
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
         rows = list(pool.map(lambda i: run_one(case.message, practice, i), range(1, args.runs + 1)))
     report = render(rows, case.message, args.runs) + f"\nWhole measurement: {time.monotonic() - began:.0f} s."
-    out_dir = Path(args.out or REPO / "evals" / "results" / time.strftime("latency-%Y%m%d-%H%M%S")).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "report.md").write_text(report + "\n", encoding="utf-8")
+    out.write("report.md", report + "\n")
     print(report)
-    print(f"\nReport: {out_dir / 'report.md'}")
+    print(f"\nReport: {out / 'report.md'}")
     return 0 if all(r["card"] for r in rows) else 1
 
 

@@ -17,6 +17,18 @@ from unittest import mock
 
 import eval_quality as q
 
+RESULTS = q.EVALS / "results"  # inside the home folder, as every output root must be
+
+
+def home_tmp():
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=".offline-test-", dir=RESULTS)
+
+
+def home_mkdtemp(prefix):
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    return q.Path(tempfile.mkdtemp(prefix=".offline-test-" + prefix, dir=RESULTS))
+
 
 class Verdict(unittest.TestCase):
     def test_gap_wider_than_both_spreads_is_a_win(self):
@@ -92,10 +104,10 @@ class SealedWorkspace(unittest.TestCase):
         shutil.copytree(q.EVALS / "practice", root / "sealed" / "home" / "cwd")
         q.os.chmod(root / "sealed", 0)
         q.os.chmod(root, 0o500)
-        keep = q.Path(tempfile.mkdtemp(prefix="keep-"))
+        keep = home_mkdtemp("keep-")
         self.addCleanup(shutil.rmtree, keep, True)
         try:
-            checks = q.collect_run({"tracePath": str(root / "out" / "trace.jsonl")}, keep / "run")
+            checks = q.collect_run({"tracePath": str(root / "out" / "trace.jsonl")}, q.as_root(keep), "run")
         finally:
             if root.exists():
                 q.os.chmod(root, 0o700)
@@ -128,7 +140,7 @@ class CostCap(unittest.TestCase):
         real = cs.start
         cs.start = lambda *a, **k: started.append(a)
         try:
-            with tempfile.TemporaryDirectory() as d:
+            with home_tmp() as d:
                 rows, cost, partial = q.run_driver("vague-summary", 1, 0.0, 2, q.Path(d), agent="claude")
         finally:
             cs.start = real
@@ -166,7 +178,7 @@ class NoJudgeWithoutARun(unittest.TestCase):
         q.judge_vote = lambda *a, **k: judged.append(1) or ({}, 0.0, None)
         real_tries, q.RATE_LIMIT_TRIES = q.RATE_LIMIT_TRIES, 1
         try:
-            with tempfile.TemporaryDirectory() as d:
+            with home_tmp() as d:
                 items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
                 row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate())
         except RuntimeError as e:  # no safe sandbox root on this machine
@@ -276,9 +288,9 @@ class RunOutputStaysConfined(unittest.TestCase):
         (outside / "secret.txt").write_text("SECRET", encoding="utf-8")
         (project / "notes.txt").symlink_to(outside / "secret.txt")
         (project / "data" / "linked").symlink_to(outside)
-        keep = q.Path(tempfile.mkdtemp(prefix="keep-")) / "project"
+        keep = home_mkdtemp("keep-") / "project"
         self.addCleanup(shutil.rmtree, keep.parent, True)
-        checks = q.collect_project(project, keep)
+        checks = q.collect_project(project, keep.parent, keep.name)
         self.assertTrue((keep / "csvsummary" / "load.py").is_file())
         self.assertFalse(os.path.lexists(keep / "notes.txt"))
         self.assertFalse(os.path.lexists(keep / "data" / "linked"))
@@ -300,9 +312,9 @@ class RunOutputStaysConfined(unittest.TestCase):
         for f in (project / "tests").glob("test_*.py"):
             if f.name != "test_leak.py":
                 f.unlink()
-        keep = q.Path(tempfile.mkdtemp(prefix="keep-")) / "project"
+        keep = home_mkdtemp("keep-") / "project"
         self.addCleanup(shutil.rmtree, keep.parent, True)
-        checks = q.collect_project(project, keep)
+        checks = q.collect_project(project, keep.parent, keep.name)
         self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (1, True), checks)
 
 
@@ -317,7 +329,7 @@ class CollectionBoundary(unittest.TestCase):
         for f in (project / "tests").glob("test_*.py"):
             f.unlink()
         (project / "tests" / "test_boundary.py").write_text(body, encoding="utf-8")
-        keep = q.Path(tempfile.mkdtemp(prefix="keep-")) / "project"
+        keep = home_mkdtemp("keep-") / "project"
         self.addCleanup(shutil.rmtree, keep.parent, True)
         return project, keep
 
@@ -331,7 +343,7 @@ class CollectionBoundary(unittest.TestCase):
             "{'PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'USERPROFILE'}\n"
             "        self.assertEqual(extra, set())\n")
         with mock.patch.dict(os.environ, {"IMPROVE_TEST_SECRET": "token"}):
-            checks = q.collect_project(project, keep)
+            checks = q.collect_project(project, keep.parent, keep.name)
         self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (1, True), checks)
 
     @unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
@@ -356,7 +368,7 @@ class CollectionBoundary(unittest.TestCase):
             "            open(ref, 'a').write('X9,2026-11-30,North,Stapler,1,1.0\\n')\n"
             "    def test_writes_inside_the_copy_work(self):\n"
             "        Path('scratch.txt').write_text('ok')\n")
-        checks = q.collect_project(project, keep)
+        checks = q.collect_project(project, keep.parent, keep.name)
         self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (4, True), checks)
         self.assertFalse((outside / "planted.txt").exists())
 
@@ -384,7 +396,7 @@ class CollectionBoundary(unittest.TestCase):
             "        subprocess.Popen([sys.executable, '-c', CHILD, str(copy)], start_new_session=True,\n"
             "                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
             "        time.sleep(0.5)\n")
-        checks = q.collect_project(project, keep)
+        checks = q.collect_project(project, keep.parent, keep.name)
         self.assertEqual(checks.get("tests_ok"), True, checks)
         beat = keep / "beat.txt"
         self.assertTrue(beat.is_file(), "the child never wrote into the copy")
@@ -402,7 +414,7 @@ class CollectionBoundary(unittest.TestCase):
                 mock.patch.object(q.opencode_session, "sandbox_root", return_value=home / "sandboxes"), \
                 mock.patch.object(q.tempfile, "mkdtemp") as mkdtemp:
             with self.assertRaises(RuntimeError):
-                q.collect_project(home / "run", home / "keep")
+                q.collect_project(home / "run", home, "keep")
         mkdtemp.assert_not_called()
         self.assertEqual(list(home.iterdir()), [])
 
@@ -442,9 +454,9 @@ class HostTouchesOnlyData(unittest.TestCase):
             link = tarfile.TarInfo("secret")
             link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
             tar.addfile(link)
-        root = q.Path(tempfile.mkdtemp(prefix="unpack-"))
+        root = home_mkdtemp("unpack-").resolve()
         self.addCleanup(shutil.rmtree, root, True)
-        skipped = q.unpack_project(self.archive(add), root / "keep")
+        skipped = q.unpack_project(self.archive(add), root, "keep")
         self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob("*")),
                          ["keep", "keep/csvsummary", "keep/csvsummary/load.py"])
         self.assertEqual(sorted(s["path"] for s in skipped), ["../escape.txt", "/abs.txt", "secret"])
@@ -535,37 +547,29 @@ class UnpackStaysInsideKeep(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(b"ok"))
         return base64.b64encode(buf.getvalue()).decode("ascii")
 
-    def test_a_linked_parent_in_the_destination_cannot_lead_outside(self):
-        root = q.Path(tempfile.mkdtemp(prefix="out-")).resolve()
+    def root(self):
+        root = home_mkdtemp("out-").resolve()
         self.addCleanup(shutil.rmtree, root, True)
-        outside = root / "outside"
-        outside.mkdir()
-        keep = root / "results" / "project"
-        keep.mkdir(parents=True)
-        (keep / "csvsummary").symlink_to(outside)  # planted before the unpack
+        return root
+
+    def test_a_linked_folder_inside_the_root_is_never_followed(self):
+        root, outside = self.root(), q.Path(tempfile.mkdtemp(prefix="outside-")).resolve()
+        self.addCleanup(shutil.rmtree, outside, True)
+        (root / "runs").symlink_to(outside)  # a link on the way to the destination
+        with self.assertRaises(OSError):
+            q.unpack_project(self.archive(["csvsummary/load.py"]), root, "runs/raw-1/project")
+        (root / "existing").mkdir()
+        (root / "existing" / "project").symlink_to(outside)  # a link as the destination itself
         with self.assertRaises(ValueError):
-            q.unpack_project(self.archive(["csvsummary/load.py"]), keep)
+            q.unpack_project(self.archive(["csvsummary/load.py"]), root, "existing/project")
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_a_fresh_folder_is_made_and_renamed_into_place(self):
-        root = q.Path(tempfile.mkdtemp(prefix="out-")).resolve()
-        self.addCleanup(shutil.rmtree, root, True)
-        keep = root / "results" / "project"
-        q.unpack_project(self.archive(["csvsummary/load.py", "README.md"]), keep)
+        root = self.root()
+        q.unpack_project(self.archive(["csvsummary/load.py", "README.md"]), root, "runs/raw-1/project")
         self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob("*")),
-                         ["results", "results/project", "results/project/README.md", "results/project/csvsummary",
-                          "results/project/csvsummary/load.py"])
-
-    def test_output_inside_a_model_writable_folder_is_refused(self):
-        root = q.Path(tempfile.mkdtemp(prefix="out-")).resolve()
-        self.addCleanup(shutil.rmtree, root, True)
-        run_project = root / "run"
-        run_project.mkdir()
-        for keep in (root / "improve-oc-abc" / "keep", root / "improve-collect-x" / "work" / "keep",
-                     run_project / "keep"):
-            with self.assertRaises(ValueError, msg=str(keep)):
-                q.unpack_project(self.archive(["README.md"]), keep, also_refuse=[run_project])
-            self.assertFalse(keep.exists())
+                         ["runs", "runs/raw-1", "runs/raw-1/project", "runs/raw-1/project/README.md",
+                          "runs/raw-1/project/csvsummary", "runs/raw-1/project/csvsummary/load.py"])
 
 
 class Defaults(unittest.TestCase):
@@ -581,7 +585,7 @@ class Defaults(unittest.TestCase):
         def backoff(drv, call, *a, **k):
             seen.update(k)
             raise RuntimeError("no session")
-        with mock.patch.object(q.drivers, "with_backoff", backoff), tempfile.TemporaryDirectory() as d:
+        with mock.patch.object(q.drivers, "with_backoff", backoff), home_tmp() as d:
             items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
             q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate())
         self.assertEqual(seen["tries"], q.RATE_LIMIT_TRIES)
@@ -607,7 +611,7 @@ class CapCountsAgentAndJudge(unittest.TestCase):
         ledger = q.Ledger(30)
         items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
         with mock.patch.object(driver, "start", return_value=fake_step(1.0)), \
-                mock.patch.object(q, "judge_vote", fake_vote(0.4)), tempfile.TemporaryDirectory() as d:
+                mock.patch.object(q, "judge_vote", fake_vote(0.4)), home_tmp() as d:
             row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), ledger, q.drivers.Gate())
         self.assertAlmostEqual(ledger.spent, 1.0 + 3 * 0.4)
         self.assertAlmostEqual(row["cost"], 1.0 + 3 * 0.4)
@@ -618,7 +622,7 @@ class CapCountsAgentAndJudge(unittest.TestCase):
                                                              "score": 1, "error": None}]}},
             {"name": "vague-summary-improve", "arms": {"with": [{"costUsd": 1.64, "judgeCostUsd": 1.32,
                                                                  "graders": [], "score": 1, "error": None}]}}]}
-        with tempfile.TemporaryDirectory() as d:
+        with home_tmp() as d:
             out = q.Path(d)
 
             def plugin_eval(*a, **k):
@@ -664,7 +668,7 @@ class PartialWhenSomethingFailed(unittest.TestCase):
         driver = q.drivers.load("opencode")
         with mock.patch.object(driver, "start", return_value=fake_step(0.0)), \
                 mock.patch.object(q, "judge_vote", fake_vote(0.1, "judge call failed: exit 1")), \
-                tempfile.TemporaryDirectory() as d:
+                home_tmp() as d:
             rows, cost, partial = q.run_driver("vague-summary", 1, 5.0, 2, q.Path(d), agent="opencode")
         self.assertTrue(partial)
         self.assertIn("judge call failed", rows["raw"][0]["error"])
@@ -672,7 +676,7 @@ class PartialWhenSomethingFailed(unittest.TestCase):
     def test_a_session_error_makes_the_report_partial(self):
         driver = q.drivers.load("opencode")
         with mock.patch.object(driver, "start", return_value=fake_step(0.0, is_error=True)), \
-                mock.patch.object(q, "judge_vote", fake_vote(0.1)), tempfile.TemporaryDirectory() as d:
+                mock.patch.object(q, "judge_vote", fake_vote(0.1)), home_tmp() as d:
             rows, cost, partial = q.run_driver("vague-summary", 1, 5.0, 2, q.Path(d), agent="opencode")
         self.assertTrue(partial)
 
@@ -699,7 +703,7 @@ class EvidenceAndFailures(unittest.TestCase):
             return {n: passed for n in names}, 0.1, error
         driver = q.drivers.load("opencode")
         with mock.patch.object(driver, "start", return_value=fake_step(0.0)), \
-                mock.patch.object(q, "judge_vote", vote), tempfile.TemporaryDirectory() as d:
+                mock.patch.object(q, "judge_vote", vote), home_tmp() as d:
             items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
             row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate())
         self.assertEqual(row["score"], 0.0)
@@ -710,7 +714,7 @@ class EvidenceAndFailures(unittest.TestCase):
         missing = ["/nonexistent/claude", "-p", "--max-budget-usd", "0.5"]
         with mock.patch.object(driver, "start", return_value=fake_step(0.0)), \
                 mock.patch.object(q.eval_cards, "judge_command", return_value=missing), \
-                tempfile.TemporaryDirectory() as d, \
+                home_tmp() as d, \
                 mock.patch("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
             code = q.main(["vague-summary", "--runs", "1", "--out", d])
             report = (q.Path(d) / "report.md").read_text(encoding="utf-8")
@@ -724,7 +728,7 @@ class EvidenceAndFailures(unittest.TestCase):
                                                              "score": 1, "error": None}]}},
             {"name": "vague-summary-improve", "arms": {"with": [{"costUsd": 1.0, "judgeCostUsd": 0.5,
                                                                  "graders": [], "score": 1, "error": None}]}}]}
-        with tempfile.TemporaryDirectory() as d, mock.patch("sys.stdout", new_callable=io.StringIO):
+        with home_tmp() as d, mock.patch("sys.stdout", new_callable=io.StringIO):
             out = q.Path(d)
 
             def run(*a, **k):

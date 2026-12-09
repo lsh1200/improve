@@ -53,7 +53,7 @@ class Options:
     timeout_s: int = DEFAULT_TIMEOUT_S
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     lean: bool = True       # False: the full configuration, for numbers that must describe real use
-    transcript: object = None  # a file path: each turn's raw stream-json output is written there
+    transcript: object = None  # a file path or a callable taking the text: each turn's raw stream-json output
 
 
 @dataclass
@@ -194,7 +194,9 @@ def _run(message, sandbox, options, resume=None):
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
-    if options.transcript:
+    if callable(options.transcript):  # a runner's writer (eval_quality writes through its output root)
+        options.transcript(proc.stdout)
+    elif options.transcript:
         Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
     try:
         parsed = parse_stream(proc.stdout.splitlines())
