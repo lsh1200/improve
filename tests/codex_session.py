@@ -169,11 +169,16 @@ def _run(message, sandbox, options, resume=False):
         parsed = parse_jsonl(output_lines(proc.stdout))
     except (RuntimeError, json.JSONDecodeError) as e:
         raise RuntimeError(f"codex exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
-    commands = [c["input"]["command"].replace("\\", "/") for c in parsed["tool_calls"]]
+    commands = shell_commands(parsed["tool_calls"])
     if not resume and not any("skills/improve/SKILL.md" in c for c in commands):
         raise RuntimeError(f"the session never read the sandbox's improve skill; commands: {commands}")
     return Step(message=message, sandbox=sandbox, options=options, wall_s=wall, duration_ms=int(wall * 1000),
                 cost_usd=0.0, **parsed)
+
+
+def shell_commands(tool_calls):
+    """The commands of a turn's shell calls, with / for \\; a file change carries no command and is left out."""
+    return [c["input"]["command"].replace("\\", "/") for c in tool_calls if c["name"] == "shell"]
 
 
 def start(message, sandbox, options=None):

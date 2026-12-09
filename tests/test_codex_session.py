@@ -31,6 +31,11 @@ EVENTS = [
 
 
 class ParseJsonl(unittest.TestCase):
+    def test_a_file_change_beside_shell_calls_has_no_command_to_read(self):
+        calls = cx.parse_jsonl(EVENTS + [json.dumps({"type": "item.completed", "item": {
+            "type": "file_change", "changes": [{"path": "stats.py", "kind": "update"}]}})])["tool_calls"]
+        self.assertEqual(cx.shell_commands(calls), ["pwsh -Command 'Get-Content .agents/skills/improve/SKILL.md'"])
+
     def test_final_text_thread_commands_and_tokens(self):
         p = cx.parse_jsonl(EVENTS)
         self.assertEqual(p["text"], "/improve · Just do it (4)")
