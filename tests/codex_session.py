@@ -56,6 +56,7 @@ class Step:
     usage: dict             # input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens
     is_error: bool
     tool_calls: list = field(default_factory=list)  # {"name": "shell", "input": {"command": ...}} per command run
+    guard: list = field(default_factory=list)       # the Claude driver's guard log; this driver has no guard hook
 
     @property
     def tokens(self):

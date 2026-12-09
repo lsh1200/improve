@@ -19,7 +19,9 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -59,6 +61,8 @@ class Options:
     tools: list = None      # the only built-in tools the session has (lean only); None: those in LEAN_ARGS
     persist: bool = True    # False: no session file is kept (a session that is never resumed)
     denied_tools: list = field(default_factory=list)  # deny rules, e.g. Read(//abs/path/**); deny beats allow
+    guard: bool = True      # the session_guard.py hook: no tool touches PROTECTED, writes only inside the sandbox
+    shell_only: list = None  # with the guard: the only exact Bash commands that may run (None: any not naming PROTECTED)
 
 
 @dataclass
@@ -79,6 +83,7 @@ class Step:
     permission_denials: list
     skills: list            # skills the session listed at start
     tool_calls: list = field(default_factory=list)  # {"name", "input"} of every tool call, in order
+    guard: list = field(default_factory=list)       # the guard hook's log lines for this turn: every call it judged
 
     @property
     def tokens(self):
@@ -178,9 +183,38 @@ def _claude():
 
 
 FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
+GUARD = Path(__file__).resolve().parent / "session_guard.py"
+# What no test session may read or write: Henry's own improve data and installed skills.
+PROTECTED = [Path.home() / ".claude" / "improve-data", Path.home() / ".claude" / "skills"]
+
+
+def guard_dir(sandbox):
+    """The guard's config and decision log for a sandbox: beside it in the temp folder, outside the sandbox, so the
+    session (which may write only inside the sandbox) cannot change them."""
+    return Path(tempfile.gettempdir()) / f"improve-guard-{Path(sandbox).name}"
+
+
+def write_guard_config(sandbox, options):
+    d = guard_dir(sandbox)
+    d.mkdir(parents=True, exist_ok=True)
+    cfg = {"sandbox": str(Path(sandbox).resolve()), "home": str(Path.home()), "log": str(d / "log.jsonl"),
+           "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only}
+    path = d / f"config-{time.time_ns()}.json"
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    return path
+
+
+def settings(guard_config=None):
+    """--settings JSON: writes outside the working directory blocked and, with a guard config, the guard hook on
+    every tool call (a failure to run it blocks the call)."""
+    out = {"permissions": {"blockWritesOutsideWorkingDirectories": True}}
+    if guard_config:
+        hook = " ".join(shlex.quote(str(a)) for a in (sys.executable, GUARD, guard_config))
+        out["hooks"] = {"PreToolUse": [{"matcher": "*", "hooks": [
+            {"type": "command", "command": hook, "timeout": 30, "onFailure": "block"}]}]}
+    return json.dumps(out)
 # Writes outside the working directory are refused in every permission mode (Claude Code permissions docs); a deny
 # rule could not leave the sandbox open, because deny always beats allow.
-CONFINED_SETTINGS = json.dumps({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
 
 
 def allow_rules(allowed_tools, sandbox=None):
@@ -196,13 +230,13 @@ def allow_rules(allowed_tools, sandbox=None):
     return rules
 
 
-def command(options, resume=None, sandbox=None):
+def command(options, resume=None, sandbox=None, guard_config=None):
     """CLI arguments after the executable. The message goes on stdin: claude is a .CMD shim on Windows,
     and cmd.exe cuts an argument at its first newline (and escapes `!`). Anything that would ask for permission
     is denied (`--permission-prompts none`)."""
     cmd = ["-p", "--output-format", "stream-json", "--verbose",
            "--setting-sources", "project,local",
-           "--settings", CONFINED_SETTINGS, "--permission-prompts", "none",
+           "--settings", settings(guard_config), "--permission-prompts", "none",
            "--model", options.model, "--effort", options.effort,
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
@@ -223,8 +257,11 @@ def _run(message, sandbox, options, resume=None):
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
     env = dict(os.environ, IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
+    config = write_guard_config(sandbox, options) if options.guard else None
+    log = guard_dir(sandbox) / "log.jsonl"
+    seen = log.stat().st_size if log.exists() else 0
     began = time.monotonic()
-    proc = subprocess.run([_claude()] + command(options, resume, sandbox), cwd=sandbox, env=env, input=message,
+    proc = subprocess.run([_claude()] + command(options, resume, sandbox, config), cwd=sandbox, env=env, input=message,
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
@@ -237,6 +274,12 @@ def _run(message, sandbox, options, resume=None):
     except (RuntimeError, json.JSONDecodeError) as e:
         raise RuntimeError(f"claude exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
     init = parsed.pop("init")
+    if options.guard:
+        with open(log, "rb") if log.exists() else open(os.devnull, "rb") as f:
+            f.seek(seen if log.exists() else 0)
+            parsed["guard"] = [json.loads(l) for l in f.read().decode("utf-8").splitlines() if l.strip()]
+        if parsed["tool_calls"] and not parsed["guard"]:
+            raise RuntimeError(f"the guard hook judged none of the turn's {len(parsed['tool_calls'])} tool calls")
     if not resume:
         if "improve" not in init.get("skills", []):
             raise RuntimeError(f"session did not list the improve skill: {init.get('skills')}")
@@ -282,6 +325,7 @@ def remove_sandbox(sandbox):
         raise ValueError(f"not a sandbox this driver made in this run: {sandbox}")
     del _LIVE[key]
     shutil.rmtree(sandbox, ignore_errors=True)
+    shutil.rmtree(guard_dir(sandbox), ignore_errors=True)
 
 
 def left_projects(home=None):

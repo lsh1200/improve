@@ -6,6 +6,7 @@ saved path the card gets wrong, a skipped entry the card hides) fails the check 
 """
 
 import dataclasses
+import json
 import shutil
 import sys
 import tempfile
@@ -366,7 +367,8 @@ class ClaudeSessionLimits(unittest.TestCase):
         self.assertEqual([a for a in allowed if a.startswith("Bash")], li.ECHO_RULES)
         self.assertEqual(self.flag_values(argv, "--disallowedTools"), li.guard_rules())
         self.assertEqual(self.flag_values(argv, "--permission-prompts"), ["none"])
-        self.assertIn(cs.CONFINED_SETTINGS, argv)
+        conf = json.loads(argv[argv.index("--settings") + 1])
+        self.assertTrue(conf["permissions"]["blockWritesOutsideWorkingDirectories"])
         return allowed
 
     def test_card_turn(self):

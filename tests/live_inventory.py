@@ -62,7 +62,8 @@ WRITE_TOOLS = {"write", "edit", "multiedit", "patch", "apply_patch", "notebooked
 # and skills folder are denied to every file tool, so a session that falls back to the default reads nothing there.
 CARD_TOOLS = ["Read", "Glob", "Grep", "Skill"]
 WRITE_TOOLS_ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
-ECHO_RULES = ['Bash(echo "$IMPROVE_DATA_DIR")', "Bash(echo $IMPROVE_DATA_DIR)"]
+ECHO_COMMANDS = ['echo "$IMPROVE_DATA_DIR"', "echo $IMPROVE_DATA_DIR"]
+ECHO_RULES = [f"Bash({c})" for c in ECHO_COMMANDS]
 GUARDED_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
 
 
@@ -87,7 +88,7 @@ def session_options(driver, model=None):
     kwargs = {"model": model} if model else {}
     if "tools" in fields:
         kwargs.update(tools=CARD_TOOLS + ["Bash"], allowed_tools=CARD_TOOLS + ECHO_RULES,
-                      denied_tools=guard_rules(), persist=False)
+                      denied_tools=guard_rules(), persist=False, guard=True, shell_only=list(ECHO_COMMANDS))
     return driver.Options(**kwargs)
 
 
