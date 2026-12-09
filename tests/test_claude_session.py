@@ -71,7 +71,7 @@ class Command(unittest.TestCase):
                                                                                               "Skill"], persist=False))
         self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Glob,Grep,Skill")
         self.assertEqual(cmd.count("--tools"), 1)
-        self.assertNotIn("Bash(python *)", cmd)
+        self.assertNotIn("Bash", cmd)
         self.assertIn("--no-session-persistence", cmd)
 
     def test_file_tools_are_approved_only_inside_the_sandbox(self):

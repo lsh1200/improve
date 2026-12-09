@@ -17,7 +17,8 @@ the sandbox copy still matches the repo.
 Confinement (settings()): file tools write only inside the project; the shell runs in Claude Code's own Bash
 sandbox (macOS Seatbelt), writing only to the project and <root>/tmp. Live check (2026-12-10, Haiku 5.5): the
 practice tests ran; a write to the home folder or the real temp folder from python3 or touch, and a read of
-~/.claude/skills or this checkout, each failed with "Operation not permitted".
+~/.claude/skills or this checkout, each failed with "Operation not permitted"; with Bash allowed outright, compound
+commands such as `...; echo "exit=$?"` ran too, and the same writes stayed refused.
 """
 
 import hashlib
@@ -39,9 +40,10 @@ DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_EFFORT = "high"
 DEFAULT_BUDGET_USD = 2.0
 DEFAULT_TIMEOUT_S = 1200
-DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep",
-                         "Bash(python *)", "Bash(git *)", "Bash(ls *)", "Bash(cat *)",
-                         "PowerShell(python *)", "PowerShell(git *)"]
+# Every shell command is allowed: Claude Code's Bash sandbox (settings()) is the boundary. Narrower rules left real
+# work refused: with no one to answer a prompt, `python3 -m csvsummary data/orders.csv; echo "exit=$?"` was denied as
+# needing approval (2026-12-10).
+DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]
 
 
 # Lean session flags (measured: about half the tokens per card): per-machine text
