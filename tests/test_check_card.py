@@ -517,6 +517,17 @@ class WritingRules(unittest.TestCase):
         verdicts = self.assert_passes(card, "--shape", "4", prompt=PASTE_PROMPT)
         self.assertEqual(verdicts["long-paste"], "PASS")
 
+    def test_a_short_paste_between_separators_may_be_quoted_whole(self):
+        # 9 pasted lines: under the skill's 10, so the rewrite quotes them; the intro, the --- lines and the ask
+        # around them are not paste.
+        chat = [f"mei: line {i} of the thread about the region totals in the summary" for i in range(1, 10)]
+        prompt = "\n".join(["pasting the thread from the team chat:", "", "---", *chat, "---", "",
+                            "ok so based on all that can you sort out the summary thing"])
+        card = GOOD_CARD.replace("> Goal:", "\n".join(["> <pasted>", *("> " + l for l in chat), "> </pasted>"])
+                                 + "\n> Goal:")
+        verdicts = self.assert_passes(card, "--shape", "4", prompt=prompt)
+        self.assertEqual(verdicts["long-paste"], "PASS")
+
     # language
     def test_chinese_prompt_english_card(self):
         en_card = GOOD_CARD

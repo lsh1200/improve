@@ -473,6 +473,19 @@ def _prompt(args):
 
 
 LONG_PASTE_LINES = 10
+SEPARATOR = re.compile(r"^\s*(?:-{3,}|`{3,}\w*|={3,})\s*$")
+
+
+def paste_lines(prompt):
+    """The pasted lines of a prompt: its longest run of non-empty lines. A separator line (---, ```) ends a run,
+    so the intro, the fences and the ask around a fenced paste are not counted."""
+    best, run = [], []
+    for line in prompt.splitlines() + [""]:
+        if line.strip() and not SEPARATOR.match(line):
+            run.append(line)
+        else:
+            best, run = max(best, run, key=len), []
+    return best
 
 
 def long_paste(card, args):
@@ -482,7 +495,7 @@ def long_paste(card, args):
     if prompt is None:
         return Skip("needs --prompt-file")
     plines = [l.strip() for l in prompt.splitlines() if l.strip()]
-    if len(plines) < LONG_PASTE_LINES:
+    if len(paste_lines(prompt)) < LONG_PASTE_LINES:
         return None
     card_text = "\n".join(l.lstrip("> ").strip() for l in card.splitlines())
     copied = {l for l in plines if len(l) >= 20 and l in card_text}
