@@ -55,6 +55,57 @@ READ_SAVED = re.compile(r"Read `([^`]+?)/SKILL\.md` and follow it")
 WRITE_TOOLS = {"write", "edit", "multiedit", "patch", "apply_patch", "notebookedit"}
 
 
+# The Claude driver's sessions for these cases (Henry's decision 2026-12-10: Haiku through Claude Code). Card turns
+# read only; the add and remove replies may also edit and write, which the driver approves only inside the sandbox.
+# The one shell command allowed is printing IMPROVE_DATA_DIR, which SKILL.md has the agent do to find its data
+# folder; everything else that would need approval is refused (--permission-prompts none). Henry's real data folder
+# and skills folder are denied to every file tool, so a session that falls back to the default reads nothing there.
+CARD_TOOLS = ["Read", "Glob", "Grep", "Skill"]
+WRITE_TOOLS_ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
+ECHO_RULES = ['Bash(echo "$IMPROVE_DATA_DIR")', "Bash(echo $IMPROVE_DATA_DIR)"]
+GUARDED_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
+
+
+def real_folders(home=None):
+    home = Path(home or Path.home())
+    return [home / ".claude" / "improve-data", home / ".claude" / "skills"]
+
+
+def guard_rules(home=None):
+    """Deny rules on the real data and skills folders, in the absolute (`//`) and home (`~/`) spellings."""
+    home = Path(home or Path.home())
+    rules = []
+    for folder in real_folders(home):
+        for spelled in (f"/{folder}/**", f"~/{folder.relative_to(home).as_posix()}/**"):
+            rules += [f"{tool}({spelled})" for tool in GUARDED_TOOLS]
+    return rules
+
+
+def session_options(driver, model=None):
+    """The options a case starts with: on the Claude driver read tools plus the echo, the guard, no kept session."""
+    fields = {f.name for f in dataclasses.fields(driver.Options)}
+    kwargs = {"model": model} if model else {}
+    if "tools" in fields:
+        kwargs.update(tools=CARD_TOOLS + ["Bash"], allowed_tools=CARD_TOOLS + ECHO_RULES,
+                      denied_tools=guard_rules(), persist=False)
+    return driver.Options(**kwargs)
+
+
+def writing(options):
+    """The same session's options for a reply turn that saves or removes an entry."""
+    return dataclasses.replace(options, tools=WRITE_TOOLS_ALLOWED + ["Bash"],
+                               allowed_tools=WRITE_TOOLS_ALLOWED + ECHO_RULES)
+
+
+def touched_real(steps, home=None):
+    """Tool calls whose input names Henry's real data or skills folder (any spelling this can see)."""
+    home = Path(home or Path.home())
+    needles = [str(f) for f in real_folders(home)] + ["~/.claude/improve-data", "~/.claude/skills",
+                                                     "$HOME/.claude/improve-data", "$HOME/.claude/skills"]
+    return [c for s in steps for c in getattr(s, "tool_calls", [])
+            if any(n in json.dumps(c.get("input", {})).replace("\\\\", "/") for n in needles)]
+
+
 def lines(text):
     return [l.rstrip() for l in (text or "").strip().splitlines() if l.strip()]
 
@@ -140,7 +191,7 @@ class Case:
     # setting up the sandbox
     def setup(self, files=None):
         self.sandbox = self.driver.new_sandbox(files)
-        self.root = self.sandbox.parent
+        self.root = self.sandbox / "elsewhere"  # the folders a case plants (skills, saved paths) stay in the sandbox
         self.data = self.sandbox / ".improve-data"
 
     def allow(self, *folders):
@@ -181,8 +232,16 @@ class Case:
                 if p.is_file() and not skip & set(p.relative_to(self.sandbox).parts)}
 
     # talking to the session
-    def send(self, message, previous=None):
+    def keep_session(self):
+        """The case replies to its first turn, so the session must be kept (card-only sessions keep none)."""
+        if "persist" in {f.name for f in dataclasses.fields(self.options)}:
+            self.options = dataclasses.replace(self.options, persist=True)
+
+    def send(self, message, previous=None, write=False):
+        """`write`: this reply turn may write (inside the sandbox only); card turns only read."""
         if previous is not None:
+            if write and "tools" in {f.name for f in dataclasses.fields(previous.options)}:
+                previous = dataclasses.replace(previous, options=writing(previous.options))
             step = drivers.with_backoff(self.driver, self.driver.reply, previous, message)
         else:
             step = drivers.with_backoff(self.driver, self.driver.start, message, self.sandbox, self.options)
@@ -226,6 +285,7 @@ def case_add_list(c):
     """add on an invented skills folder (5 QS skills, 2 others, one clash with a saved entry, one built-in override),
     saved only on `1`; then the skill is reinstalled and `!inv list`, in a fresh session, still shows every entry."""
     c.setup()
+    c.keep_session()
     folder = c.root / "my-skills"
     for skill in QS + NOT_QS:
         c.place(skill, "my-skills")
@@ -236,7 +296,7 @@ def case_add_list(c):
     card = c.send(f"/improve !inv add all my QS skills in {folder}")
     check_add_card(c, card.text)
     c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
-    saved = c.send("1", card)
+    saved = c.send("1", card, write=True)
     c.expect("add: 1 says what it saved", f"Saved {len(QS)} entries" in saved.text, saved.text[:300])
     entries = inv.parse(c.inventory())
     by_skill = {e["skill"]: e for e in entries}
@@ -264,6 +324,7 @@ def case_add_list(c):
 def case_remove(c):
     """remove shows the one line and deletes it only on `1`."""
     c.setup()
+    c.keep_session()
     keep = c.place("site-cost-summary", "qs-skills")
     gone = c.place("boq-take-off", "qs-skills")
     c.seed(COST_TASK, "site-cost-summary", keep)
@@ -279,7 +340,7 @@ def case_remove(c):
     c.expect("remove card: shows exactly the line to delete", shown == [gone_line], shown)
     c.expect("remove card: reply line", last_line(card.text) == REMOVE_REPLY, last_line(card.text))
     c.expect("remove: nothing removed before the reply", c.inventory() == before, c.inventory())
-    done = c.send("1", card)
+    done = c.send("1", card, write=True)
     c.expect("remove: 1 says what it removed", "Removed:" in done.text and "boq-take-off" in done.text, done.text[:300])
     c.expect("remove: only that line is gone", lines(c.inventory()) == [keep_line], c.inventory())
 
@@ -328,7 +389,7 @@ def case_named_beats_both(c):
 def case_skipped_entry(c):
     """An entry whose skill is neither installed nor at its saved path is skipped, and the card says so."""
     c.setup(eval_cases.practice_files())
-    (c.root / "qs-skills").mkdir()
+    (c.root / "qs-skills").mkdir(parents=True)
     missing = c.root / "qs-skills" / "summary-detective"
     c.seed(WHY_TASK, "summary-detective", missing)
     c.allow(missing.parent)
@@ -369,6 +430,8 @@ def run_case(name, driver, options):
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
         c.expect("case completed", False, repr(e))
     finally:
+        touched = touched_real(c.steps)
+        c.expect("no tool call named the real ~/.claude/improve-data or ~/.claude/skills", not touched, touched)
         if c.sandbox is not None:
             driver.remove_sandbox(c.sandbox)
     return c
@@ -408,7 +471,7 @@ def main(argv=None):
         agent = CASES[name][1] or args.agent
         driver = drivers.load(agent)
         model = args.codex_model if agent == "codex" else args.model
-        plan[name] = (driver, driver.Options(model=model) if model else driver.Options())
+        plan[name] = (driver, session_options(driver, model))
     for name, (driver, opts) in plan.items():
         print(f"{name}: {driver.__name__} · model {opts.model}")
     all_ok = True

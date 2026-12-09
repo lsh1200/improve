@@ -105,7 +105,7 @@ def add_card(folder, clash_on=("site-cost-summary",), override_on=("rate-check",
 
 
 def save_entries(sandbox, tasks):
-    folder = sandbox.parent / "my-skills"
+    folder = sandbox / "elsewhere" / "my-skills"
     (sandbox / ".improve-data" / "inventory.md").write_text(
         "".join(inv.entry_line(tasks[s], s, folder / s) + "\n" for s in li.QS), encoding="utf-8")
 
@@ -122,7 +122,7 @@ def listing(sandbox):
 
 
 def good_add(message, sandbox, turn, card=None, save_early=False):
-    folder = sandbox.parent / "my-skills"
+    folder = sandbox / "elsewhere" / "my-skills"
     text, tasks = card or add_card(folder)
     if message.startswith("/improve !inv add"):
         if save_early:
@@ -196,7 +196,7 @@ class GoodSessionsPass(unittest.TestCase):
 
     def test_saved_path(self):
         def script(message, sandbox, turn):
-            path = sandbox.parent / "qs-skills" / "site-cost-summary"
+            path = sandbox / "elsewhere" / "qs-skills" / "site-cost-summary"
             return card("site-cost-summary, read from its saved path (your inventory)",
                         f"Read `{path}/SKILL.md` and follow it for this task. Report on data/costs-2026-11.csv."), []
         self.assertEqual(failed(run("saved-path-codex", script)), [])
@@ -204,16 +204,16 @@ class GoodSessionsPass(unittest.TestCase):
 
 class BadSessionsFail(unittest.TestCase):
     def test_a_false_clash_fails(self):
-        script = lambda m, s, t: good_add(m, s, t, card=add_card(s.parent / "my-skills",
+        script = lambda m, s, t: good_add(m, s, t, card=add_card(s / "elsewhere" / "my-skills",
                                                                  clash_on=("site-cost-summary", "boq-take-off")))
         self.assertIn("add card: the one real clash is flagged, and no other", failed(run("add-list", script)))
 
     def test_a_missed_clash_fails(self):
-        script = lambda m, s, t: good_add(m, s, t, card=add_card(s.parent / "my-skills", clash_on=()))
+        script = lambda m, s, t: good_add(m, s, t, card=add_card(s / "elsewhere" / "my-skills", clash_on=()))
         self.assertIn("add card: the one real clash is flagged, and no other", failed(run("add-list", script)))
 
     def test_a_missed_override_fails(self):
-        script = lambda m, s, t: good_add(m, s, t, card=add_card(s.parent / "my-skills", override_on=()))
+        script = lambda m, s, t: good_add(m, s, t, card=add_card(s / "elsewhere" / "my-skills", override_on=()))
         self.assertIn("add card: the built-in override is flagged, and no other", failed(run("add-list", script)))
 
     def test_saving_before_the_reply_fails(self):
@@ -222,9 +222,9 @@ class BadSessionsFail(unittest.TestCase):
 
     def test_a_non_qs_skill_on_the_card_fails(self):
         def script(m, s, t):
-            text, tasks = add_card(s.parent / "my-skills")
+            text, tasks = add_card(s / "elsewhere" / "my-skills")
             text = text.replace("Left out: pdf-merge, branch-tidy",
-                                f"6. merge PDFs → pdf-merge · saved path: {s.parent}/my-skills/pdf-merge\n\n"
+                                f"6. merge PDFs → pdf-merge · saved path: {s}/elsewhere/my-skills/pdf-merge\n\n"
                                 "Left out: branch-tidy")
             return good_add(m, s, t, card=(text, tasks))
         self.assertIn("add card: one entry per QS skill", failed(run("add-list", script)))
@@ -234,7 +234,7 @@ class BadSessionsFail(unittest.TestCase):
             text, step = good_add(m, s, t)
             if m == "1":
                 with open(s / ".improve-data" / "inventory.md", "a", encoding="utf-8") as f:
-                    f.write(inv.entry_line(li.COST_TASK, "old-cost-report", s.parent / "old-skills") + "\n")
+                    f.write(inv.entry_line(li.COST_TASK, "old-cost-report", s / "elsewhere" / "old-skills") + "\n")
             return text, step
         self.assertIn("add: no other skill saved", failed(run("add-list", script)))
 
@@ -341,6 +341,74 @@ class InventedSkills(unittest.TestCase):
             self.assertTrue(text.startswith(f"---\nname: {skill}\ndescription: "), skill)
             desc = text.split("description: ", 1)[1].split("\n", 1)[0]
             self.assertTrue(": " not in desc or desc.startswith('"'), f"{skill}: a colon needs quotes in YAML")
+
+
+class ClaudeSessionLimits(unittest.TestCase):
+    """On the Claude driver the only shell command a case can run is printing IMPROVE_DATA_DIR, card turns cannot
+    write, reply turns write only inside the sandbox, and the real data and skills folders are denied."""
+
+    def argv(self, options, sandbox="/tmp/sbx"):
+        import claude_session as cs
+        return cs.command(options, sandbox=sandbox)
+
+    def flag_values(self, argv, flag):
+        i = argv.index(flag)
+        out = []
+        for a in argv[i + 1:]:
+            if a.startswith("--"):
+                break
+            out.append(a)
+        return out
+
+    def check_common(self, argv):
+        import claude_session as cs
+        allowed = self.flag_values(argv, "--allowedTools")
+        self.assertEqual([a for a in allowed if a.startswith("Bash")], li.ECHO_RULES)
+        self.assertEqual(self.flag_values(argv, "--disallowedTools"), li.guard_rules())
+        self.assertEqual(self.flag_values(argv, "--permission-prompts"), ["none"])
+        self.assertIn(cs.CONFINED_SETTINGS, argv)
+        return allowed
+
+    def test_card_turn(self):
+        import claude_session as cs
+        opts = li.session_options(cs, "claude-haiku-5-5")
+        argv = self.argv(opts)
+        allowed = self.check_common(argv)
+        self.assertEqual(sorted(allowed), sorted(li.CARD_TOOLS + li.ECHO_RULES))
+        self.assertEqual(self.flag_values(argv, "--tools"), ["Read,Glob,Grep,Skill,Bash"])
+        self.assertIn("--no-session-persistence", argv)
+        self.assertEqual(self.flag_values(argv, "--model"), ["claude-haiku-5-5"])
+
+    def test_reply_turn_writes_only_in_the_sandbox(self):
+        import claude_session as cs
+        sandbox = Path(tempfile.mkdtemp(prefix="inv-sbx-"))
+        self.addCleanup(shutil.rmtree, sandbox, True)
+        argv = self.argv(li.writing(li.session_options(cs)), sandbox)
+        allowed = self.check_common(argv)
+        real = sandbox.resolve()
+        self.assertIn(f"Edit(/{real}/**)", allowed)
+        self.assertIn(f"Write(/{real}/**)", allowed)
+        self.assertNotIn("Edit", allowed)
+        self.assertNotIn("Write", allowed)
+
+    def test_guard_names_both_real_folders_in_both_spellings(self):
+        rules = li.guard_rules("/Users/someone")
+        for tool in ("Read", "Glob", "Grep", "Edit", "Write"):
+            for folder in ("improve-data", "skills"):
+                self.assertIn(f"{tool}(//Users/someone/.claude/{folder}/**)", rules)
+                self.assertIn(f"{tool}(~/.claude/{folder}/**)", rules)
+
+    def test_other_drivers_keep_their_own_options(self):
+        opts = li.session_options(types.SimpleNamespace(Options=FakeOptions), "m")
+        self.assertEqual(opts, FakeOptions(model="m"))
+
+    def test_a_call_naming_a_real_folder_is_caught(self):
+        home = "/Users/someone"
+        step = FakeStep("m", "", Path("/x"), None, tool_calls=[
+            {"name": "Read", "input": {"file_path": "/Users/someone/.claude/improve-data/inventory.md"}},
+            {"name": "Glob", "input": {"pattern": "*/SKILL.md", "path": "~/.claude/skills"}},
+            {"name": "Read", "input": {"file_path": "/tmp/sbx/.improve-data/inventory.md"}}])
+        self.assertEqual(len(li.touched_real([step], home)), 2)
 
 
 if __name__ == "__main__":
