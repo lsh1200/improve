@@ -4,6 +4,8 @@ The ship bar counts a gap inside the run-to-run spread as a tie, so the verdict 
 noisy gap a win, and must call a clear one a win.
 """
 
+import json
+import shutil
 import tempfile
 import unittest
 
@@ -48,15 +50,47 @@ class PluginEvalCommand(unittest.TestCase):
         self.assertIn("Edit", granted)
         self.assertIn("Write", granted)
 
-    def test_no_shell_grant(self):
-        # A Bash or PowerShell grant makes every run refuse to start on native Windows (no sandbox backend).
+    def test_shell_granted_where_plugin_eval_sandboxes_it(self):
+        # macOS sandboxes a run's shell, so the arms may run the tests and bench.py. A Bash grant makes every run
+        # refuse to start on native Windows (no sandbox backend), so none is given there.
         cmd = q.plugin_eval_cmd("vague-summary", 3, 30, q.Path("out"), 6)
-        self.assertFalse([a for a in cmd if a.startswith(("Bash", "PowerShell"))])
+        granted = cmd[cmd.index("--allow-tools") + 1:cmd.index("--disallow-tools")]
+        if q.os.name == "nt":
+            self.assertFalse([a for a in cmd if a.startswith(("Bash", "PowerShell"))])
+        else:
+            self.assertIn("Bash", granted)
 
     def test_report_stays_local_with_a_cost_cap(self):
         cmd = q.plugin_eval_cmd("vague-summary", 3, 30, q.Path("out"), 6)
         self.assertIn("--no-publish", cmd)
         self.assertEqual(cmd[cmd.index("--max-cost-usd") + 1], "30")
+
+
+class SealedWorkspace(unittest.TestCase):
+    """On macOS plugin eval keeps a run's folder read-only with home/cwd moved into a mode-000 sealed/ folder; the
+    practice checks once came out empty and region-fix failed on a check that never ran."""
+
+    def test_project_is_read_from_the_sealed_folder_and_the_temp_folder_removed(self):
+        root = q.Path(tempfile.mkdtemp(prefix="e-"))
+        (root / "out").mkdir()
+        (root / "out" / "trace.jsonl").write_text(json.dumps({"type": "result", "result": "done"}) + "\n",
+                                                  encoding="utf-8")
+        q.copy_project(q.EVALS / "practice", root / "sealed" / "home" / "cwd")
+        q.os.chmod(root / "sealed", 0)
+        q.os.chmod(root, 0o500)
+        keep = q.Path(tempfile.mkdtemp(prefix="keep-"))
+        self.addCleanup(shutil.rmtree, keep, True)
+        try:
+            checks = q.collect_run({"tracePath": str(root / "out" / "trace.jsonl")}, keep / "run")
+        finally:
+            if root.exists():
+                q.os.chmod(root, 0o700)
+                q.os.chmod(root / "sealed", 0o700)
+                shutil.rmtree(root, ignore_errors=True)
+        self.assertEqual((checks.get("tests_ok"), checks.get("bug_fixed")), (False, False))
+        self.assertTrue((keep / "run" / "project" / "csvsummary").is_dir())
+        self.assertEqual((keep / "run" / "final.txt").read_text(encoding="utf-8"), "done")
+        self.assertFalse(root.exists())
 
 
 class CostCap(unittest.TestCase):

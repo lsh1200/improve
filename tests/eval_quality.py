@@ -3,8 +3,8 @@
 Usage: python tests/eval_quality.py <case> [--backend opencode|claude|plugin-eval] [--model M] [--runs 3]
        [--max-cost-usd 30] [--out DIR]
 
-<case> is a folder under evals/quality/ holding the two arms raw/ and improve/ (see
-C:/tmp/improve-v1/notes/eval-case-format.md). Each run gets a fresh copy of the practice project and is
+<case> is a folder under evals/quality/ holding the two arms raw/ and improve/, each a prompt.md, graders/*.md
+and scaffold.sh (tests/eval_cases.py checks the format). Each run gets a fresh copy of the practice project and is
 judged against the case's checklist (each item passes on 2 of 3 Opus votes); afterwards its project
 folder is checked with evals/practice_checks.py (tests, planted bug, dedupe speed). Backends:
 
@@ -14,8 +14,11 @@ folder is checked with evals/practice_checks.py (tests, planted bug, dedupe spee
   the final message and the final project are kept per run. The judge is one tool-free Opus call per vote.
   The runner keeps the cost under --max-cost-usd: it stops starting judge calls (and paid sessions) once
   the cap is reached. A rate-limited session pauses every new session, then retries with backoff.
-- plugin-eval: both arms through `claude plugin eval` (Claude credits; report local, --no-publish, its own
-  cost cap). On native Windows it can't give a run a shell, so no arm can run anything.
+- plugin-eval: both arms through `claude plugin eval` (Claude credits only: it runs Claude models, so the free
+  OpenCode models cannot be tested through it; report local, --no-publish, its own cost cap). On macOS a run gets
+  a sandboxed shell (Bash granted; the user's home is unreadable except the plugin root, which here is the whole
+  checkout, graders included). Its judge sees the final message without the commands, so an item that asks what
+  the run executed fails there. On native Windows it can't give a run a shell at all.
 
 Prints each arm's score per run, its mean and range, the gap, whether the gap is bigger than the
 run-to-run spread, the cost and the wall time, and writes the same as report.md under --out.
@@ -115,13 +118,15 @@ DRIVER_JUDGE_NOTE = ("The judge reads what its item focuses on: the final messag
                      "to 600 characters).")
 
 BACKEND_NOTES = {
-    "plugin-eval": ("`claude plugin eval`. The runs have no shell on this machine (native Windows has no "
-                    "sandbox backend for it), so neither arm can run tests or the program. The judge reads only "
-                    "what its item focuses on (the final message, a file, or the first and last 12 messages of "
-                    "the transcript).",
+    "plugin-eval": ("`claude plugin eval` on Claude models. On macOS each run has a sandboxed shell (Bash; the "
+                    "user's home closed except the plugin root, which is this checkout, graders included); on native "
+                    "Windows it has none. The judge reads only what its item focuses on (the final message without "
+                    "the list of commands, a file, or the first and last 12 messages of the transcript), so an item "
+                    "that asks which commands ran cannot pass on this backend.",
                     "claude plugin eval's list-price estimate for the agent runs plus the judge calls."),
-    "opencode": ("OpenCode sessions on a free model through tests/opencode_session.py, each in a sandbox with this "
-                 "repo's skill and a shell (folders outside the project denied). " + DRIVER_JUDGE_NOTE,
+    "opencode": ("OpenCode sessions on a free model through tests/opencode_session.py, each in a sandbox outside the "
+                 "user's home with this repo's skill and a shell (folders outside the project denied; on macOS the "
+                 "home folder is closed by Seatbelt). " + DRIVER_JUDGE_NOTE,
                  "the free model's sessions cost nothing; the cost is the Opus judge calls. The runner stops starting "
                  "judge calls once the cap is reached, and pauses every new session while the provider rate-limits."),
     "claude": ("Claude Code sessions through tests/claude_session.py (lean settings: no MCP servers, built-in "
@@ -133,11 +138,16 @@ BACKEND_NOTES = {
 }
 
 
+# macOS (and Linux) run a plugin-eval shell in an OS sandbox: Bash works and the user's home is unreadable (probe,
+# 2026-12-09, Claude Code 2.1.337). Native Windows has no sandbox backend and refuses to start a run granted a shell.
+SHELL_GRANT = [] if os.name == "nt" else ["Bash"]
+
+
 def plugin_eval_cmd(case, runs, max_cost, out_dir, concurrency, model=MODEL, judge=MODEL):
     return ["claude", "plugin", "eval", str(REPO), "--tag", "quality", "--case", f"{case}-*",
             "--runs", str(runs), "--ablation", "none", "--model", model, "--judge-model", judge,
             "--no-publish", "--max-cost-usd", str(max_cost), "--trust-plugin", "--scaffold", "--keep-temp",
-            "--allow-tools", "Edit", "Write", "--disallow-tools", "Agent", "-j", str(concurrency), "--threshold", "0",
+            "--allow-tools", "Edit", "Write", *SHELL_GRANT, "--disallow-tools", "Agent", "-j", str(concurrency), "--threshold", "0",
             "--output-dir", str(out_dir), "--json", str(out_dir / "result.json")]
 
 
@@ -267,10 +277,24 @@ def gate(items, checks, required):
     return {k: v and k not in failed for k, v in items.items()}, failed
 
 
+def unsealed_workspace(temp_root):
+    """The run's project folder in a kept temp folder. On macOS plugin eval moves home/ (holding cwd/) into sealed/
+    with mode 000 and leaves the kept folder read-only; the folders are reopened for the owner (nothing in them is
+    run, and git never runs there)."""
+    temp_root = Path(temp_root)
+    sealed = temp_root / "sealed"
+    if not (temp_root / "home" / "cwd").is_dir() and sealed.exists():
+        for folder in (temp_root, sealed):
+            os.chmod(folder, 0o700)
+        return sealed / "home" / "cwd"
+    return temp_root / "home" / "cwd"
+
+
 def collect_run(run, keep_dir, case=None):
     """Copy what a run produced out of plugin eval's kept temp folder, check it, then delete the temp folder."""
     trace = Path(run["tracePath"])
-    temp_root, workspace = trace.parents[1], trace.parents[1] / "home" / "cwd"
+    temp_root = trace.parents[1]
+    workspace = unsealed_workspace(temp_root)
     keep_dir.mkdir(parents=True, exist_ok=True)
     (keep_dir / "final.txt").write_text(final_text(trace), encoding="utf-8")
     if trace.exists():

@@ -38,7 +38,7 @@ DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep",
                          "PowerShell(python *)", "PowerShell(git *)"]
 
 
-# Lean session flags (measured in C:/tmp/improve-v1/notes/loading-the-skill-under-test.md): per-machine text
+# Lean session flags (measured: about half the tokens per card): per-machine text
 # moves out of the system prompt so fresh sessions share a cached prefix, no MCP servers, and only the built-in
 # tools a card or a practice run uses.
 LEAN_ARGS = ["--exclude-dynamic-system-prompt-sections", "--strict-mcp-config",
