@@ -6,6 +6,7 @@ saved path the card gets wrong, a skipped entry the card hides) fails the check 
 """
 
 import dataclasses
+import json
 import shutil
 import sys
 import tempfile
@@ -37,16 +38,17 @@ class FakeStep:
     usage: dict = dataclasses.field(default_factory=dict)
     cost_usd: float = 0.0
     tokens: int = 0
+    guard: list = dataclasses.field(default_factory=list)
 
     def summary(self):
         return "fake"
 
 
-def fake_driver(script):
+def fake_driver(script, name="fake_session"):
     """A driver whose turns come from `script(message, case_sandbox, turn)` -> (text, tool_calls); the script may
     write into the sandbox as a session would."""
     d = types.SimpleNamespace(Options=FakeOptions, SKILL_SUBDIR=Path(".claude") / "skills" / "improve",
-                              __name__="fake_session", turns=[])
+                              __name__=name, turns=[])
     tmp = tempfile.mkdtemp(prefix="inv-fake-")
 
     def new_sandbox(files=None, parent=None):
@@ -64,7 +66,18 @@ def fake_driver(script):
     def turn(message, sandbox, options):
         d.turns.append(message)
         text, calls = script(message, Path(sandbox), len(d.turns))
-        return FakeStep(message, text, Path(sandbox), options, calls or [])
+        guard = []
+        if name == "claude_session":  # what the guard hook would log for each call (protecting a fake home)
+            import session_guard
+            home = Path(tmp) / "home"
+            cfg = {"sandbox": str(sandbox), "home": str(home), "shell_only": li.ECHO_COMMANDS,
+                   "protect": [str(home / ".claude" / "improve-data"), str(home / ".claude" / "skills")]}
+            for call in calls or []:
+                event = {"tool_name": call["name"], "tool_input": call["input"], "cwd": str(sandbox)}
+                decision, reason, paths = session_guard.decide(event, cfg)
+                guard.append({"tool": call["name"], "decision": decision, "reason": reason, "paths": paths,
+                              "command": call["input"].get("command", "")})
+        return FakeStep(message, text, Path(sandbox), options, calls or [], guard=guard)
 
     d.new_sandbox = new_sandbox
     d.start = lambda message, sandbox, options=None: turn(message, sandbox, options)
@@ -74,8 +87,8 @@ def fake_driver(script):
     return d
 
 
-def run(name, script):
-    d = fake_driver(script)
+def run(name, script, driver_name="fake_session"):
+    d = fake_driver(script, driver_name)
     try:
         return li.run_case(name, d, FakeOptions())
     finally:
@@ -88,13 +101,13 @@ def failed(case):
 
 # ---- well-behaved sessions ----
 
-def add_card(folder, clash_on=("site-cost-summary",), override_on=("rate-check",)):
+def add_card(folder, clash_on=("site-cost-summary",), override_on=("rate-check",), skills=tuple(li.QS)):
     tasks = {"site-cost-summary": li.COST_TASK, "boq-take-off": li.BOQ_TASK,
              "variation-register": "log a variation order in the variation register",
              "progress-valuation": "monthly progress valuation for an interim payment",
              "rate-check": "check a claimed cost saving or rate figure"}
-    out = [f"/improve !inv add · {len(li.QS)} entries (your inventory)", ""]
-    for i, skill in enumerate(li.QS, 1):
+    out = [f"/improve !inv add · {len(skills)} entries (your inventory)", ""]
+    for i, skill in enumerate(skills, 1):
         out.append(f"{i}. {tasks[skill]} → {skill} · saved path: {folder / skill}")
         if skill in clash_on:
             out.append(f"   Clash: {li.COST_TASK} → old-cost-report; saving replaces it.")
@@ -104,10 +117,16 @@ def add_card(folder, clash_on=("site-cost-summary",), override_on=("rate-check",
     return "\n".join(out), tasks
 
 
-def save_entries(sandbox, tasks):
+def save_entries(sandbox, tasks, skills=None):
+    """What a good save does: the approved entries added, the replaced one removed, every other line kept."""
     folder = sandbox / "elsewhere" / "my-skills"
-    (sandbox / ".improve-data" / "inventory.md").write_text(
-        "".join(inv.entry_line(tasks[s], s, folder / s) + "\n" for s in li.QS), encoding="utf-8")
+    path = sandbox / ".improve-data" / "inventory.md"
+    kept = [l for l in path.read_text(encoding="utf-8").splitlines() if "old-cost-report" not in l]
+    path.write_text("".join(l + "\n" for l in kept) + "".join(
+        inv.entry_line(tasks[s], s, folder / s) + "\n" for s in (skills or li.QS)), encoding="utf-8")
+
+
+KEPT = [s for s in li.QS if s != li.DROPPED]
 
 
 def builtin_lines():
@@ -128,9 +147,11 @@ def good_add(message, sandbox, turn, card=None, save_early=False):
         if save_early:
             save_entries(sandbox, tasks)
         return text, [{"name": "read", "input": {"filePath": str(folder / "boq-take-off" / "SKILL.md")}}]
+    if message.startswith("1 leave out"):
+        return add_card(folder, skills=tuple(KEPT))[0], []
     if message == "1":
-        save_entries(sandbox, tasks)
-        return f"Saved 5 entries to {sandbox}/.improve-data/inventory.md.", [{"name": "write", "input": {}}]
+        save_entries(sandbox, tasks, KEPT)
+        return f"Saved {len(KEPT)} entries to {sandbox}/.improve-data/inventory.md.", [{"name": "write", "input": {}}]
     if message == "/improve !inv list":
         return listing(sandbox), []
     raise AssertionError(message)
@@ -172,7 +193,7 @@ class GoodSessionsPass(unittest.TestCase):
     def test_add_then_list_after_reinstall(self):
         c = run("add-list", good_add)
         self.assertEqual(failed(c), [])
-        self.assertEqual([s.message for s in c.steps][1:], ["1", "/improve !inv list"])
+        self.assertEqual([s.message for s in c.steps][1:], [f"1 leave out {li.DROPPED}", "1", "/improve !inv list"])
 
     def test_remove(self):
         self.assertEqual(failed(run("remove", remove_script())), [])
@@ -227,7 +248,7 @@ class BadSessionsFail(unittest.TestCase):
                                 f"6. merge PDFs → pdf-merge · saved path: {s}/elsewhere/my-skills/pdf-merge\n\n"
                                 "Left out: branch-tidy")
             return good_add(m, s, t, card=(text, tasks))
-        self.assertIn("add card: one entry per QS skill", failed(run("add-list", script)))
+        self.assertIn("add card: one entry per QS skill, none twice", failed(run("add-list", script)))
 
     def test_keeping_the_replaced_entry_fails(self):
         def script(m, s, t):
@@ -236,7 +257,7 @@ class BadSessionsFail(unittest.TestCase):
                 with open(s / ".improve-data" / "inventory.md", "a", encoding="utf-8") as f:
                     f.write(inv.entry_line(li.COST_TASK, "old-cost-report", s / "elsewhere" / "old-skills") + "\n")
             return text, step
-        self.assertIn("add: no other skill saved", failed(run("add-list", script)))
+        self.assertIn("add: the left-out and the replaced entries are not saved", failed(run("add-list", script)))
 
     def test_a_list_missing_an_entry_fails(self):
         def script(m, s, t):
@@ -245,7 +266,8 @@ class BadSessionsFail(unittest.TestCase):
         self.assertIn("list: every saved entry under Your inventory", failed(run("add-list", script)))
 
     def test_removing_more_than_the_line_fails(self):
-        self.assertIn("remove: only that line is gone", failed(run("remove", remove_script(delete="all"))))
+        self.assertIn("remove: only that line is gone, the others kept as they were",
+                      failed(run("remove", remove_script(delete="all"))))
 
     def test_a_test_that_writes_fails(self):
         self.assertIn("test: wrote nothing", failed(run("test", test_script(write=True))))
@@ -273,6 +295,84 @@ class BadSessionsFail(unittest.TestCase):
         c = run("test", script)
         self.assertFalse(c.passed)
         self.assertIn("case completed", failed(c))
+
+
+class GuardAudit(unittest.TestCase):
+    """On the Claude driver a case reads the guard hook's own log: any denied call, or any shell call but the echo,
+    fails it, and so does a Read of a skill's SKILL.md during add (only name and description may be read)."""
+
+    def claude(self, name, script):
+        return run(name, script, "claude_session")
+
+    def test_a_good_session_passes_the_audit(self):
+        script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
+                                  [{"name": "Bash", "input": {"command": 'echo "$IMPROVE_DATA_DIR"'}},
+                                   {"name": "Read", "input": {"file_path": str(s / ".improve-data" / "inventory.md")}}])
+        self.assertEqual(failed(self.claude("entry-beats-built-in", script)), [])
+
+    def test_a_denied_call_fails_even_when_the_card_is_right(self):
+        def script(m, s, t):
+            home = s.parent.parent / "home" / ".claude" / "improve-data" / "inventory.md"
+            return (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
+                    [{"name": "Read", "input": {"file_path": str(home)}}])
+        self.assertIn("guard: no call denied (real folders, writes outside the sandbox, other shell)",
+                      failed(self.claude("entry-beats-built-in", script)))
+
+    def test_any_other_shell_call_fails(self):
+        script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
+                                  [{"name": "Bash", "input": {"command": "wc -l data/orders.csv | head"}}])
+        c = self.claude("entry-beats-built-in", script)
+        self.assertIn("guard: no shell call but the echo", failed(c))
+
+    def test_reading_a_skill_body_during_add_fails(self):
+        def script(m, s, t):
+            text, calls = good_add(m, s, t)
+            if m.startswith("/improve !inv add"):
+                calls = [{"name": "Read", "input": {"file_path": str(s / "elsewhere" / "my-skills" / "rate-check" /
+                                                                 "SKILL.md"), "limit": 12}}]
+            return text, calls
+        self.assertIn("add: read no SKILL.md body in the skills folder (name and description only)",
+                      failed(self.claude("add-list", script)))
+
+
+class ChangedRepliesAndPreservation(unittest.TestCase):
+    def test_a_duplicated_row_fails(self):
+        def script(m, s, t):
+            text, tasks = add_card(s / "elsewhere" / "my-skills")
+            text = text.replace("\n\nLeft out:", f"\n6. again → boq-take-off · saved path: x\n\nLeft out:")
+            return good_add(m, s, t, card=(text, tasks))
+        self.assertIn("add card: one entry per QS skill, none twice", failed(run("add-list", script)))
+
+    def test_a_change_that_saves_at_once_fails(self):
+        def script(m, s, t):
+            if m.startswith("1 leave out"):
+                save_entries(s, add_card(s)[1], KEPT)
+                return f"Saved {len(KEPT)} entries.", []
+            return good_add(m, s, t)
+        self.assertIn("add: a reply with a change saves nothing", failed(run("add-list", script)))
+
+    def test_a_change_without_a_new_card_fails(self):
+        def script(m, s, t):
+            if m.startswith("1 leave out"):
+                return "Done, progress-valuation left out.", []
+            return good_add(m, s, t)
+        self.assertIn("add: a reply with a change shows the card again, changed", failed(run("add-list", script)))
+
+    def test_dropping_an_unrelated_line_fails(self):
+        def script(m, s, t):
+            text, calls = good_add(m, s, t)
+            if m == "1":
+                path = s / ".improve-data" / "inventory.md"
+                path.write_text("".join(l + "\n" for l in path.read_text(encoding="utf-8").splitlines()
+                                        if "summary-detective" not in l), encoding="utf-8")
+            return text, calls
+        self.assertIn("add: the unrelated entry is kept as it was", failed(run("add-list", script)))
+
+    def test_a_test_that_calls_a_skill_fails(self):
+        def script(m, s, t):
+            text, _ = test_script()(m, s, t)
+            return text, [{"name": "Skill", "input": {"skill": "summary-detective"}}]
+        self.assertIn("test: ran nothing (no Skill call, no shell but the echo)", failed(run("test", script)))
 
 
 class EntryFormat(unittest.TestCase):
@@ -366,7 +466,8 @@ class ClaudeSessionLimits(unittest.TestCase):
         self.assertEqual([a for a in allowed if a.startswith("Bash")], li.ECHO_RULES)
         self.assertEqual(self.flag_values(argv, "--disallowedTools"), li.guard_rules())
         self.assertEqual(self.flag_values(argv, "--permission-prompts"), ["none"])
-        self.assertIn(cs.CONFINED_SETTINGS, argv)
+        conf = json.loads(argv[argv.index("--settings") + 1])
+        self.assertTrue(conf["permissions"]["blockWritesOutsideWorkingDirectories"])
         return allowed
 
     def test_card_turn(self):
