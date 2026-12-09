@@ -231,7 +231,8 @@ def run_one(driver, case, run, practice, options=None, out=None, stopped=lambda:
 
 def finish(case, row, stopped=lambda: False):
     """Check a saved card and judge it unless a STOP came first; a row left unjudged stays a checkpoint."""
-    failed = [name for name, detail in check_card.check(row.card, checker_args(case.expect, case.message)) if detail is not None]
+    failed = [name for name, detail in check_card.check(row.card, checker_args(case.expect, case.message))
+              if detail is not None and not isinstance(detail, check_card.Skip)]
     if case.judge_items and stopped():
         return dataclasses.replace(row, failed_rules=failed, judged=False)
     verdicts, judge_cost, answer = judge(case.judge_items, row.card) if case.judge_items else ({}, 0.0, "")
