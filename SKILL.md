@@ -11,7 +11,7 @@ The text after `/improve` is the user's raw prompt, with optional flags in front
 
 Flags count only at the start, before the first word that isn't a flag; a flag later on is part of the prompt.
 
-- `!go`: skip the card. Do steps 2 to 4, then run the rewrite at once (step 7) and end with the Done means check.
+- `!go`: skip the card. Do steps 2 to 4, write the rewrite with `references/writing.md`, run it at once (step 7) and end with the Done means check.
 - No prompt left (nothing after `/improve`, or only flags): reply with exactly `Usage: /improve [!go] <prompt>` and stop.
 
 ## The one pass
