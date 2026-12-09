@@ -32,7 +32,7 @@ Already strong: a prompt that already has a clear goal, a pass/fail done check a
 
 Each shape adds only what is listed to the skeleton in `writing.md`. "Bold adds" is what the Bold section adds to the rewrite.
 
-Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences, only the ones that change this task's work: see the keep-a-sentence test in `writing.md`), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
+Skill: this is step 3 of Picking the skill in SKILL.md, reached only when no named skill or inventory entry was taken. Use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences, only the ones that change this task's work: see the keep-a-sentence test in `writing.md`), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
 
 ### 1 · Find the words
 Adds: first list 5 to 8 terms of the field, what an expert reads first and how they judge "good"; then restate the ask in those terms, same scope.
