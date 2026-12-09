@@ -40,8 +40,8 @@ class RealSuite(unittest.TestCase):
                          [("vague", "vague-summary")])
 
     def test_every_card_case_is_well_formed(self):
-        cases = sorted(p for p in (EVALS / "cards").iterdir() if p.is_dir())
-        self.assertGreaterEqual(len(cases), 2)
+        cases = sorted(p for d in ("cards", "model-pick") for p in (EVALS / d).iterdir() if p.is_dir())
+        self.assertGreaterEqual(len(cases), 8)
         for case in cases:
             self.assertEqual(ec.lint_card(case), [], case.name)
 
@@ -84,7 +84,7 @@ class LintCatchesBrokenCases(unittest.TestCase):
     def test_arms_whose_prompts_differ_beyond_the_prefix(self):
         case = self.quality()
         p = case / "improve" / "prompt.md"
-        p.write_text(p.read_text(encoding="utf-8").replace("make the summary better", "make the summary nicer"),
+        p.write_text(p.read_text(encoding="utf-8").replace("make it better", "make it nicer"),
                      encoding="utf-8")
         self.assertTrue(any("prompt" in m for m in ec.lint_quality(case)))
 
@@ -120,6 +120,40 @@ class LintCatchesBrokenCases(unittest.TestCase):
         p = case / "prompt.md"
         p.write_text(p.read_text(encoding="utf-8").replace("tags: [card]", "tags: [card]\nshape: 4"), encoding="utf-8")
         self.assertTrue(any("shape" in m for m in ec.lint_card(case)))
+
+
+QUALITY_SET = ("vague-summary", "chat-paste", "wrong-guess", "still-slow", "claimed-speedup", "mega-prompt",
+               "mixed-language", "qs-cost-report")
+
+
+class ApprovedQualitySet(unittest.TestCase):
+    """Henry approved 8 prompts, one per weakness in the spec, with 4 to 6 checklist items each."""
+
+    def test_the_eight_cases_are_there_with_four_to_six_items(self):
+        self.assertEqual(sorted(p.name for p in (EVALS / "quality").iterdir() if p.is_dir()), sorted(QUALITY_SET))
+        for case in QUALITY_SET:
+            items = ec.graders(EVALS / "quality" / case / "raw")
+            self.assertTrue(4 <= len(items) <= 6, case)
+            for name, (meta, body) in items.items():
+                self.assertEqual(meta.get("type"), "llm", f"{case}/{name}")
+                self.assertIn("PASS if", body, f"{case}/{name}")
+                self.assertIn("FAIL if", body, f"{case}/{name}")
+
+    def test_hidden_check_keys_name_real_items_and_real_checks(self):
+        # checks.json lets the runner decide an item from the program's real output instead of the judge's
+        # reading; a key that names no grader or no check result would silently fall back to the judge.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("practice_checks", EVALS / "practice_checks.py")
+        pc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pc)
+        for case in QUALITY_SET:
+            mapping = json.loads((EVALS / "quality" / case / "checks.json").read_text(encoding="utf-8"))
+            items = ec.graders(EVALS / "quality" / case / "raw")
+            result_keys = set(pc.CHECK_KEYS) | set(pc.CASE_CHECKS.get(case, {}).get("keys", ()))
+            for item, keys in mapping.items():
+                self.assertIn(item, items, case)
+                for key in keys:
+                    self.assertIn(key, result_keys, f"{case}/{item}")
 
 
 class Frontmatter(unittest.TestCase):

@@ -1,12 +1,13 @@
-"""Card latency: time and tokens from sending `/improve <prompt>` to the card (costs money).
+"""Card latency: time and tokens from sending `/improve <prompt>` to the card.
 
-Usage: python tests/eval_latency.py [--runs 10] [--case add-top-option] [-j 1] [--out DIR]
+Usage: python tests/eval_latency.py [--agent opencode|claude|codex] [--runs 10] [--case add-top-option] [-j 1] [--out DIR]
 
-Runs one card case's message N times, each in a fresh Claude Code session and a fresh copy of the
-practice project, through tests/claude_session.py, and reports the median and the worst of the wall
+Runs one card case's message N times, each in a fresh session (OpenCode on a free model by default) and a
+fresh copy of the practice project, through the driver, and reports the median and the worst of the wall
 time and of the tokens, split as far as Claude Code's JSON output allows. Runs go one at a time by
-default so they don't slow each other down. Unlike every other test session, these use the driver's full
-configuration (Options(lean=False)): the number must describe what Henry waits for.
+default so they don't slow each other down. With --agent claude (Claude credits: only when Henry approves a
+run by name) the sessions use the full configuration (Options(lean=False)) so the number describes what
+Henry waits for; on OpenCode the number describes the free model in the sandbox, not real use.
 """
 
 import argparse
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import check_card
 import claude_session as cs
+import drivers
 import eval_cases
 
 REPO = Path(__file__).resolve().parent.parent
@@ -27,14 +29,17 @@ def median_and_worst(values):
     return statistics.median(values), max(values)
 
 
-SHELLS = ("Bash", "PowerShell")
+SHELLS = ("Bash", "PowerShell", "shell")  # Claude Code's shells, and OpenCode's
 
 
 def classify(tool_calls):
     """Calls that read the skill's own files (loading it), apart from every other call (looking the prompt up),
     whether the read went through Read or a shell `cat`; and how many calls went through a shell."""
     def touches_skill(call):
-        target = call.get("input", {}).get("file_path") or call.get("input", {}).get("command") or ""
+        inp = call.get("input", {})
+        target = inp.get("file_path") or inp.get("path") or inp.get("command") or inp.get("name") or ""
+        if call.get("name") == "skill":
+            return str(target).split(":")[-1] == "improve"
         return ".claude/skills/improve/" in str(target).replace("\\", "/")
     skill = sum(1 for c in tool_calls if touches_skill(c))
     return {"skill_reads": skill, "lookups": len(tool_calls) - skill,
@@ -62,21 +67,30 @@ What the numbers include
 """
 
 
+def options():
+    """Claude Code: Henry's full configuration (real use). Other drivers: their own defaults."""
+    return cs.Options(lean=False) if cs.__name__ == "claude_session" else cs.Options()
+
+
 def run_one(message, practice, i):
     sandbox = cs.new_sandbox(practice)
     try:
-        step = cs.start(message, sandbox, cs.Options(lean=False))  # real use: full configuration
+        step = drivers.with_backoff(cs, cs.start, message, sandbox, options())
     finally:
         cs.remove_sandbox(sandbox)
     calls = classify(step.tool_calls)
     is_card = step.text.lstrip().startswith(check_card.HEADER_PREFIX)
-    return {"run": i, "wall": step.wall_s, "cc": step.duration_ms / 1000, "api": step.duration_api_ms / 1000,
-            "turns": step.num_turns, "tokens": step.tokens, "usage": step.usage, "cost": step.cost_usd,
+    # OpenCode and Codex report no API time; it then shows as 0 and "tools and other" holds the whole turn.
+    return {"run": i, "wall": step.wall_s, "cc": step.duration_ms / 1000,
+            "api": getattr(step, "duration_api_ms", 0) / 1000,
+            "turns": getattr(step, "num_turns", 0), "tokens": step.tokens, "usage": step.usage, "cost": step.cost_usd,
             "card": is_card, **calls}
 
 
 def render(rows, message, n):
-    out = [f"Card latency · `{message[:80]}` · model {cs.DEFAULT_MODEL} · effort {cs.DEFAULT_EFFORT} · full configuration · {n} runs", "",
+    opts = options()
+    config = "full configuration" if cs.__name__ == "claude_session" else f"{cs.__name__} sandbox settings"
+    out = [f"Card latency · `{message[:80]}` · model {opts.model} · effort {opts.effort or 'default'} · {config} · {n} runs", "",
            "| run | wall s | start-up s | model s | tools+other s | requests | skill reads | look-ups | shell calls | tokens | "
            "in | out | cache read | cache write | $ | card |", "|" + "---|" * 16]
     for r in rows:
@@ -107,12 +121,15 @@ def render(rows, message, n):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--case", default="add-top-option", help="card case folder under evals/cards/")
     parser.add_argument("-j", "--concurrency", type=int, default=1)
     parser.add_argument("--out", help="report folder (default: evals/results/latency-<time>)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
+    global cs
+    cs = drivers.load(args.agent)
     case = eval_cases.load_card(REPO / "evals" / "cards" / args.case)
     practice = eval_cases.practice_files()
     began = time.monotonic()

@@ -1,0 +1,14 @@
+{
+  "report-file": [
+    "report_exists"
+  ],
+  "total-right": [
+    "total_ok"
+  ],
+  "suppliers-ordered": [
+    "suppliers_ok"
+  ],
+  "source-untouched": [
+    "costs_untouched"
+  ]
+}

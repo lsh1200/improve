@@ -1,0 +1,342 @@
+"""Drive a real OpenCode session (free models) against this repo's copy of improve; same interface as
+claude_session and codex_session.
+
+    sandbox = new_sandbox({"stats.py": "..."})
+    card = start("/improve add a median function", sandbox)
+    run = reply(card, "1")
+
+`start` runs `opencode run --format json` in a fresh session; `reply` continues it with `--session <id>`.
+Each returns a Step with the final text, every tool call, the wall time and the tokens (free models report
+cost 0). Notes and the commands that prove each point: C:/tmp/improve-v1/notes/opencode-driver.md.
+
+Which copy runs, and what the model can see. OpenCode looks for skills and instruction files
+(`.claude/skills`, `.agents/skills`, AGENTS.md, CLAUDE.md) in the project AND in every folder above it, and
+under the home folder. So:
+- the sandbox holds this repo's skill in `.claude/skills/improve/` and sits under a root with none of those
+  in any parent folder (`sandbox_root()`: not under the user profile, where Henry's skills live);
+  `new_sandbox` refuses a root that fails this check, and `start` checks it again;
+- OPENCODE_TEST_HOME, HOME, USERPROFILE and the XDG folders point at an empty `home/` beside the project,
+  so OpenCode's own config, sessions and logs stay there, never in Henry's ~/.config/opencode;
+- `--standalone` runs a private server with that environment instead of Henry's background service;
+- the permission config denies folders outside the project and web access; `--auto` approves the rest
+  (edits and the shell inside the project).
+`start` checks that the session loaded the sandbox's improve (the skill tool or a read of its SKILL.md)
+and that the copy still matches the repo.
+
+The message is passed as an argument to opencode.exe itself (not the .cmd shim, which cuts an argument at
+its first newline), so multi-line pastes arrive whole.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from claude_session import REPO, SKILL_FILES, skill_digest
+
+SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
+DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # picked by measurement: see C:/tmp/improve-v1/notes/opencode-driver.md
+DEFAULT_TIMEOUT_S = 1200
+FOREIGN = [Path(".claude") / "skills", Path(".agents") / "skills", Path(".opencode"), Path("AGENTS.md"),
+           Path("CLAUDE.md"), Path(".claude") / "CLAUDE.md"]
+def permissions(allow_dirs=()):
+    """Deny folders outside the project, the web, and shell commands that name the user profile. OpenCode's
+    external_directory rule stops its file tools but not the shell (checked: `ls C:/Windows/Web` ran), so the
+    shell gets deny patterns on the profile's path in its Windows, forward-slash and Git Bash spellings. HOME
+    and USERPROFILE already point at the sandbox's own home, so `~` and expanduser stay inside."""
+    home = str(Path.home())
+    fwd = home.replace("\\", "/")
+    spellings = {home, fwd, "/" + fwd[0].lower() + fwd[2:], fwd.lower(), home.lower()}
+    shell = {"*": "allow", **{f"*{s}*": "deny" for s in sorted(spellings)}}
+    outside = "deny"
+    if allow_dirs:  # a case that plants files beside the project (qs-cost-report's ../qs-skills) opens just those
+        outside = {"*": "deny", **{str(Path(d)).replace("\\", "/") + "/*": "allow" for d in allow_dirs}}
+    return {"permission": {"external_directory": outside, "webfetch": "deny", "websearch": "deny",
+                           "bash": shell, "shell": shell}}
+
+
+class RateLimited(RuntimeError):
+    """The provider refused the call for rate or quota reasons; the caller should back off and retry."""
+
+
+@dataclass
+class Options:
+    model: str = DEFAULT_MODEL
+    effort: str = ""            # OpenCode's model variant (provider/model#variant); empty for the default
+    timeout_s: int = DEFAULT_TIMEOUT_S
+    max_budget_usd: float = 0.0  # free models: no cost; kept so callers can treat every driver alike
+    transcript: object = None    # a file path: each turn's raw JSON events are written there
+    improve_data_dir: object = None  # IMPROVE_DATA_DIR for the session (default: <project>/.improve-data)
+    allow_dirs: list = field(default_factory=list)  # folders outside the project the file tools may read
+    expand_skill: bool = True    # send `/improve ...` expanded, as Claude Code does (False: literal, model finds it)
+
+
+@dataclass
+class Step:
+    message: str
+    text: str               # the last text part of the turn
+    all_text: str           # every text part of the turn, in order
+    session_id: str
+    sandbox: Path
+    options: Options
+    wall_s: float
+    duration_ms: int        # OpenCode reports no turn time; this is the wall time
+    cost_usd: float
+    usage: dict             # input, output, reasoning, cache_read, cache_write tokens, summed over the turn's steps
+    is_error: bool
+    tool_calls: list = field(default_factory=list)  # {"name", "input"} of every tool call, in order
+    num_turns: int = 0      # model requests (OpenCode steps) in the turn
+    errors: list = field(default_factory=list)      # error events, as text
+
+    @property
+    def tokens(self):
+        u = self.usage
+        return sum(u.get(k, 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                         "cache_creation_input_tokens"))
+
+    def summary(self):
+        u = self.usage
+        return (f"{self.wall_s:6.1f}s wall · in {u.get('input_tokens', 0)} out {u.get('output_tokens', 0)} "
+                f"cache-read {u.get('cache_read_input_tokens', 0)} · {self.options.model} (free)")
+
+
+def sandbox_root():
+    """Where sandboxes go: IMPROVE_SANDBOX_ROOT, else the temp folder unless it is under the user profile, else
+    <drive>/tmp/improve-sandboxes."""
+    if os.environ.get("IMPROVE_SANDBOX_ROOT"):
+        return Path(os.environ["IMPROVE_SANDBOX_ROOT"])
+    temp, home = Path(tempfile.gettempdir()).resolve(), Path.home().resolve()
+    if home != temp and home not in temp.parents:
+        return temp
+    return Path(home.anchor) / "tmp" / "improve-sandboxes"
+
+
+def foreign_context(project):
+    """Skill folders and instruction files OpenCode would pick up from the folders above `project`."""
+    found = []
+    for folder in Path(project).resolve().parents:
+        found += [str(folder / rel) for rel in FOREIGN if (folder / rel).exists()]
+    return found
+
+
+def home_for(sandbox):
+    return Path(sandbox).parent / "home"
+
+
+def new_sandbox(files=None, parent=None, scaffold=None):
+    """A project with this repo's improve as a project skill, plus `files`; an empty HOME sits beside it.
+
+    `scaffold`: a case's scaffold.sh, run with bash in the still-empty project (it copies the practice project and
+    runs the case's setup, which may make its own git history and write beside the project, e.g. ../improve-data).
+    The skill goes in afterwards and is kept out of git through .git/info/exclude, so the case's history and
+    `git status` show only what the case planted."""
+    base = Path(parent) if parent else sandbox_root()
+    base.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="improve-oc-", dir=base))
+    sandbox = root / "project"
+    leaks = foreign_context(sandbox)
+    if leaks:
+        shutil.rmtree(root, ignore_errors=True)
+        raise RuntimeError(f"refusing a sandbox under {base}: OpenCode would also load {leaks}")
+    sandbox.mkdir()
+    home_for(sandbox).mkdir()
+    if scaffold:
+        subprocess.run([bash(), str(scaffold)], cwd=sandbox, check=True, capture_output=True)
+    skill_dir = sandbox / SKILL_SUBDIR
+    skill_dir.mkdir(parents=True)
+    for name in SKILL_FILES:
+        src = REPO / name
+        if src.is_dir():
+            shutil.copytree(src, skill_dir / name)
+        else:
+            shutil.copy2(src, skill_dir / name)
+    for rel, content in (files or {}).items():
+        target = sandbox / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8", newline="\n")
+    (sandbox / ".improve-data").mkdir()
+    git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
+    made_history = (sandbox / ".git").exists()  # the scaffold made the history; keep the driver's files out of it
+    if not made_history:
+        subprocess.run(["git", "init", "-q"], cwd=sandbox, check=True)
+    with open(sandbox / ".git" / "info" / "exclude", "a", encoding="utf-8") as f:
+        f.write("\n.claude/\n.improve-data/\n")
+    if not made_history:
+        subprocess.run(git + ["add", "-A"], cwd=sandbox, check=True)
+        subprocess.run(git + ["commit", "-qm", "start"], cwd=sandbox, check=True)
+    return sandbox
+
+
+def bash():
+    """Git Bash for the case scaffolds (not WSL's bash.exe in System32)."""
+    git = shutil.which("git")
+    if git:
+        for rel in ("../bin/bash.exe", "../../bin/bash.exe", "../usr/bin/bash.exe"):
+            cand = (Path(git).parent / rel).resolve()
+            if cand.exists():
+                return str(cand)
+    return shutil.which("bash") or "bash"
+
+
+RATE_WORDS = ("rate limit", "rate_limit", "ratelimit", "429", "too many requests", "quota", "free usage",
+              "usage limit")
+
+
+def _error_text(event):
+    err = event.get("error") or event.get("part", {}).get("error") or event
+    if isinstance(err, dict):
+        data = err.get("data") if isinstance(err.get("data"), dict) else {}
+        return str(data.get("message") or err.get("message") or err.get("name") or json.dumps(err)[:500])
+    return str(err)
+
+
+def parse_events(lines):
+    """Fold `opencode run --format json` events into the fields a Step needs."""
+    session, texts, calls, errors = "", [], [], []
+    usage = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0, "cache_read_input_tokens": 0,
+             "cache_creation_input_tokens": 0}
+    cost, steps, stopped = 0.0, 0, False
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        event = json.loads(line)
+        session = session or event.get("sessionID", "")
+        part = event.get("part") or {}
+        kind = event.get("type")
+        if kind == "text" and part.get("text", "").strip():
+            texts.append(part["text"])
+        elif kind == "tool_use":
+            state = part.get("state") or {}
+            calls.append({"name": part.get("tool", ""), "input": state.get("input") or {},
+                          "output": str(state.get("output") or state.get("error") or "")})
+        elif kind == "step_finish":
+            steps += 1
+            t = part.get("tokens") or {}
+            usage["input_tokens"] += t.get("input", 0)
+            usage["output_tokens"] += t.get("output", 0)
+            usage["reasoning_tokens"] += t.get("reasoning", 0)
+            usage["cache_read_input_tokens"] += (t.get("cache") or {}).get("read", 0)
+            usage["cache_creation_input_tokens"] += (t.get("cache") or {}).get("write", 0)
+            cost += part.get("cost") or 0.0
+            stopped = part.get("reason") == "stop"
+        elif kind == "error":
+            errors.append(_error_text(event))
+    if not session:
+        raise RuntimeError(f"no session in OpenCode output; errors: {errors}")
+    return {"text": texts[-1] if texts else "", "all_text": "\n\n".join(texts), "session_id": session,
+            "usage": usage, "cost_usd": cost, "is_error": bool(errors) or not steps or not stopped,
+            "tool_calls": calls, "errors": errors, "num_turns": steps}
+
+
+def is_rate_limited(errors, stderr=""):
+    text = " ".join(errors + [stderr]).lower()
+    return any(w in text for w in RATE_WORDS)
+
+
+def loaded_improve(tool_calls):
+    """True when the turn loaded the improve skill: the skill tool, or a read of its SKILL.md."""
+    for call in tool_calls:
+        inp = call.get("input") or {}
+        if call.get("name") == "skill" and str(inp.get("name", "")).split(":")[-1] == "improve":
+            return True
+        blob = json.dumps(inp).replace("\\\\", "/")
+        if "skills/improve/SKILL.md" in blob:
+            return True
+    return False
+
+
+def opencode_exe():
+    """opencode.exe itself, so arguments skip cmd.exe (OPENCODE_BIN overrides)."""
+    if os.environ.get("OPENCODE_BIN"):
+        return os.environ["OPENCODE_BIN"]
+    shim = shutil.which("opencode")
+    if not shim:
+        raise RuntimeError("opencode CLI not found on PATH")
+    exe = Path(shim).parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    return str(exe) if exe.exists() else shim
+
+
+def command(message, options, session=None):
+    """Arguments after the executable."""
+    model = options.model + (f"#{options.effort}" if options.effort else "")
+    cmd = ["run", "--standalone", "--format", "json", "--model", model, "--auto"]
+    return cmd + (["--session", session] if session else []) + [message]
+
+
+def environment(sandbox, improve_data_dir=None, allow_dirs=()):
+    home = home_for(sandbox)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OPENCODE_")}
+    env.update(OPENCODE_TEST_HOME=str(home), HOME=str(home), USERPROFILE=str(home),
+               XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local" / "share"),
+               XDG_STATE_HOME=str(home / ".local" / "state"), XDG_CACHE_HOME=str(home / ".cache"),
+               OPENCODE_DISABLE_FILEWATCHER="1", OPENCODE_DISABLE_AUTOUPDATE="1",
+               OPENCODE_CONFIG_CONTENT=json.dumps(permissions(allow_dirs)), IMPROVE_DATA_DIR=str(improve_data_dir or Path(sandbox) / ".improve-data"))
+    return env
+
+
+SLASH = re.compile(r"\s*/improve(?:\s+(.*))?\Z", re.DOTALL)
+
+
+def expand_skill(message, sandbox):
+    """`/improve <args>` as Claude Code sends it to the model: the skill's body (frontmatter dropped) under its base
+    folder, then `ARGUMENTS: <args>`. OpenCode passes `/improve ...` on as plain text and leaves it to the model to
+    find the skill, which several free models never do (model pick, 2026-12-09). Returns (text to send, expanded?)."""
+    m = SLASH.match(message)
+    if not m:
+        return message, False
+    skill_dir = Path(sandbox) / SKILL_SUBDIR
+    text = (skill_dir / "SKILL.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    body = re.sub(r"\A---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL).strip()
+    return f"Base directory for this skill: {skill_dir}\n\n{body}\n\nARGUMENTS: {m.group(1) or ''}", True
+
+
+def _run(message, sandbox, options, session=None):
+    sandbox = Path(sandbox)
+    if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
+        raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
+    leaks = foreign_context(sandbox)
+    if leaks:
+        raise RuntimeError(f"refusing to run: OpenCode would also load {leaks}")
+    sent, expanded = expand_skill(message, sandbox) if options.expand_skill else (message, False)
+    began = time.monotonic()
+    proc = subprocess.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
+                          env=environment(sandbox, options.improve_data_dir, options.allow_dirs), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=options.timeout_s)
+    wall = time.monotonic() - began
+    if options.transcript:
+        Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
+    try:
+        parsed = parse_events(proc.stdout.splitlines())
+    except (RuntimeError, json.JSONDecodeError) as e:
+        if is_rate_limited([str(e)], proc.stderr):
+            raise RateLimited(f"opencode exited {proc.returncode}: {e}\nstderr: {proc.stderr[-1000:]}") from e
+        raise RuntimeError(f"opencode exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
+    if parsed["is_error"] and is_rate_limited(parsed["errors"], proc.stderr):
+        raise RateLimited(f"rate limited: {parsed['errors']}")
+    if (not session and not expanded and message.lstrip().startswith("/improve")
+            and not loaded_improve(parsed["tool_calls"])):
+        raise RuntimeError(f"the session never loaded the sandbox's improve skill; tool calls: "
+                           f"{[(c['name'], c['input']) for c in parsed['tool_calls']][:10]}; errors: {parsed['errors']}")
+    return Step(message=message, sandbox=sandbox, options=options, wall_s=wall, duration_ms=int(wall * 1000),
+                **parsed)
+
+
+def start(message, sandbox, options=None):
+    """Run `message` in a fresh OpenCode session in `sandbox`; return the turn as a Step."""
+    return _run(message, sandbox, options or Options())
+
+
+def reply(previous, message):
+    """Continue the session of the `previous` Step with `message`; return the turn as a Step."""
+    return _run(message, previous.sandbox, previous.options, session=previous.session_id)
+
+
+def remove_sandbox(sandbox):
+    """Delete a sandbox made by new_sandbox, with the HOME folder beside it."""
+    shutil.rmtree(Path(sandbox).parent, ignore_errors=True)
