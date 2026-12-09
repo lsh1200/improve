@@ -1,6 +1,6 @@
 """Live behaviour cases for the skill inventory (`/improve !inv ...` and picking a skill from it), in real sessions.
 
-Usage: python tests/live_inventory.py [--only CASE ...] [--runs 1] [--agent opencode|claude] [--model M]
+Usage: python tests/live_inventory.py [--only CASE ...] [--runs 1] [--agent opencode|claude|codex] [--model M]
        [--codex-model M] [-j 2] [--out DIR]
 
 Every case builds its own invented skills folder and data folder in the sandbox (skills from evals/skills/,
@@ -535,11 +535,23 @@ def report(cases):
     return "\n".join(out)
 
 
+def plan(names, agent, model, codex_model):
+    """{case: (driver, options)}: each case on `agent`, but saved-path-codex always on Codex; a Codex session takes
+    codex_model (with --agent codex, --model too), any other `model`."""
+    out = {}
+    for name in names:
+        case_agent = CASES[name][1] or agent
+        driver = drivers.load(case_agent)
+        out[name] = (driver, session_options(driver, (codex_model or (model if agent == "codex" else None))
+                                             if case_agent == "codex" else model))
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
     parser.add_argument("--runs", type=int, default=1)
-    parser.add_argument("--agent", choices=["opencode", "claude"], default=drivers.DEFAULT,
+    parser.add_argument("--agent", choices=["opencode", "claude", "codex"], default=drivers.DEFAULT,
                         help="driver for every case but saved-path-codex")
     parser.add_argument("--model", help="model for --agent (default: the driver's own)")
     parser.add_argument("--codex-model", help="model for saved-path-codex (default: the Codex driver's own)")
@@ -553,20 +565,15 @@ def main(argv=None):
         print(refused)
         return 2
     names = args.only or list(CASES)
-    plan = {}
-    for name in names:
-        agent = CASES[name][1] or args.agent
-        driver = drivers.load(agent)
-        model = args.codex_model if agent == "codex" else args.model
-        plan[name] = (driver, session_options(driver, model))
-    for name, (driver, opts) in plan.items():
+    planned = plan(names, args.agent, args.model, args.codex_model)
+    for name, (driver, opts) in planned.items():
         print(f"{name}: {driver.__name__} · model {opts.model}")
     all_ok = True
     for run in range(1, args.runs + 1):
         rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         began = time.monotonic()
         with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            cases = list(pool.map(lambda n: run_case(n, *plan[n]), names))
+            cases = list(pool.map(lambda n: run_case(n, *planned[n]), names))
         wall = time.monotonic() - began
         for c in cases:
             for i, (label, text, _, check) in enumerate(c.cards, 1):

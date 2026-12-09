@@ -554,5 +554,21 @@ class ClaudeSessionLimits(unittest.TestCase):
         self.assertEqual(len(li.touched_real([step], home)), 2)
 
 
+
+class CodexPlan(unittest.TestCase):
+    def test_agent_codex_runs_every_case_on_the_codex_driver(self):
+        import codex_session
+        plan = li.plan(list(li.CASES), "codex", None, "m-codex")
+        self.assertEqual({d for d, _ in plan.values()}, {codex_session})
+        self.assertEqual({o.model for _, o in plan.values()}, {"m-codex"})
+
+    def test_saved_path_case_stays_on_codex_under_another_agent(self):
+        import claude_session, codex_session
+        plan = li.plan(["test", "saved-path-codex"], "claude", "claude-haiku-5-5", None)
+        self.assertIs(plan["test"][0], claude_session)
+        self.assertIs(plan["saved-path-codex"][0], codex_session)
+        self.assertEqual(plan["saved-path-codex"][1].model, codex_session.DEFAULT_MODEL)
+
+
 if __name__ == "__main__":
     unittest.main()
