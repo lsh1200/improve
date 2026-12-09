@@ -22,7 +22,7 @@ Check the rows top to bottom and note every row whose signal the prompt carries.
 | 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
 | — | None of the above | | | 4 |
 
-One row fits: it wins. Two or more fit: the row matching what the prompt asks to be done next wins, so "map the retries first, then look at the claimed 3x" is row 7, not row 4. Only when the prompt doesn't say what comes next does the higher row win, and when it is unclear whether the user wants a change in this run, looking comes before changing.
+One row fits: it wins. Two or more fit and the prompt puts them in order as steps: the row of the step it asks for first wins, so "map the retries first, then look at the claimed 3x" is row 7, not row 4. Otherwise the higher row wins; a row about how the work runs (unattended, every time) is not a step. When it is unclear whether the user wants a change in this run, looking comes before changing.
 
 Runner-up: the highest other row the prompt carries whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 6's "why" when a fix wins.
 
