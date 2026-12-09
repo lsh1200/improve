@@ -311,6 +311,16 @@ class ClaudeSessionShell(unittest.TestCase):
                          [f"Edit(/{resolved}/**)", f"Write(/{resolved}/**)"])
         self.assertIn("python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-*.json", " ".join(log))
 
+    def test_the_rules_allow_any_mix_of_the_sandbox_as_given_and_resolved(self):
+        import tempfile
+        given = Path(tempfile.mkdtemp(prefix="improve-mix-"))  # /var/... on macOS, /private/var/... resolved
+        self.addCleanup(__import__("shutil").rmtree, given, True)
+        rules = ll.session_options(self.base, given, True).allowed_tools
+        for skill_root in (given, given.resolve()):
+            for data_root in (given, given.resolve()):
+                self.assertIn(f"Bash(python3 {skill_root}/.claude/skills/improve/scripts/log_run.py "
+                              f"{data_root}/.improve-data/run-*.json)", rules)
+
     def test_the_log_command_pattern_takes_only_a_staging_file(self):
         ok = ["python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json",
               "python /t/sbx/.claude/skills/improve/scripts/log_run.py /t/sbx/.improve-data/run-00000000.json"]

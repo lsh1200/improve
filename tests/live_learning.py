@@ -139,11 +139,11 @@ def session_options(options, sandbox, reply_turn):
     fields = getattr(type(options), "__dataclass_fields__", {})
     if "log_command" not in fields:
         return options
-    sandbox = Path(sandbox).resolve()
-    skill = sandbox / ".claude" / "skills" / "improve"
     tools = REPLY_TOOLS if reply_turn else CARD_TOOLS
-    allowed = tools + ECHO_RULES + (log_rules(sandbox) if reply_turn else [])
-    log = {"script": str(skill / "scripts" / "log_run.py"), "data": str(sandbox / ".improve-data")}
+    allowed = tools + ECHO_RULES + (log_rules(sandbox) if reply_turn else [])  # the sandbox as given and resolved
+    real = Path(sandbox).resolve()
+    skill = real / ".claude" / "skills" / "improve"
+    log = {"script": str(skill / "scripts" / "log_run.py"), "data": str(real / ".improve-data")}
     return dataclasses.replace(options, tools=tools + ["Bash"], allowed_tools=allowed, denied_tools=li.guard_rules(),
                                persist=True, guard=True, shell_only=list(li.ECHO_COMMANDS),
                                log_command=log if reply_turn else None, read_only=[str(skill)])
