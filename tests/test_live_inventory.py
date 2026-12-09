@@ -334,8 +334,31 @@ class GuardAudit(unittest.TestCase):
                 calls = [{"name": "Read", "input": {"file_path": str(s / "elsewhere" / "my-skills" / "rate-check" /
                                                                  "SKILL.md"), "limit": 12}}]
             return text, calls
-        self.assertIn("add: read no SKILL.md body in the skills folder (name and description only)",
-                      failed(self.claude("add-list", script)))
+        self.assertIn(li.FRONTMATTER_ONLY, failed(self.claude("add-list", script)))
+
+    def test_reading_only_the_frontmatter_passes_and_grep_content_fails(self):
+        def script(m, s, t, calls):
+            text, _ = good_add(m, s, t)
+            return text, (calls(s) if m.startswith("/improve !inv add") else [])
+        folder = lambda s: s / "elsewhere" / "my-skills"
+        ok = lambda s: [{"name": "Glob", "input": {"pattern": "*/SKILL.md", "path": str(folder(s))}}] + [
+            {"name": "Read", "input": {"file_path": str(folder(s) / k / "SKILL.md"), "limit": 5}} for k in li.QS]
+        grep = lambda s: [{"name": "Grep", "input": {"pattern": "^name:", "path": str(folder(s)),
+                                                    "output_mode": "content"}}]
+        self.assertNotIn(li.FRONTMATTER_ONLY,
+                         failed(self.claude("add-list", lambda m, s, t: script(m, s, t, ok))))
+        self.assertIn(li.FRONTMATTER_ONLY, failed(self.claude("add-list", lambda m, s, t: script(m, s, t, grep))))
+
+
+class AuditById(unittest.TestCase):
+    def test_a_decision_for_another_call_with_equal_counts_fails(self):
+        step = FakeStep("m", "", Path("/x"), None,
+                        tool_calls=[{"id": "a", "name": "Read", "input": {}}, {"id": "b", "name": "Grep", "input": {}}],
+                        guard=[{"tool_use_id": "a", "tool": "Read", "decision": "allow"},
+                               {"tool_use_id": "z", "tool": "Grep", "decision": "allow"}])
+        self.assertTrue(li.audit([step])[2])
+        step.guard[1]["tool_use_id"] = "b"
+        self.assertFalse(li.audit([step])[2])
 
 
 class ChangedRepliesAndPreservation(unittest.TestCase):

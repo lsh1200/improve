@@ -4,11 +4,19 @@ Usage (as a Claude Code hook command): python session_guard.py <config.json>
 Claude Code sends the tool call as JSON on stdin. The config, written by the driver outside the sandbox, holds:
   sandbox     the project folder; Write, Edit, MultiEdit and NotebookEdit may touch only paths inside it
   protect     folders no tool may touch (the real ~/.claude/improve-data and ~/.claude/skills)
-  shell_only  a list of exact Bash commands, the only ones that may run; null: any command not naming a protected folder
+  shell_only  a list of exact shell commands, the only ones that may run; null or missing: no shell at all
+  tools       the tools the session was given; any other tool is refused (null: no such limit)
   home        the home folder `~` and $HOME mean
   log         a JSONL file: one line per call with the tool, the decision, the reason, the resolved paths, the command
 
-Paths are resolved as the tool would: `~`, $HOME and ${HOME} expanded, relative to the session's cwd, extra leading
+Shell commands a skill injects while it loads reach the same script through the PreSkillShellCommand event (PreToolUse
+does not see them) and are judged like any shell call. Any tool with a path argument (file_path, path,
+notebook_path) is path-checked, whatever its name.
+
+Known limit: a hard link to a protected file has its own name and no link to follow, so no path check can see it. The
+sessions under test have no command that can create one (no shell beyond the listed commands, file tools only).
+
+Paths are resolved exactly as given, with nothing stripped or edited first: `~`, $HOME and ${HOME} expanded, relative to the session's cwd, extra leading
 slashes dropped, symlinks followed (realpath), and compared without case on macOS. Glob and Grep are also refused when
 their search root is a parent of a protected folder, since the search would walk into it. A denied call exits 2 with
 the reason on stderr, which blocks the call whatever the permission mode or allow rules say; an allowed call exits 0
@@ -24,6 +32,7 @@ import time
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 SEARCH_TOOLS = ("Glob", "Grep")
 SHELL_TOOLS = ("Bash", "PowerShell")
+PATH_KEYS = ("file_path", "path", "notebook_path", "filePath")
 GLOB_CHARS = re.compile(r"[*?\[{]")
 
 
@@ -32,7 +41,7 @@ def _fold(path):
 
 
 def resolve(path, cwd, home):
-    p = str(path).strip()
+    p = str(path)
     if p == "~" or p.startswith("~/"):
         p = home + p[1:]
     p = p.replace("${HOME}", home).replace("$HOME", home)
@@ -63,6 +72,7 @@ def decide(event, cfg):
     """(decision, reason, resolved paths) for one PreToolUse event."""
     tool = event.get("tool_name", "")
     inp = event.get("tool_input") or {}
+    skill_shell = event.get("hook_event_name") == "PreSkillShellCommand"
     home = cfg["home"]
     cwd = event.get("cwd") or cfg["sandbox"]
     protect = [os.path.realpath(p) for p in cfg.get("protect", [])]
@@ -71,19 +81,17 @@ def decide(event, cfg):
     def protected(path):
         return next((p for p in protect if under(path, p)), None)
 
-    if tool in SHELL_TOOLS:
+    if tool in SHELL_TOOLS or skill_shell:
         cmd = str(inp.get("command", ""))
-        if cfg.get("shell_only") is not None:
-            if cmd.strip() in cfg["shell_only"]:
-                return "allow", "an allowed command", []
-            return "deny", "refused: the only shell commands allowed here are " + " and ".join(cfg["shell_only"]), []
-        spellings = [s for p in cfg.get("protect", []) for s in
-                     (p, os.path.realpath(p), "~/" + os.path.relpath(p, home), "$HOME/" + os.path.relpath(p, home),
-                      "${HOME}/" + os.path.relpath(p, home))]
-        hit = next((s for s in spellings if _fold(s) in _fold(cmd)), None)
-        if hit:
-            return "deny", f"refused: the command names {hit}, which this session may not touch", []
-        return "allow", "shell command", []
+        allowed = cfg.get("shell_only")
+        if not allowed:
+            return "deny", "refused: this session has no shell", []
+        if cmd.strip() in allowed:
+            return "allow", "an allowed command", []
+        return "deny", "refused: the only shell commands allowed here are " + " and ".join(allowed), []
+
+    if cfg.get("tools") is not None and tool not in cfg["tools"]:
+        return "deny", f"refused: {tool} is not one of this session's tools", []
 
     if tool == "Read":
         path = resolve(inp.get("file_path", ""), cwd, home)
@@ -113,12 +121,20 @@ def decide(event, cfg):
             return "deny", f"refused: {path} is outside the sandbox {sandbox}", [path]
         return "allow", "write inside the sandbox", [path]
 
-    return "allow", "not a file or shell tool", []
+    paths = [resolve(inp[k], cwd, home) for k in PATH_KEYS if inp.get(k)]
+    for path in paths:
+        hit = protected(path) or next((p for p in protect if under(p, path)), None)
+        if hit:
+            return "deny", f"refused: {path} reaches {hit}", paths
+    return "allow", "no path in the real folders" if paths else "no path argument", paths
 
 
 def log(cfg, event, decision, reason, paths):
     entry = {"time": time.time(), "tool": event.get("tool_name", ""), "decision": decision, "reason": reason,
-             "paths": paths, "tool_use_id": event.get("tool_use_id", "")}
+             "paths": paths, "tool_use_id": event.get("tool_use_id", ""),
+             "event": event.get("hook_event_name", "PreToolUse")}
+    if event.get("hook_event_name") == "PreSkillShellCommand":
+        entry["skill"] = event.get("command_name", "")
     if (event.get("tool_name") or "") in SHELL_TOOLS:
         entry["command"] = (event.get("tool_input") or {}).get("command", "")
     os.makedirs(os.path.dirname(cfg["log"]), exist_ok=True)

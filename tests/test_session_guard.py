@@ -55,11 +55,6 @@ class Guard(unittest.TestCase):
                     'echo "$IMPROVE_DATA_DIR" && ls', "wc -l data/orders.csv | head", "ls"]:
             self.assertTrue(self.denied("Bash", command=cmd), cmd)
 
-    def test_without_a_shell_list_the_shell_is_kept_off_the_real_folders(self):
-        cfg = dict(self.cfg, shell_only=None)
-        self.assertFalse(self.denied("Bash", cfg=cfg, command="python -m unittest"))
-        for cmd in ["cat ~/.claude/improve-data/inventory.md", f"ls {self.skills}", "cat $HOME/.claude/skills/x"]:
-            self.assertTrue(self.denied("Bash", cfg=cfg, command=cmd), cmd)
 
     # reads
     def test_reads_of_the_real_folders_are_denied_in_every_spelling(self):
@@ -180,6 +175,86 @@ class DriverInstallsTheGuard(unittest.TestCase):
     def test_without_a_guard_config_no_hook(self):
         argv = self.cs.command(self.cs.Options(), sandbox=self.sandbox)
         self.assertNotIn("hooks", json.loads(argv[argv.index("--settings") + 1]))
+
+
+class ReviewTwo(Guard):
+    """The second review: no path editing before resolving, a closed shell by default, only the session's tools,
+    shell commands a skill injects, and the audit by tool-call id."""
+
+    def test_a_symlink_whose_name_ends_in_whitespace_is_resolved_as_named(self):
+        # "safe" and "note.md" are harmless; "safe " and "note.md " (trailing space) point at the real data
+        (self.sandbox / "safe").mkdir()
+        (self.sandbox / "note.md").write_text("x", encoding="utf-8")
+        os.symlink(self.data, self.sandbox / "safe ")
+        os.symlink(self.data / "inventory.md", self.sandbox / "note.md ")
+        self.assertTrue(self.denied("Read", file_path=str(self.sandbox / "note.md ")))
+        self.assertTrue(self.denied("Grep", pattern="x", path=str(self.sandbox / "safe ")))
+        self.assertTrue(self.denied("Write", file_path=str(self.sandbox / "note.md ")))
+        self.assertFalse(self.denied("Read", file_path=str(self.sandbox / "note.md")))
+
+    def test_with_no_command_list_the_shell_is_closed(self):
+        cfg = dict(self.cfg, shell_only=None)
+        for cmd in ["python -m unittest", "ls", "cat inventory.md", 'echo "$IMPROVE_DATA_DIR"']:
+            self.assertTrue(self.denied("Bash", cfg=cfg, command=cmd), cmd)
+            self.assertTrue(self.denied("PowerShell", cfg=cfg, command=cmd), cmd)
+
+    def test_only_the_sessions_tools_are_allowed(self):
+        cfg = dict(self.cfg, tools=["Read", "Glob", "Grep", "Skill", "Bash"])
+        self.assertFalse(self.denied("Read", cfg=cfg, file_path=str(self.sandbox / "x")))
+        self.assertTrue(self.denied("Write", cfg=cfg, file_path=str(self.sandbox / "x")))
+        self.assertTrue(self.denied("WebFetch", cfg=cfg, url="https://example.com"))
+        self.assertTrue(self.denied("LS", cfg=cfg, path=str(self.sandbox)))
+
+    def test_every_tool_that_takes_a_path_is_path_checked(self):
+        cfg = dict(self.cfg, tools=["LS", "NotebookRead", "Skill"])
+        self.assertTrue(self.denied("LS", cfg=cfg, path=str(self.skills)))
+        self.assertTrue(self.denied("NotebookRead", cfg=cfg, notebook_path=str(self.data / "x.ipynb")))
+        self.assertFalse(self.denied("LS", cfg=cfg, path=str(self.sandbox)))
+        self.assertFalse(self.denied("Skill", cfg=cfg, skill="improve"))
+
+    def test_a_shell_command_a_skill_injects_is_judged_like_any_shell_call(self):
+        for cmd, refused in [("cat ~/.claude/improve-data/inventory.md", True), ("git status", True),
+                             ('echo "$IMPROVE_DATA_DIR"', False)]:
+            event = {"hook_event_name": "PreSkillShellCommand", "tool_name": "Bash", "command_name": "some-skill",
+                     "tool_input": {"command": cmd}, "cwd": str(self.sandbox)}
+            self.assertEqual(sg.decide(event, self.cfg)[0] == "deny", refused, cmd)
+        event = {"hook_event_name": "PreSkillShellCommand", "tool_name": "Bash", "tool_input": {"command": "ls"},
+                 "cwd": str(self.sandbox)}
+        self.assertEqual(sg.decide(event, dict(self.cfg, shell_only=None))[0], "deny")
+
+
+class DriverHooksAndIds(unittest.TestCase):
+    def test_the_hook_is_on_both_events_and_given_the_sessions_tools(self):
+        import claude_session as cs
+        sbx = Path(tempfile.mkdtemp(prefix="improve-sbx-guardtest-"))
+        self.addCleanup(shutil.rmtree, sbx, True)
+        self.addCleanup(shutil.rmtree, cs.guard_dir(sbx), True)
+        opts = cs.Options(tools=["Read", "Glob", "Grep", "Skill"])
+        config = cs.write_guard_config(sbx, opts)
+        self.assertEqual(json.loads(config.read_text(encoding="utf-8"))["tools"], ["Read", "Glob", "Grep", "Skill"])
+        conf = json.loads(cs.settings(config))
+        self.assertEqual(conf["hooks"]["PreSkillShellCommand"][0]["matcher"], "Bash|PowerShell")
+        self.assertEqual(conf["hooks"]["PreSkillShellCommand"][0]["hooks"][0]["onFailure"], "block")
+        lean = json.loads(cs.write_guard_config(sbx, cs.Options()).read_text(encoding="utf-8"))["tools"]
+        self.assertEqual(lean, ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "PowerShell", "Skill"])
+
+    def test_tool_calls_keep_their_ids(self):
+        import claude_session as cs
+        line = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": "/x"}}]}})
+        result = json.dumps({"type": "result", "result": "ok", "session_id": "s"})
+        self.assertEqual(cs.parse_stream([line, result])["tool_calls"],
+                         [{"id": "toolu_1", "name": "Read", "input": {"file_path": "/x"}}])
+
+    def test_unjudged_compares_ids_and_tools_not_counts(self):
+        import claude_session as cs
+        calls = [{"id": "a", "name": "Read", "input": {}}, {"id": "b", "name": "Grep", "input": {}}]
+        same = [{"tool_use_id": "a", "tool": "Read"}, {"tool_use_id": "b", "tool": "Grep"}]
+        swapped = [{"tool_use_id": "a", "tool": "Read"}, {"tool_use_id": "c", "tool": "Grep"}]
+        wrong_tool = [{"tool_use_id": "a", "tool": "Read"}, {"tool_use_id": "b", "tool": "Bash"}]
+        self.assertEqual(cs.unjudged(calls, same), [])
+        self.assertEqual(cs.unjudged(calls, swapped), [calls[1]])
+        self.assertEqual(cs.unjudged(calls, wrong_tool), [calls[1]])
 
 
 if __name__ == "__main__":
