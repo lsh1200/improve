@@ -425,6 +425,9 @@ CASES = {
 
 def run_case(name, driver, options):
     c = Case(name, driver, options)
+    c.transcripts = []
+    if "transcript" in {f.name for f in dataclasses.fields(options)}:  # raw turns, to see each tool's result
+        c.options = dataclasses.replace(options, transcript=c.transcripts.append)
     try:
         CASES[name][0](c)
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
@@ -487,11 +490,15 @@ def main(argv=None):
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.check.txt", check + "\n")
             out.write(f"{rel}/{c.name}/steps.json", json.dumps([
                 {"message": s.message, "text": s.text, "wall_s": round(s.wall_s, 1), "usage": s.usage,
-                 "cost_usd": s.cost_usd, "tool_calls": getattr(s, "tool_calls", [])} for s in c.steps], indent=2))
+                 "cost_usd": s.cost_usd, "tool_calls": getattr(s, "tool_calls", []),
+                 "permission_denials": getattr(s, "permission_denials", [])} for s in c.steps], indent=2))
+            for i, raw in enumerate(getattr(c, "transcripts", []), 1):
+                out.write(f"{rel}/{c.name}/turn-{i}.jsonl", raw)
         text = report(cases)
         tokens = sum(s.tokens for c in cases for s in c.steps)
+        cost = sum(s.cost_usd for c in cases for s in c.steps)
         summary = (f"=== run {run}: {sum(c.passed for c in cases)}/{len(cases)} cases pass · "
-                   f"{sum(len(c.steps) for c in cases)} turns · {tokens} tokens · wall {wall:.0f}s")
+                   f"{sum(len(c.steps) for c in cases)} turns · {tokens} tokens · cost USD {cost:.3f} · wall {wall:.0f}s")
         out.write(f"{rel}/report.md", text + "\n\n" + summary + "\n")
         print(text + "\n" + summary)
         all_ok &= all(c.passed for c in cases)

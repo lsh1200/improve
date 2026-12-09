@@ -50,7 +50,7 @@ For an already strong prompt, the header reads `/improve · Just do it (4) · al
 
 ## Picking the skill
 
-improve's data folder is `$IMPROVE_DATA_DIR` when that variable is set, else `~/.claude/improve-data/`; print the variable to find out (`echo "$IMPROVE_DATA_DIR"`, in PowerShell `$env:IMPROVE_DATA_DIR`). The user's inventory is `inventory.md` in that folder, one entry per line:
+improve's data folder is `$IMPROVE_DATA_DIR` when that variable is set, else `~/.claude/improve-data/`. Find out first by running exactly `echo "$IMPROVE_DATA_DIR"` (in PowerShell `$env:IMPROVE_DATA_DIR`) as a command of its own, since a longer command may be refused; touch `~/.claude/improve-data/` only when it prints nothing. The user's inventory is `inventory.md` in that folder, one entry per line:
 
 ```
 - <kind of task> → <skill> · saved path: <the skill's folder> · fallback: <line>
