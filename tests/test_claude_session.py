@@ -41,10 +41,41 @@ class ParseStream(unittest.TestCase):
                                            "cache_read_input_tokens": 50000, "cache_creation_input_tokens": 8000})
         self.assertEqual(parsed["init"]["skills"], ["improve", "debug"])
 
+    def test_tool_calls_in_order(self):
+        # The latency report splits skill loading from project look-ups by these calls.
+        stream = list(STREAM)
+        stream[1] = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"file_path": "C:\sbx\.claude\skills\improve\references\shapes.md"}},
+            {"type": "tool_use", "name": "Grep", "input": {"pattern": "median", "path": "stats.py"}}]}})
+        calls = cs.parse_stream(stream)["tool_calls"]
+        self.assertEqual([c["name"] for c in calls], ["Read", "Grep"])
+        self.assertEqual(calls[1]["input"], {"pattern": "median", "path": "stats.py"})
+
     def test_missing_result_is_an_error(self):
         # A run cut off before its result event has no time or token numbers to report.
         with self.assertRaises(RuntimeError):
             cs.parse_stream(STREAM[:-1])
+
+
+class Command(unittest.TestCase):
+    def test_message_goes_on_stdin_not_in_the_arguments(self):
+        # claude is a .CMD shim on Windows: cmd.exe cuts an argument at its first newline, so a pasted
+        # multi-line prompt arrived as its first line only (seen 2026-12-09: a 3-line message ending in
+        # PELICAN, asking for its last word, was answered "message", the last word of line 1).
+        cmd = cs.command(cs.Options())
+        self.assertEqual(cmd[:1], ["-p"])
+        self.assertNotIn("/improve", " ".join(cmd))
+        self.assertIn("--resume", cs.command(cs.Options(), resume="s-1"))
+
+    def test_lean_by_default_and_real_settings_on_request(self):
+        # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the
+        # ship check use the full configuration, because their numbers must describe real use.
+        lean = cs.command(cs.Options())
+        for flag in cs.LEAN_ARGS:
+            self.assertIn(flag, lean)
+        full = cs.command(cs.Options(lean=False))
+        for flag in cs.LEAN_ARGS:
+            self.assertNotIn(flag, full)
 
 
 class Sandbox(unittest.TestCase):
