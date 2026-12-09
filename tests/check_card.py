@@ -13,6 +13,7 @@ Return Skip("why") when the rule cannot be judged from what was given.
 """
 
 import argparse
+import itertools
 import re
 import sys
 
@@ -256,6 +257,10 @@ def _has(text, phrase):
 SKELETON = ["Goal:", "Known:", "Constraints:", "Done means:", "Proof to show:"]
 
 
+# The fixed lines, which sit between the parts and are not a part's own text.
+FIXED_START = re.compile(r"(?:Be empirical|Explain the number|Reproduce the problem first|要以实证为据|解释这个数字|先复现问题)")
+
+
 def skeleton(card, args):
     """The Rewrite has the five skeleton parts, each once, with text after its label, in order."""
     block = _block(card, "Rewrite")
@@ -268,7 +273,11 @@ def skeleton(card, args):
             return f"missing {label!r}"
         if len(idx) > 1:
             return f"{label!r} appears {len(idx)} times"
-        if not block[idx[0]][len(label):].strip():
+        i = idx[0]
+        rest = [block[i][len(label):]] + list(itertools.takewhile(
+            lambda l: not any(l.startswith(x) for x in SKELETON) and not LEAD_START.match(l)
+            and not FIXED_START.match(l), block[i + 1:]))
+        if not "".join(rest).strip():
             return f"{label!r} has no text after it"
         at.append(idx[0])
     if at != sorted(at):
@@ -323,7 +332,7 @@ def cause_last(card, args):
     if fixed[0] != len(block) - 1:
         return "the lead is not the Rewrite's last line"
     others = " ".join(block[:-1]).lower()
-    named = [t for t in (getattr(args, "lead_terms", None) or []) if t.lower() in others]
+    named = [t for t in (getattr(args, "lead_terms", None) or []) if _starts_word(others, t)]
     if named:
         return "the guess also appears outside the lead line: " + ", ".join(named)
     return None
@@ -412,6 +421,15 @@ def words(card, args):
     prompt = _prompt(args)
     known = [n for n in names if prompt is not None and _uses(prompt.lower(), n)]
     return ("the prompt already uses: " + ", ".join(known)) if known else None
+
+
+def _starts_word(text, term):
+    """The term at the start of a word ("dedupe" in "dedupe_orders", not "rounding" in "surrounding"); a CJK term as
+    written."""
+    term = term.lower()
+    if re.search(r"[一-鿿]", term):
+        return term in text
+    return re.search(r"(?<![A-Za-z])" + re.escape(term), text) is not None
 
 
 def _uses(text, term):

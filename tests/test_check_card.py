@@ -658,6 +658,17 @@ class TightenedRules(unittest.TestCase):
         failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes", "--lead", "yes")
         self.assertEqual(failed, {"cause-last"}, out)
 
+    def test_a_part_whose_text_is_on_the_lines_below_its_label_is_not_empty(self):
+        card = GOOD_CARD.replace("> Done means: `python cli.py sample.csv --verbose`", "> Done means:\n> - `python cli.py sample.csv --verbose`")
+        failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes")
+        self.assertEqual(failed, set(), out)
+
+    def test_a_guess_term_inside_another_word_is_not_the_guess(self):
+        card = GOOD_CARD.replace("prints each CSV row as it is read.", "prints each CSV row as it is read, surrounding spaces kept.").replace(
+            "> Proof to show: both commands' output.\n", "> Proof to show: both commands' output.\n" + LEAD)
+        failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes", "--lead", "yes", "--lead-term", "rounding")
+        self.assertEqual(failed, set(), out)
+
     def test_an_empty_skeleton_part_fails(self):
         card = GOOD_CARD.replace("> Constraints: without the flag the output stays exactly as it is now.", "> Constraints:")
         failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes")
