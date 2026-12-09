@@ -645,13 +645,15 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
             extra["improve_data_dir"] = sandbox.parent / "improve-data"
     opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
                           transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
-    row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model}
+    row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model,
+           "session_cost": 0.0, "judge_cost": 0.0}
     started = True
     try:
         step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=pause,
                                     tries=RATE_LIMIT_TRIES)
         ledger.settle(budget, step.cost_usd)
-        row.update(cost=step.cost_usd, seconds=step.wall_s, error="session error" if step.is_error else None)
+        row.update(cost=step.cost_usd, session_cost=step.cost_usd, seconds=step.wall_s,
+                   error="session error" if step.is_error else None)
         final = step.text
     except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
         ledger.settle(budget, 0.0)
@@ -671,12 +673,14 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
             row["error"] = row["error"] or "cost cap reached while judging"
             break
         row["cost"] += cost
+        row["judge_cost"] += cost
         if failed:  # an errored call is no vote: the item needs 2 passing votes among the valid ones
             row["error"] = row["error"] or failed
             continue
         votes.append(verdicts)
     row["items"], row["gated"] = gate(majority(votes, names), row["checks"], hidden_checks(case))
     row["score"] = sum(row["items"].values()) / len(names) if names else 0.0
+    out.write(f"{rel}/row.json", json.dumps(row, indent=1, default=str))  # the session's and the judge's dollars apart
     return row
 
 
