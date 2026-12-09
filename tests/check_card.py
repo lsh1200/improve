@@ -1,6 +1,6 @@
 """Check an /improve review card against the spec's fixed rules.
 
-Usage: python tests/check_card.py --shape <number or name> [--runner-up <shape or none>]
+Usage: python tests/check_card.py [--shape <number or name>] [--runner-up <shape or none>]
        [--skill <text>] [--already-strong] [--send-yourself] [CARD_FILE]
 Reads the card from CARD_FILE, or from stdin when no file is given. Prints one
 "PASS <rule>" or "FAIL <rule>: <detail>" line per rule and exits 1 if any rule fails.
@@ -154,6 +154,9 @@ def shape(card, args):
     fields = _header_fields(card)
     if fields is None:
         return "no header"
+    if args.shape is None:
+        labels = [_shape_label(n) for n in SHAPES]
+        return None if fields[0] in labels else f"header shape {fields[0]!r} is not a shape"
     expected = _shape_label(args.shape)
     return None if fields[0] == expected else f"expected {expected!r}, header says {fields[0]!r}"
 
@@ -249,7 +252,7 @@ def parse_runner_up(value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--shape", required=True, type=parse_shape, help="expected shape, number or name")
+    parser.add_argument("--shape", type=parse_shape, help="expected shape, number or name; any real shape when omitted")
     parser.add_argument("--runner-up", type=parse_runner_up, help="expected runner-up, number, name or 'none'")
     parser.add_argument("--skill", help="text the header's skill must contain")
     parser.add_argument("--already-strong", action="store_true", help="the prompt is labelled already strong")

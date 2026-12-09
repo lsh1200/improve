@@ -94,6 +94,16 @@ class GoodCardPasses(unittest.TestCase):
         code, verdicts, out = run_checker(card, "--shape", "4", "--runner-up", "3", "--skill", "poteto-mode", "--already-strong")
         self.assertEqual(code, 0, out)
 
+    def test_shape_can_be_left_out(self):
+        # A live case may not know the shape (a slash-only skill card); the header must still name a real one.
+        code, _, out = run_checker(GOOD_CARD)
+        self.assertEqual(code, 0, out)
+
+    def test_unknown_shape_fails_without_expected_shape(self):
+        card = GOOD_CARD.replace("Just do it (4) ·", "Do it fast (13) ·")
+        code, verdicts, out = run_checker(card)
+        self.assertEqual(verdicts.get("shape"), "FAIL", out)
+
     def test_shape_can_be_given_by_name(self):
         code, _, out = run_checker(GOOD_CARD, "--shape", "Just do it")
         self.assertEqual(code, 0, out)

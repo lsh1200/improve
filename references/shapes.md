@@ -4,24 +4,25 @@ Adapted from a post by 梭哈.AI (@SUOHA_AI) that turns the prompting ideas of l
 
 ## Choosing a shape
 
-Walk this list from the top and stop at the first signal the prompt carries. That shape wins.
+Check the rows top to bottom; the first row whose signal the prompt carries wins. "Sounds like" gives examples; "Not this" names a near miss that belongs to a later row.
 
-1. The agent repeated a behaviour the user had already corrected ("again", "I told you", "third time") → 7.
-2. "Still" or "again" about a result that isn't good enough yet → 5.
-3. "What changed", "where are we", "catch me up" → 8.
-4. A number someone claims (a speed-up, a saving, a score) to believe or not → 11.
-5. A long paste or tangled context with the ask buried in it → 2.
-6. "Why" or "how does" with no ask to change anything → 3.
-7. States, retries, timeouts or things running at once → 9.
-8. "Save this", "every time", "make it reusable" → 10.
-9. "While I'm away", "keep going", "don't wait for me" → 6.
-10. "Old", "legacy", "clean up", "dead code" → 12.
-11. "Rewrite", "faster", "delete", "overhaul" → 5.
-12. A field the user lacks the words for ("not sure what this is called") → 1.
+| Order | Signal | Sounds like | Not this | Shape |
+|---|---|---|---|---|
+| 1 | The agent repeated something the user already corrected | "you did X again", "I told you twice", "third time" | a result that is still not good enough (row 2) | 7 |
+| 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
+| 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
+| 4 | A number someone claims | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11) | 11 |
+| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "sort it out" | a long but clear prompt (already strong) | 2 |
+| 6 | Asks why or how, no change asked | "why does…", "how does…", "don't change anything" | "why, and fix it" (the fix wins) | 3 |
+| 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |
+| 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
+| 9 | Unattended work | "while I'm away", "keep going", "don't wait for me" | | 6 |
+| 10 | Old code to clear out | "legacy", "old", "clean up", "dead code" | | 12 |
+| 11 | Ambitious change | "rewrite", "faster", "delete", "overhaul" | | 5 |
+| 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
+| — | None of the above | | | 4 |
 
-No signal: shape 4.
-
-Runner-up: the next signal down the list that the prompt also carries, or none. When two shapes fit and it is unclear whether the user wants a change in this run, the one matching the next action wins (looking comes before changing) and the other is the runner-up.
+Runner-up: the next row down whose signal the prompt also carries, or none. When it is unclear whether the user wants a change in this run, the row that looks before changing wins and the other is the runner-up.
 
 Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording.
 
@@ -29,7 +30,7 @@ Already strong: a prompt that already has a clear goal, a pass/fail done check a
 
 Each shape adds only what is listed to the skeleton in `writing.md`. "Bold adds" is what the Bold section adds to the rewrite.
 
-Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line instead and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
+Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
 
 ### 1 · Find the words
 Adds: first list 5 to 8 terms of the field, what an expert reads first and how they judge "good"; then restate the ask in those terms, same scope.
