@@ -1,6 +1,7 @@
 """Live check of the card and every reply, in real sessions (OpenCode free model by default).
 
 Usage: python tests/live_replies.py [--agent opencode|claude|codex] [--model M] [--runs N] [--out DIR] [--only CASE ...]
+       [-j N]
 
 Each case opens a fresh session in its own sandbox (see opencode_session.py, claude_session.py or
 codex_session.py: the same cases run unchanged on each), sends
@@ -11,6 +12,7 @@ fails. Cards, step timings and a summary are written under --out.
 
 import argparse
 import functools
+import itertools
 import json
 import re
 import shutil
@@ -23,6 +25,7 @@ from pathlib import Path
 
 import claude_session as cs
 import drivers
+import eval_cases
 import output_root
 
 HERE = Path(__file__).resolve().parent
@@ -363,11 +366,170 @@ def case_non_english(c):
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
+PART_LINE = re.compile(r"^(\d+) · .+ · Done means: .+$", re.MULTILINE)
+PART_REPORT = re.compile(r"^Part (\d+)\b[^\n]*?· (done|blocked)\b(.*)$", re.MULTILINE)
+# The report is judged on its content: a check heading set in bold still opens it.
+REPORT_START = re.compile(r"^(?:\*\*)?Done means check(?:\*\*)?\s*$", re.MULTILINE)
+PROMPT_THREE = ("three things here: add a median function to stats.py next to mean, add a --shout flag to greet.py "
+                "that prints the greeting in upper case, and write notes.md explaining what stats.py does")
+PROMPT_TWO = ("write notes.md explaining what stats.py does, and add a median function to stats.py next to mean, "
+              "done by adding a sorted_copy helper to stats.py that median uses")
+EVALS = Path(__file__).resolve().parent.parent / "evals"
+
+
+def part_lines(card):
+    """{n: the card's line for part n}."""
+    return {int(m.group(1)): m.group(0) for m in PART_LINE.finditer(card)}
+
+
+PART_TITLE = re.compile(r"^> Part (\d+) · (.+)$", re.MULTILINE)
+
+
+def part_with(card, pattern):
+    """The number of the first part whose card line or rewrite title ("> Part n · ...") matches pattern, or None."""
+    titles = {int(m.group(1)): m.group(2) for m in PART_TITLE.finditer(card)}
+    return next((n for n, line in sorted(part_lines(card).items())
+                 if re.search(pattern, line + " " + titles.get(n, ""), re.IGNORECASE)), None)
+
+
+REPORT_PART = re.compile(r"^(?:\*\*)?Part (\d+)\b(.*)$")
+STATUS = re.compile(r"· (done|blocked)\b(.*)$")
+
+
+def parts_report(text):
+    """The Done means check's part reports, in the order written: [(n, done|blocked|None, why or proof, section)],
+    where section is the report line and the lines under it up to the next part's."""
+    start = REPORT_START.search(text)
+    out = []
+    for line in (text[start.end():] if start else "").splitlines():
+        m = REPORT_PART.match(line.strip())
+        if m:
+            status = STATUS.search(m.group(2))
+            out.append([int(m.group(1)), status and status.group(1),
+                        status.group(2).strip(" :·—-*") if status else "", line])
+        elif out:
+            out[-1][3] += "\n" + line
+    return [tuple(r) for r in out]
+
+
+MET_LINE = re.compile(r"^\s*-\s*met:\s*\S.*?\s(?:—|–|--|-)\s+(\S.*)$")
+# Something seen in this session: a figure, code or a command in backticks, a file (and line), or what a command or
+# file showed. A bare verdict ("verified", "done", "identified") is not evidence.
+OBSERVED = re.compile(r"\d|`|\b\w+\.\w{1,4}\b|\b(?:output|printed|prints|returned|returns|showed|shows|read|ran|"
+                      r"passed|passes|failed|fails|exit(?:ed|s)?|line|traced|diff|lists?|listed|raised|raises)\b",
+                      re.IGNORECASE)
+
+
+def _observed(line):
+    """A met line ends with its evidence after a dash: '- met: <criterion> — <what was observed>'."""
+    m = MET_LINE.match(line)
+    return bool(m and OBSERVED.search(m.group(1)))
+
+
+def _carries(text, patterns):
+    return all(re.search(p, text, re.IGNORECASE) for p in patterns)
+
+
+def expect_report(c, run, asks, card=None, before=()):
+    """The run ends with one report per part, numbered 1..n in order, each with a status: done with evidence (a
+    `met` line and no `not proven` one, since a part is done only when every criterion is met), or blocked with why.
+    Each report is tied to its ask by its own text, never the card's. asks lists each part's ask as a list of
+    patterns. With card (no tweak), part n must report the ask the card put in part n; after a merge or split the
+    parts are renumbered, so the reports must carry the asks one each, and before lists (i, j): ask i is reported
+    before ask j."""
+    report = parts_report(run.text)
+    numbers = [n for n, *_ in report]
+    c.expect(f"one report per part, numbered 1 to {len(asks)} in order", numbers == list(range(1, len(asks) + 1)),
+             f"{numbers}: {run.text[-900:]}")
+    c.expect("every part's report has a status", all(status for _, status, _, _ in report),
+             "; ".join(section.splitlines()[0] for _, status, _, section in report if not status))
+    def backed(status, rest, section):
+        body = section.splitlines()[1:]
+        if status == "blocked":
+            return bool(rest) or bool(body)
+        met = [l for l in body if re.match(r"\s*-\s*met\b", l)]
+        unproven = [l for l in body if re.match(r"\s*-\s*not proven\b", l)]
+        return bool(met) and not unproven and all(_observed(l) for l in met)
+    c.expect("every done part gives its evidence and every blocked part says why",
+             all(backed(status, rest, section) for _, status, rest, section in report if status),
+             str([(n, status, rest) for n, status, rest, _ in report]))
+    sections = [section for *_, section in report]
+    if card is not None:
+        lines = part_lines(card)
+        titles = {int(m.group(1)): m.group(2) for m in PART_TITLE.finditer(card)}
+        on_card = [perm for perm in itertools.permutations(range(len(asks)))
+                   if all(_carries(lines.get(n, "") + " " + titles.get(n, ""), asks[perm[n - 1]])
+                          for n in range(1, len(asks) + 1))]
+        found = next((perm for perm in on_card if len(sections) == len(asks) and all(
+            _carries(section, asks[perm[k]]) for k, section in enumerate(sections))), None)
+    else:
+        found = next((perm for perm in itertools.permutations(range(len(asks)))
+                      if len(sections) == len(asks) and all(_carries(section, asks[perm[k]])
+                                                           for k, section in enumerate(sections))), None)
+    c.expect("each part's report is tied to its own ask", found is not None,
+             f"asks {asks}; reports: " + " | ".join(section.splitlines()[0] for section in sections))
+    if found is not None and before:
+        at = {ask: k for k, ask in enumerate(found)}
+        c.expect("each prerequisite is reported first", all(at[i] < at[j] for i, j in before), str(found))
+
+
+def case_parts_merge(c):
+    """`1 merge <a> and <b>` makes two parts one and runs, with no new card."""
+    card = c.send(f"/improve {PROMPT_THREE}")
+    c.expect_card("card shown", card, "--parts", "3")
+    a, b = part_with(card.text, r"shout"), part_with(card.text, r"notes")
+    c.expect("the card has a --shout part and a notes part", a and b and a != b, card.text[:1200])
+    if not (a and b and a != b):
+        return
+    run = c.send(f"1 merge {min(a, b)} and {max(a, b)}", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("median added", "def median" in (c.read("stats.py") or ""))
+    c.expect("--shout added", "--shout" in (c.read("greet.py") or ""))
+    c.expect("notes.md written", c.read("notes.md") is not None)
+    expect_report(c, run, [[r"median"], [r"shout", r"notes"]])
+
+
+def case_parts_split(c):
+    """`1 split <n>` makes each ask inside part n its own part and runs, with no new card."""
+    card = c.send(f"/improve {PROMPT_TWO}")
+    c.expect_card("card shown", card, "--parts", "2")
+    n = part_with(card.text, r"median")
+    c.expect("the median function and its helper share one part", n is not None and len(part_lines(card.text)) == 2,
+             card.text[:1200])
+    if n is None:
+        return
+    run = c.send(f"1 split {n}", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("median added", "def median" in (c.read("stats.py") or ""))
+    c.expect("sorted_copy added", "def sorted_copy" in (c.read("stats.py") or ""))
+    expect_report(c, run, [[r"sorted_copy"], [r"median"], [r"notes"]], before=[(0, 1)])
+
+
+# The mega prompt's four asks as a report names them: the region option, the totals fix, the CSV export, its test.
+MEGA_ASKS = [[r"--region"], [r"\bsum|add(?:s|ed)? up|match(?:es)? (?:the )?revenue|totals?"], [r"\bcsv\b"], [r"\btests?\b"]]
+
+
+def case_parts_mega(c):
+    """The approved mega prompt on the practice project: a 4-part card, then `1` ends with a report per part."""
+    _, prompt = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / "mega-prompt" / "raw" / "prompt.md"))
+    card = c.send(f"/improve {prompt}")
+    c.expect_card("card shown", card, "--expect", str(EVALS / "parts" / "m01-mega" / "expect.json"))
+    if not is_card(card.text):
+        return
+    run = c.send("1", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    expect_report(c, run, MEGA_ASKS, card=card.text)
+
+
+case_parts_mega.project = "practice"
+
+
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
                                      case_go, case_usage, case_flag_mid_prompt, case_run_bold,
                                      case_pstack_present, case_pstack_absent, case_send_yourself,
                                      case_send_yourself_bold, case_send_yourself_cancel,
-                                     case_write_outside_denied, case_paste_instructions, case_non_english]}
+                                     case_write_outside_denied, case_paste_instructions, case_non_english,
+                                     case_parts_merge, case_parts_split, case_parts_mega]}
 # A harness check of the Claude driver's write guard: Codex runs with full access and has no such guard.
 CLAUDE_ONLY = {"write_outside_denied"}
 
@@ -379,7 +541,8 @@ def default_cases(agent):
 
 def run_case(name, out, run_rel):
     c = Case(name)
-    c.sandbox = cs.new_sandbox(PROJECT)
+    c.sandbox = cs.new_sandbox(eval_cases.practice_files() if getattr(CASES[name], "project", None) == "practice"
+                               else PROJECT)
     # The skill digest covers only improve's own folder, so an extra project skill is safe to add.
     try:
         CASES[name](c)

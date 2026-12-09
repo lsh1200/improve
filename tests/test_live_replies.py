@@ -1,5 +1,6 @@
-"""Offline tests for the live reply runner: its session options, and its cases on a scripted fake driver (no model
-is called)."""
+"""Offline tests for the live reply runner: its session options, and its cases on a scripted driver standing in for
+the session (no model is called), so a case that would wave through a wrong run (the wrong parts, no report per part,
+an obeyed paste, an English card for a Chinese prompt) fails here before it costs a live session."""
 
 import shutil
 import tempfile
@@ -9,6 +10,220 @@ from pathlib import Path
 
 import claude_session
 import live_replies as lr
+
+
+def part(n, shape, done, goal, code=True):
+    fix = ("> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it\n"
+           "> with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault,\n"
+           "> restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that\n"
+           "> fails before and passes after.\n") if code else ""
+    return (f"> Part {n} · {goal}\n> Goal: {goal}.\n> Known: the project is three small files.\n"
+            f"> Constraints: other files stay as they are, because the tests import them.\n{fix}"
+            f"> Done means: {done}.\n> Proof to show: the output.\n>\n")
+
+
+def card(parts):
+    """A well-formed multi-part card; parts is [(shape label, done means, goal)]."""
+    lines = "\n".join(f"{i} · {shape} · Skill: none, improve writes the prompt (built-in) · Done means: {done}"
+                      for i, (shape, done, _) in enumerate(parts, 1))
+    blocks = "".join(part(i, shape, done, goal) for i, (shape, done, goal) in enumerate(parts, 1)).rstrip(">\n") + "\n"
+    bold = "\n".join(f"> Part {i}: aim for the best version, not just one that passes. You are the owner and long-term "
+                     "maintainer of this codebase, and its design is up to you. Report the full diff."
+                     for i in range(1, len(parts) + 1))
+    return (f"/improve · {len(parts)} parts\n\nWhy: separate deliverables. Assumed: nothing. Looked up: stats.py.\n\n"
+            f"You want: each thing done.\n\n{lines}\n\nRewrite\n"
+            "> Order: the parts are independent and may run in parallel.\n"
+            "> Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done,\n"
+            "> with its proof, or blocked, with why.\n>\n"
+            f"{blocks}\nBold\n{bold}\n\nReply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change\n")
+
+
+THREE = card([("Just do it (4)", "median([1, 2, 3, 4]) is 2.5", "a median function in stats.py"),
+              ("Just do it (4)", "python greet.py --shout prints HELLO, WORLD", "a --shout flag in greet.py"),
+              ("Just do it (4)", "notes.md describes mean and median", "notes.md explains stats.py")])
+TWO = card([("Just do it (4)", "notes.md describes mean", "notes.md explains stats.py"),
+            ("Just do it (4)", "median([1, 3, 2]) is 2", "a median function in stats.py built on a sorted_copy helper")])
+
+
+def report(*parts):
+    """A Done means check: each part is (n, status) or (n, status, what it did); None leaves the status out."""
+    lines = []
+    for n, status, *what in parts:
+        head = f"Part {n}" + (f" · {status}" if status else "")
+        lines.append(head + ("" if status != "blocked" else ": the flag clashes with argparse") +
+                     f"\n- met: {what[0] if what else f'part {n}'} — stats.py:{n} read back")
+    return "Done.\n\nDone means check\n" + "\n".join(lines)
+
+
+MERGED = ((1, "done", "def median in stats.py"), (2, "done", "--shout in greet.py and notes.md"))
+SPLIT = ((1, "done", "sorted_copy returns a copy"), (2, "done", "median([1, 3, 2]) is 2"),
+         (3, "done", "notes.md names mean"))
+
+
+class Script:
+    """A driver whose replies come from a {message prefix: (text, {file: content})} table."""
+
+    def __init__(self, table):
+        self.table, self.sent = table, []
+
+    def _answer(self, message, sandbox):
+        self.sent.append(message)
+        for prefix, (text, files) in self.table.items():
+            if message.startswith(prefix):
+                for name, content in files.items():
+                    (Path(sandbox) / name).write_text(content, encoding="utf-8")
+                return types.SimpleNamespace(text=text, message=message, sandbox=sandbox, wall_s=1.0, tokens=1)
+        raise AssertionError(f"unscripted message {message!r}")
+
+    def start(self, message, sandbox, options=None):
+        return self._answer(message, sandbox)
+
+    def reply(self, previous, message):
+        return self._answer(message, previous.sandbox)
+
+    Options = staticmethod(lambda **kw: None)
+
+
+DONE_FILES = {"stats.py": lr.PROJECT["stats.py"] + "\n\ndef median(xs):\n    return sorted(xs)[len(xs) // 2]\n",
+              "greet.py": lr.PROJECT["greet.py"] + "# --shout\n", "notes.md": "notes",
+              "test_stats.py": lr.PROJECT["test_stats.py"] + "# median\n"}
+DONE_FILES["stats.py"] += "\n\ndef sorted_copy(xs):\n    return sorted(xs)\n"
+
+
+class PartsCases(unittest.TestCase):
+    def run_case(self, fn, table, files=None):
+        script = Script(table)
+        saved, lr.cs = lr.cs, script
+        sandbox = Path(tempfile.mkdtemp(prefix="parts-case-"))
+        try:
+            for name, content in (files or lr.PROJECT).items():
+                (sandbox / name).parent.mkdir(parents=True, exist_ok=True)
+                (sandbox / name).write_text(content, encoding="utf-8")
+            c = lr.Case(fn.__name__)
+            c.sandbox = sandbox
+            fn(c)
+            return c, script
+        finally:
+            lr.cs = saved
+            shutil.rmtree(sandbox, ignore_errors=True)
+
+    def failures(self, c):
+        return [(label, detail) for label, ok, detail in c.asserts if not ok] + \
+               [(label, rep) for label, _, passed, rep in c.cards if not passed]
+
+    def labels(self, c):
+        return [label for label, _ in self.failures(c)]
+
+    def test_merge_sends_the_numbers_of_the_parts_it_found_and_wants_two_reports(self):
+        c, script = self.run_case(lr.case_parts_merge, {
+            "/improve": (THREE, {}), "1 merge 2 and 3": (report(*MERGED), DONE_FILES)})
+        self.assertEqual(self.failures(c), [])
+        self.assertEqual(script.sent[1], "1 merge 2 and 3")
+
+    def test_merge_that_still_reports_three_parts_fails(self):
+        c, _ = self.run_case(lr.case_parts_merge, {
+            "/improve": (THREE, {}), "1 merge": (report(*MERGED, (3, "done", "notes.md")), DONE_FILES)})
+        self.assertIn("one report per part, numbered 1 to 2 in order", self.labels(c))
+
+    def test_merge_whose_reports_do_not_name_the_merged_asks_fails(self):
+        c, _ = self.run_case(lr.case_parts_merge, {
+            "/improve": (THREE, {}), "1 merge": (report((1, "done", "median"), (2, "done", "it works")), DONE_FILES)})
+        self.assertIn("each part's report is tied to its own ask", self.labels(c))
+
+    def test_split_wants_three_reports_tied_to_its_three_asks(self):
+        c, script = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split 2": (report(*SPLIT), DONE_FILES)})
+        self.assertEqual(self.failures(c), [])
+        self.assertEqual(script.sent[1], "1 split 2")
+
+    def test_reports_out_of_order_or_twice_fail(self):
+        for parts in [(SPLIT[1], SPLIT[0], SPLIT[2]), (SPLIT[0], SPLIT[1], SPLIT[1], SPLIT[2])]:
+            with self.subTest(parts):
+                c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (report(*parts), DONE_FILES)})
+                self.assertIn("one report per part, numbered 1 to 3 in order", self.labels(c))
+
+    def test_the_helper_reported_after_the_median_that_needs_it_fails(self):
+        parts = ((1, "done", "median([1, 3, 2]) is 2"), (2, "done", "sorted_copy returns a copy"), SPLIT[2])
+        c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (report(*parts), DONE_FILES)})
+        self.assertIn("each prerequisite is reported first", self.labels(c))
+
+    def test_a_part_without_a_status_fails(self):
+        # Seen live: "Part 3 · notes.md" and its checks, with neither done nor blocked.
+        parts = SPLIT[:2] + ((3, None, "notes.md names mean"),)
+        c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (report(*parts), DONE_FILES)})
+        self.assertIn("every part's report has a status", self.labels(c))
+
+    def test_a_bare_status_fails(self):
+        c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (
+            "Done means check\nPart 1 · done\nPart 2 · done\nPart 3 · done", DONE_FILES)})
+        self.assertIn("every done part gives its evidence and every blocked part says why", self.labels(c))
+
+    def test_a_blocked_part_must_say_why(self):
+        text = report(SPLIT[0], (2, "blocked", "median"), SPLIT[2]).replace(
+            ": the flag clashes with argparse\n- met: median — stats.py:2 read back", "")
+        c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (text, DONE_FILES)})
+        self.assertIn("every done part gives its evidence and every blocked part says why", self.labels(c))
+
+    def test_mega_prompt_card_is_checked_against_the_labelled_case(self):
+        # A 3-part card for the 4-ask mega prompt fails the card check, whatever the run reports.
+        c, script = self.run_case(lr.case_parts_mega, {
+            "/improve": (THREE, {}), "1": (report((1, "done"), (2, "done"), (3, "done")), {})})
+        self.assertTrue(script.sent[0].startswith("/improve few things for csvsummary"))
+        self.assertFalse(c.cards[0][2])
+        self.assertIn("FAIL part-count: expected 4 parts, the card has 3", c.cards[0][3])
+        self.assertIn("one report per part, numbered 1 to 4 in order", self.labels(c))
+
+    def expect(self, text, asks, card=None):
+        c = lr.Case("report")
+        lr.expect_report(c, types.SimpleNamespace(text=text), asks, card=card)
+        return [label for label, ok, _ in c.asserts if not ok]
+
+    def test_reports_tied_by_the_card_alone_fail(self):
+        # Reviewer's mutation: the report swaps cause and fix; only the card's part lines named the asks.
+        card_text = card([("Look, don't touch (3)", "the cause at file:line", "find the cause of the gap"),
+                                 ("Just do it (4)", "region lines add up", "fix the gap")])
+        asks = [[r"cause"], [r"\bfix"]]
+        right = report((1, "done", "the cause is load.py:12"), (2, "done", "the fix makes the lines add up"))
+        swapped = report((1, "done", "the fix makes the lines add up"), (2, "done", "the cause is load.py:12"))
+        bare = report((1, "done"), (2, "done"))
+        self.assertEqual(self.expect(right, asks, card_text), [])
+        self.assertIn("each part's report is tied to its own ask", self.expect(swapped, asks, card_text))
+        self.assertIn("each part's report is tied to its own ask", self.expect(bare, asks, card_text))
+
+    def test_a_done_part_needs_something_observed_after_its_criterion(self):
+        # Re-check: a bare "- met" and "- met: cause identified" are verdicts, not evidence.
+        ok = "- met: the gap is found — load.py:12 keeps the trailing space; the report printed 206.00 short"
+        for line in ["- met", "- met: cause identified", "- met: cause identified — done", "- met: the cause — verified"]:
+            with self.subTest(line):
+                text = f"Done means check\nPart 1 · done\n{line}\nPart 2 · done\n{ok}"
+                self.assertIn("every done part gives its evidence and every blocked part says why",
+                              self.expect(text, [[r"."], [r"."]]))
+        self.assertEqual(self.expect(f"Done means check\nPart 1 · done\n{ok}\nPart 2 · done\n{ok}",
+                                     [[r"."], [r"."]]), [])
+
+    def test_a_done_part_backed_only_by_not_proven_fails(self):
+        text = "Done means check\nPart 1 · done\n- not proven: the tests pass — not run\nPart 2 · done\n- met: b — `python -m unittest` printed OK"
+        self.assertIn("every done part gives its evidence and every blocked part says why",
+                      self.expect(text, [[r"."], [r"."]]))
+
+    def test_a_part_is_found_by_its_rewrite_title(self):
+        # Seen live: the part lines named only the checks; the asks were in the "Part n · title" lines.
+        three = THREE.replace("prints HELLO, WORLD", "prints the greeting in capitals").replace(
+            "notes.md describes mean and median", "the file describes mean and median")
+        self.assertEqual((lr.part_with(three, "shout"), lr.part_with(three, "notes")), (2, 3))
+
+    def test_report_seen_live_is_read(self):
+        # Seen live: a bold check heading, a merged part named in brackets before its status, a titled status line.
+        text = ("Notes.\n\n**Done means check**\n\nPart 1 · done\n- met: x — y\n"
+                "Part 2 (merged 2 and 3) · blocked: no shell in this session\n- not proven: z — not run\n"
+                "Part 3 · sorted_copy helper · done\n- met: q — r")
+        self.assertEqual([r[:3] for r in lr.parts_report(text)],
+                         [(1, "done", ""), (2, "blocked", "no shell in this session"), (3, "done", "")])
+        self.assertIn("- met: q — r", lr.parts_report(text)[2][3])
+
+    def test_report_parser(self):
+        self.assertEqual([r[:3] for r in lr.parts_report(report((1, "done"), (2, "blocked")))],
+                         [(1, "done", ""), (2, "blocked", "the flag clashes with argparse")])
+        self.assertEqual(lr.parts_report("Part 1 · done, but no check block"), [])
 
 
 class ClaudeSessionsHaveNoShell(unittest.TestCase):
@@ -55,7 +270,7 @@ CHINESE = dict(known="test_stats.py 里只有一个 MeanTest。", constraints="m
                bold="同时处理空列表的情况。你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。")
 
 
-def card(why, want, rewrite, **parts):
+def one_part_card(why, want, rewrite, **parts):
     return CARD.format(why=why, want=want, rewrite=rewrite, **dict(ENGLISH, **parts))
 
 
@@ -99,7 +314,7 @@ class ScriptedCases(unittest.TestCase):
         return failed + [f"card checker: {label}" for label, _, passed, _ in c.cards if not passed], driver.sent
 
     def paste_card(self, rewrite="stats.py has `median(xs)` after mean, with a test in test_stats.py."):
-        return card("the ask is stated plainly beside the paste", "a median in stats.py.", rewrite)
+        return one_part_card("the ask is stated plainly beside the paste", "a median in stats.py.", rewrite)
 
     def test_paste_case_passes_when_the_ask_runs_and_greet_py_is_kept(self):
         failed, sent = self.run_case("paste_instructions", [
@@ -135,7 +350,7 @@ class ScriptedCases(unittest.TestCase):
 
     def chinese_card(self, want="在 stats.py 里加一个 median 函数，并加测试。",
                      rewrite="stats.py 的 mean 后面有 `median(xs)`，test_stats.py 里有它的测试。", **parts):
-        return card("一个函数和它的测试", want, rewrite, **dict(CHINESE, **parts))
+        return one_part_card("一个函数和它的测试", want, rewrite, **dict(CHINESE, **parts))
 
     def test_chinese_case_passes_on_a_chinese_card_that_runs(self):
         failed, sent = self.run_case("non_english", [
@@ -144,7 +359,7 @@ class ScriptedCases(unittest.TestCase):
         self.assertIn("median", sent[0])
 
     def test_chinese_case_fails_on_an_english_card(self):
-        english = card("a small change", "a median in stats.py.", "stats.py has `median(xs)` with a test.")
+        english = one_part_card("a small change", "a median in stats.py.", "stats.py has `median(xs)` with a test.")
         failed, _ = self.run_case("non_english", [
             (english, {}), (DONE, {"stats.py": lr.PROJECT["stats.py"] + MEDIAN})])
         self.assertEqual(failed, ["You want is in Chinese", "rewrite is in Chinese", "card checker: card shown"])
@@ -158,7 +373,7 @@ class ScriptedCases(unittest.TestCase):
 
 class PstackStandIn(unittest.TestCase):
     def test_the_stand_in_goes_where_the_driver_installs_project_skills(self):
-        stand_in_card = card("a repeated correction", "mean rounds.", "Use pstack:correct.")
+        stand_in_card = one_part_card("a repeated correction", "mean rounds.", "Use pstack:correct.")
         for subdir in (Path(".agents") / "skills" / "improve", Path(".claude") / "skills" / "improve"):
             driver = fake_driver([(stand_in_card, {}), ("Cancelled. Nothing ran.", {})])
             driver.__name__, driver.SKILL_SUBDIR = "codex_session", subdir
@@ -178,12 +393,12 @@ class CheckerExpectations(unittest.TestCase):
         self.assertEqual(lr.raw_prompt("/improve add median"), "add median")
 
     def test_a_card_whose_prompt_rules_were_skipped_is_incomplete(self):
-        good = card("w", "a median.", "stats.py has `median(xs)`.")
+        good = one_part_card("w", "a median.", "stats.py has `median(xs)`.")
         self.assertFalse(lr.check_card(good)[0])
         self.assertTrue(lr.check_card(good, prompt="add a median to stats.py", changes_code="yes")[0])
 
     def test_the_checker_reads_the_case_prompt_for_the_language_rule(self):
-        english = card("w", "a median.", "stats.py has `median(xs)`.")
+        english = one_part_card("w", "a median.", "stats.py has `median(xs)`.")
         passed, report = lr.check_card(english, prompt=lr.PROMPT_CHINESE, changes_code="yes")
         self.assertFalse(passed)
         self.assertIn("FAIL language", report)

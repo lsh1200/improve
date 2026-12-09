@@ -1,0 +1,27 @@
+/improve · Aim high (5) · runner-up: none · Skill: pstack:poteto-mode not installed, fallback line used (built-in)
+
+Why: The prompt asks for a faster run and gives a time target ("under 1 second"), which is row 11. It also names one specific change, so the rewrite keeps that change and adds the target plus a measure-first step. Assumed: the target is the default 40000-row run of `bench.py`, and the fix belongs in `dedupe_orders`. Looked up: csvsummary/load.py, bench.py, csvsummary/report.py, csvsummary/stats.py, tests/test_load.py.
+
+You want: `dedupe_orders` should check for repeated order ids against a set, so the dedupe runs in linear time, and `python bench.py` should then finish in under 1 second.
+
+Rewrite
+> Goal: `dedupe_orders` in csvsummary/load.py keeps its seen order ids in a set instead of a list, and `python bench.py` (default 40000 rows) prints a time under 1 second.
+>
+> Known: `dedupe_orders` (csvsummary/load.py:19-27) checks `order["order_id"] not in seen` against a list, so every row scans the whole list and the cost grows with the square of the row count. On the bench path, the rest (parse_row, totals_by and median in csvsummary/stats.py, build_summary in csvsummary/report.py) is a single pass or a sort, so dedupe is the only quadratic step there. The existing test at tests/test_load.py:24-26 pins the behaviour: the first occurrence of each id is kept, in input order.
+>
+> Constraints: `dedupe_orders` keeps the same output (first occurrence of each order_id, in input order) and the same signature, because `load_orders` and tests/test_load.py call it. If the set change alone doesn't bring the bench under 1 second, measure the rest of the load-and-summary path and speed up its slowest step too, with the summary text for the same input unchanged, because that text is what people read.
+>
+> Done means: `python bench.py` prints `40000 rows: N.NNs` with N.NN below 1.00; the unit tests in tests/test_load.py pass; and the summary text for the same input file is the same before and after.
+>
+> Be empirical: base each claim on something you ran or read, and show it.
+>
+> Explain the number: how many runs and their spread, whether the data was real, and that before and after ran under the same conditions.
+>
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+>
+> Proof to show: the bench output before and after, the test output, the diff.
+
+Bold
+> Go past the target: make the whole load-and-summary path as fast as the bench shows it can be, with the summary text unchanged. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

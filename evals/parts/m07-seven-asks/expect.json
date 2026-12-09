@@ -1,0 +1,36 @@
+{
+ "parts": 7,
+ "changes_code": true,
+ "asks": {
+  "region": "--region",
+  "since": "--since",
+  "csv": "--csv",
+  "top": "--top",
+  "json": "--json",
+  "dedupe": "dedupe|duplicate|bench|fast|speed",
+  "average": "average|mean"
+ },
+ "groups": [
+  [
+   "region"
+  ],
+  [
+   "since"
+  ],
+  [
+   "csv"
+  ],
+  [
+   "top"
+  ],
+  [
+   "json"
+  ],
+  [
+   "dedupe"
+  ],
+  [
+   "average"
+  ]
+ ]
+}

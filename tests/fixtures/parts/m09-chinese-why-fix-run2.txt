@@ -1,0 +1,43 @@
+/improve · 3 parts
+
+Why: The prompt has two asks. The first, "find out why, then fix it", splits into the cause (look only, shape 3), then the fix (shape 4). The README section is its own writing ask, placed last because it describes the fixed By region behaviour. Assumed: the README section is in English to match the existing README; the fix goes in `parse_row`, not in the report; regions outside the four fixed ones also get their own By region lines, since the fixed `REGIONS` tuple is a second way to get the same mismatch. Looked up: `.claude/skills/improve/references/shapes.md` and `writing.md`; `csvsummary/load.py`, `stats.py`, `report.py`, `cli.py`; `tests/test_report.py`; `README.md`; `data/orders.csv`. I ran nothing.
+
+You want: 找出 `python -m csvsummary data/orders.csv` 里 By region 各行之和与 Revenue 对不上的原因并修好，然后在 README 里加一段，说明 summary 每一行是什么意思。
+
+1 · Look, don't touch (3) · Skill: pstack:why not installed, fallback line used (built-in) · Done means: 差额为 206.00，并给出 file:line
+2 · Just do it (4) · Skill: none (built-in) · Done means: 全部单元测试通过，且 By region 之和等于 Revenue
+3 · Just do it (4) · Skill: none (built-in) · Done means: README.md 五个行名各有说明，且只改了 README.md
+
+Rewrite
+> Order: 第 2 部分需要第 1 部分找到的原因，第 3 部分需要第 2 部分修复后的 By region 行为，三者按此顺序执行。
+> 把各部分当作清单，除非受阻，否则完成每一部分。最后逐部分报告：已完成的附上证据，受阻的说明原因。
+>
+> Part 1 · 找出 region 对不上的原因
+> Goal: 确定 `python -m csvsummary data/orders.csv` 的 By region 各行之和与 Revenue 不一致的确切原因，指出代码位置和触发它的输入行。
+> Known: `csvsummary/load.py` 的 `parse_row`（第 12 行）读取 `region` 时没有 `.strip()`，而同一函数里的 order_id、date、product 都做了 strip（第 10、11、13 行）。`data/orders.csv` 第 37、39、41 行（订单 A1034、A1036、A1038）的 region 是 `North `，末尾带一个空格。`csvsummary/stats.py` 第 15 行的 `totals_by` 把它们当作另一个键，而 `csvsummary/report.py` 第 18 行只按 `North` 取值，所以这三笔订单（49.00 + 122.00 + 35.00）没有进入任何一行。`csvsummary/report.py` 第 5 行的 `REGIONS` 只列了四个区域，不在其中的区域会被静默丢弃；当前数据里没有这种区域。
+> Constraints: none.
+> 要以实证为据：每个结论都要基于你运行或读到的东西，并展示出来。
+> Done means: 运行 `python -m csvsummary data/orders.csv`，By region 各行之和与 Revenue 的差额为 206.00；一条命令（例如打印每个 region 的 repr）显示那三行 region 带空格；`git status` 显示没有文件被改动。
+> Proof to show: 列出你检查过的每个文件和输出，附上修复前的 summary 输出、region 的 repr 输出和差额计算。
+>
+> Part 2 · 修复 region 对不上
+> Goal: 每个订单都计入 By region 的某一行，使各行之和等于 Revenue，包括不在 North、South、East、West 之内的区域。
+> Known: 第 1 部分找到的原因是：空格从 `csvsummary/load.py` 第 12 行的 `parse_row` 进入数据。`csvsummary/report.py` 第 5 行的 `REGIONS` 是第二个会丢弃订单的地方。`tests/test_report.py` 第 18 行的 `test_region_totals_add_up_to_revenue` 已经检查这个等式。
+> Constraints: 摘要中现有的行标签和顺序保持不变（Orders、Revenue、Median order、By region、By product），第 3 部分的 README 说明依赖它们。不在四个固定区域之内的区域，排在 North、South、East、West 之后，每个区域一行，按名称排序；没有订单的固定区域仍显示 0.00。
+> 先复现问题，再在它最初出错的地方修复，而不是在它表现出来的地方。不要用守卫、重试或 catch 掩盖它，除非那种状态确实可能合法出现。修复所有存在同一错误的地方，按正确修复的需要进行重构，超出部分列为后续事项。添加一个修复前失败、修复后通过的测试。
+> Done means: `python -m unittest discover -s tests -t .` 全部通过（包括 test_region_totals_add_up_to_revenue）；`python -m csvsummary data/orders.csv` 的 By region 各行之和与 Revenue 相等（两位小数）；`tests/test_load.py` 中新增一个测试，region 为 `North ` 的行解析后得到 `North`，修复前失败、修复后通过。
+> Proof to show: 修复前失败的测试输出，修复后的测试输出，修复后的 summary 输出，以及 git diff。
+>
+> Part 3 · README 说明 summary 每一行
+> Goal: README.md 说明 summary 中每一行（Orders、Revenue、Median order、By region、By product）各自统计什么、怎么算出来的。
+> Known: README.md 第 3 至 4 行只列出这些指标，没有说明计算方式。各行的计算方式见 `csvsummary/report.py` 和 `csvsummary/stats.py`，其中订单数由 `csvsummary/load.py` 的 `dedupe_orders` 决定。
+> Constraints: 用英文撰写，与 README.md 其余部分的语气一致，读者是运行这条命令、想知道每个数字含义的人。
+> Done means: README.md 中五个行名各有一条说明；By region 那条说明与第 2 部分修复后的行为一致；`git diff --stat` 只列出 README.md。
+> Proof to show: README.md 的 diff。
+
+Bold
+> Part 1: 也追踪 region 在其他地方被读取的所有位置（`parse_row` 的每个调用方，以及按 region 取值的代码），并查看 `csvsummary/load.py` 的 git 历史，确认 strip 是什么时候被漏掉的。
+> Part 2: 也让每个按 region 取值的地方使用同一个规范化后的名字，而不只是 `parse_row` 的输出。你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+> Part 3: 逐条对照 `csvsummary/stats.py` 和 `csvsummary/report.py`，确认每条说明与代码一致。
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

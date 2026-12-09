@@ -6,6 +6,7 @@ fault (or starts flagging a good card) fails here before a real card slips past 
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -753,6 +754,405 @@ class TightenedRules(unittest.TestCase):
         failed, out = self.failed(ZH_CARD.replace("> Goal:", marker.format("the chat between alice and bob")),
                                   "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
         self.assertEqual(failed, {"language"}, out)
+
+
+MULTI_CARD = """\
+/improve · 3 parts
+
+Why: three deliverables: why the region lines miss Revenue, the fix, and a README note; the fix needs the cause.
+Assumed: "the totals" are the By region lines. Looked up: csvsummary/load.py, csvsummary/report.py, README.md.
+
+You want: the region lines to add up to Revenue again, with the cause shown before the fix, and the README to
+explain each summary line.
+
+1 · Look, don't touch (3) · Skill: pstack:why not installed, fallback line used (built-in) · Done means: the cause at file:line, with real output
+2 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: the region lines add up to Revenue, with a test that fails before the fix
+3 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: README.md explains each summary line
+
+Rewrite
+> Order: part 2 needs the cause from part 1; part 3 is independent and may run alongside them.
+> Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done,
+> with its proof, or blocked, with why.
+>
+> Part 1 · why the region lines miss Revenue
+> Don't change anything yet; trace how this works from real files and output, and back every claim.
+> Goal: the cause of the gap between the By region lines and Revenue is known.
+> Known: `python -m csvsummary data/orders.csv` prints Revenue 3956.95 while the region lines add up to 3750.95.
+> Constraints: this part changes no files, so part 2 starts from the code as it is.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: the cause is named at file:line and shown with output from a real run.
+> Proof to show: the commands and their output.
+>
+> Part 2 · fix the region totals
+> Goal: the By region lines add up to Revenue.
+> Known: the cause is the one part 1 found.
+> Constraints: data/orders.csv stays as exported, because finance re-exports it every month.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it
+> with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault,
+> restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that
+> fails before and passes after.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: the region lines of `python -m csvsummary data/orders.csv` add up to Revenue and
+> `python -m unittest discover -s tests -t .` passes.
+> Proof to show: the test output before and after the fix, and the diff.
+>
+> Part 3 · README
+> Goal: README.md explains what each line of the summary means.
+> Known: the summary prints Orders, Revenue, Median order, then the region and product lines.
+> Constraints: the README stays short, because it is read in a terminal.
+> Done means: README.md has one sentence per summary line.
+> Proof to show: the README diff.
+
+Bold
+> Part 1: trace every caller of parse_row and find every place the cause shows up.
+> Part 2: aim for the best version, not just one that passes. You are the owner and long-term maintainer of this
+> codebase, and its design is up to you. Report the full diff.
+> Part 3: aim for the best version, not just one that passes.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+"""
+
+MULTI_EXPECT = dict(
+    parts=3,
+    asks={"cause": r"cause|why", "fix": r"fix|add up to revenue", "readme": r"readme"},
+    groups=[["cause"], ["fix"], ["readme"]],
+    after=[["cause", "fix"]],
+    shapes={"cause": 3},
+    why_fix=["cause", "fix"],
+    changes_code={"cause": False, "fix": True, "readme": False},
+)
+
+
+def seven_part_card():
+    """MULTI_CARD with parts 4 to 7 added: copies of part 3 about other README sections."""
+    topics = dict(zip(range(4, 8), ("install", "flags", "examples", "data")))
+    line3 = next(l for l in MULTI_CARD.splitlines() if l.startswith("3 · "))
+    block3 = MULTI_CARD[MULTI_CARD.index("> Part 3 ·"):MULTI_CARD.index("\nBold\n")]
+    bold3 = next(l for l in MULTI_CARD.splitlines() if l.startswith("> Part 3:"))
+    lines = "\n".join(line3.replace("3 · ", f"{n} · ", 1).replace("each summary line", f"the {t} section")
+                      for n, t in topics.items())
+    blocks = "".join(">\n" + block3.replace("Part 3 · README", f"Part {n} · README {t}").replace(
+        "what each line of the summary means", f"the {t} section") for n, t in topics.items())
+    bolds = "\n".join(bold3.replace("Part 3:", f"Part {n}:") for n in topics)
+    card = MULTI_CARD.replace("/improve · 3 parts", "/improve · 7 parts").replace(line3, line3 + "\n" + lines)
+    card = card.replace("\nBold\n", "\n" + blocks.rstrip("\n") + "\n\nBold\n", 1)
+    return card.replace(bold3, bold3 + "\n" + bolds)
+
+
+SUGGESTION = ("Suggestion: 7 parts is a lot for one run: send them over two or three runs, or run them unattended as "
+              "Run while I'm away (6).\n")
+
+
+class MultiPart(unittest.TestCase):
+    """A prompt with several deliverables becomes numbered parts: one line per part on the card, the
+    order and independence first in the rewrite, and every part a full rewrite of its own."""
+
+    def verdicts(self, card, **expect):
+        sys.path.insert(0, os.path.dirname(CHECKER))
+        import check_card
+        return {name: detail for name, detail in check_card.check(card, argparse.Namespace(**expect))}
+
+    def failing(self, card, **expect):
+        sys.path.insert(0, os.path.dirname(CHECKER))
+        import check_card
+        return {n: d for n, d in self.verdicts(card, **expect).items()
+                if d is not None and not isinstance(d, check_card.Skip)}
+
+    def test_good_multi_part_card_passes(self):
+        self.assertEqual(self.failing(MULTI_CARD, **MULTI_EXPECT), {})
+
+    def test_good_multi_part_card_passes_on_the_command_line(self):
+        code, verdicts, out = run_checker(MULTI_CARD, "--parts", "3")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(verdicts.get("parts"), "PASS", out)
+        self.assertEqual(verdicts.get("part-count"), "PASS", out)
+
+    def test_expectations_from_a_case_file(self):
+        import json
+        path = write_temp(json.dumps(dict(MULTI_EXPECT, parts=4)))
+        try:
+            code, verdicts, out = run_checker(MULTI_CARD, "--expect", path)
+        finally:
+            os.unlink(path)
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"part-count"}, out)
+
+    def test_wrong_part_count(self):
+        self.assertEqual(set(self.failing(MULTI_CARD, parts=2)), {"part-count"})
+
+    def test_one_part_expected_and_a_normal_card_passes(self):
+        self.assertEqual(self.failing(GOOD_CARD, shape=4, parts=1, asks={"verbose": "--verbose"},
+                                      groups=[["verbose"]]), {})
+
+    def test_normal_card_when_parts_were_expected(self):
+        self.assertIn("part-count", self.failing(GOOD_CARD, parts=3))
+
+    def test_part_line_missing(self):
+        card = MULTI_CARD.replace(next(l for l in MULTI_CARD.splitlines() if l.startswith("3 · ")) + "\n", "")
+        self.assertIn("parts", self.failing(card))
+
+    def test_part_line_without_done_means(self):
+        card = MULTI_CARD.replace(" · Done means: README.md explains each summary line", "")
+        self.assertEqual(set(self.failing(card)), {"parts"})
+
+    def test_part_line_with_unknown_shape(self):
+        card = MULTI_CARD.replace("3 · Just do it (4)", "3 · Write docs (13)")
+        self.assertIn("parts", self.failing(card))
+
+    def test_part_line_skill_without_source(self):
+        card = MULTI_CARD.replace("3 · Just do it (4) · Skill: none, improve writes the prompt (built-in)",
+                                  "3 · Just do it (4) · Skill: none")
+        self.assertEqual(set(self.failing(card)), {"parts"})
+
+    def test_rewrite_lacks_order_line(self):
+        card = MULTI_CARD.replace("> Order: part 2 needs the cause from part 1; part 3 is independent and may run alongside them.\n", "")
+        self.assertEqual(set(self.failing(card)), {"parts"})
+
+    def test_rewrite_lacks_report_per_part(self):
+        card = MULTI_CARD.replace(" End with a report per part: done,\n> with its proof, or blocked, with why.", "")
+        self.assertEqual(set(self.failing(card)), {"parts"})
+
+    def test_rewrite_orders_subagents(self):
+        card = MULTI_CARD.replace("may run alongside them.", "may run alongside them; give it to a subagent.")
+        self.assertEqual(set(self.failing(card)), {"parts"})
+
+    def test_part_block_missing_from_rewrite(self):
+        card = MULTI_CARD.replace("> Part 3 · README\n", "")
+        self.assertIn("parts", self.failing(card))
+
+    def test_part_without_bold(self):
+        card = MULTI_CARD.replace("> Part 3: aim for the best version, not just one that passes.\n", "")
+        self.assertEqual(set(self.failing(card)), {"parts"})
+
+    def test_skeleton_checked_per_part(self):
+        card = MULTI_CARD.replace("> Constraints: the README stays short, because it is read in a terminal.\n", "")
+        failing = self.failing(card)
+        self.assertEqual(set(failing), {"skeleton"})
+        self.assertIn("part 3", failing["skeleton"])
+
+    def test_fix_it_lines_checked_per_part(self):
+        # Part 1 is read-only (shape 3): the fix-it lines belong in part 2 only.
+        card = MULTI_CARD.replace("> Be empirical: base each claim on something you ran or read, and show it.\n> Done means: the cause",
+                                  FIX_IT + "> Be empirical: base each claim on something you ran or read, and show it.\n> Done means: the cause")
+        failing = self.failing(card)
+        self.assertIn("fix-it-lines", failing)
+        self.assertIn("part 1", failing["fix-it-lines"])
+
+    def test_owner_sentence_checked_per_part(self):
+        card = MULTI_CARD.replace("> Part 1: trace every caller", "> Part 1: You are the owner and long-term maintainer of this "
+                                  "codebase, and its design is up to you. Report the full diff. Trace every caller")
+        failing = self.failing(card)
+        self.assertEqual(set(failing), {"owner-sentence"})
+        self.assertIn("part 1", failing["owner-sentence"])
+
+    def test_merged_asks_in_one_part(self):
+        # Expected the fix and the README as one part: the card keeps them apart.
+        expect = dict(MULTI_EXPECT, parts=2, groups=[["cause"], ["fix", "readme"]])
+        self.assertEqual(set(self.failing(MULTI_CARD, **expect)), {"part-count", "part-merges"})
+
+    def test_ask_found_in_the_part_title(self):
+        # Seen live: the word that names an ask sat only in the part's title line.
+        card = MULTI_CARD.replace("Goal: the cause of the gap", "Goal: the reason for the gap").replace(
+            "Done means: the cause at file:line, with real output", "Done means: named at file:line, with real output").replace(
+            "the cause is named at file:line", "it is named at file:line")
+        expect = dict(MULTI_EXPECT, asks=dict(MULTI_EXPECT["asks"], cause=r"why"))
+        self.assertEqual(self.failing(card, **expect), {})
+
+    def test_ask_not_found(self):
+        expect = dict(MULTI_EXPECT, asks=dict(MULTI_EXPECT["asks"], readme=r"changelog"))
+        self.assertEqual(set(self.failing(MULTI_CARD, **expect)), {"part-merges"})
+
+    def test_excluded_ask_made_a_part(self):
+        # An ask only inside pasted material, which the user's words don't point to, is no part.
+        expect = dict(MULTI_EXPECT, excluded={"readme from the paste": r"readme"})
+        self.assertEqual(set(self.failing(MULTI_CARD, **expect)), {"part-merges"})
+
+    def test_dependent_part_numbered_first(self):
+        expect = dict(MULTI_EXPECT, after=[["readme", "cause"]])
+        failing = self.failing(MULTI_CARD, **expect)
+        self.assertEqual(set(failing), {"part-order"})
+        self.assertIn("readme", failing["part-order"])
+
+    def test_part_shape(self):
+        expect = dict(MULTI_EXPECT, shapes={"cause": 3, "readme": 12})
+        self.assertEqual(set(self.failing(MULTI_CARD, **expect)), {"part-shapes"})
+
+    def test_why_and_fix_as_one_part(self):
+        # "find out why X and fix it" folded into one part fails, whatever the count expectation.
+        merged = dict(MULTI_EXPECT, parts=2, groups=[["cause", "fix"], ["readme"]])
+        card = MULTI_CARD.replace("> Part 2 · fix the region totals\n", "").replace("/improve · 3 parts", "/improve · 2 parts")
+        card = card.replace(next(l for l in card.splitlines() if l.startswith("2 · ")) + "\n", "")
+        card = card.replace("3 · Just do it", "2 · Just do it").replace("Part 3", "Part 2").replace(
+            "part 2 needs the cause from part 1; part 3", "part 2")
+        card = re.sub(r"> Part 2: aim for the best version, not just one that passes\. You are.*?diff\.\n", "", card, flags=re.S)
+        self.assertIn("why-then-fix", self.failing(card, **merged))
+
+    def test_cause_part_without_file_line(self):
+        card = MULTI_CARD.replace("the cause is named at file:line and shown", "the cause is named and shown").replace(
+            "Done means: the cause at file:line, with real output", "Done means: the cause, with real output")
+        self.assertEqual(set(self.failing(card, **MULTI_EXPECT)), {"why-then-fix"})
+
+    def test_fix_part_without_failing_test(self):
+        card = MULTI_CARD.replace(" Add a test that\n> fails before and passes after.", "")
+        failing = self.failing(card, **MULTI_EXPECT)
+        self.assertIn("why-then-fix", failing)
+
+    def test_seven_parts_need_the_suggestion(self):
+        card = seven_part_card()
+        self.assertEqual(set(self.failing(card, parts=7)), {"split-suggestion"})
+        with_suggestion = card.replace("\nRewrite\n", "\n" + SUGGESTION + "\nRewrite\n", 1)
+        self.assertEqual(self.failing(with_suggestion, parts=7), {})
+
+    def test_suggestion_below_seven_parts(self):
+        card = MULTI_CARD.replace("\nRewrite\n", "\n" + SUGGESTION.replace("7 parts", "3 parts") + "\nRewrite\n", 1)
+        self.assertEqual(set(self.failing(card)), {"split-suggestion"})
+
+    def test_single_card_with_part_blocks(self):
+        # One part is a normal rewrite: a one-part card has no "Part 1" block.
+        card = GOOD_CARD.replace("> Goal: cli.py", "> Part 1 · the flag\n> Goal: cli.py")
+        self.assertEqual(set(self.failing(card, shape=4)), {"parts"})
+
+
+PARTS_FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "parts")
+PARTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "evals", "parts")
+
+
+class SplitIsCountedStrictly(unittest.TestCase):
+    """Saved Haiku cards from ticket 19's confirmation round, and mutations of good ones that an earlier checker
+    passed: the parts must be the case's parts, numbered so every prerequisite comes first, with an Order line that
+    agrees with the blocks, one line per part, and the cause part asking for its proof."""
+
+    def failing(self, card, case, **change):
+        sys.path.insert(0, os.path.dirname(CHECKER))
+        import check_card, eval_cards, eval_cases
+        c = eval_cases.load_card(os.path.join(PARTS_DIR, case))
+        args = eval_cards.checker_args(dict(c.expect, **change), c.message)
+        return {n: d for n, d in check_card.check(card, args) if d is not None and not isinstance(d, check_card.Skip)}
+
+    def card(self, name):
+        with open(os.path.join(PARTS_FIXTURES, name), encoding="utf-8") as f:
+            return f.read()
+
+    def split_rules(self, failing):
+        return set(failing) & {"parts", "part-count", "part-merges", "part-order", "part-shapes", "why-then-fix"}
+
+    def test_good_saved_cards_pass_the_split_rules(self):
+        for name, case in [("m02-why-fix-run2.txt", "m02-why-fix"), ("m05-one-is-how-run1.txt", "m05-one-is-how"),
+                           ("m01-mega-run1.txt", "m01-mega"), ("m08-needs-the-other-run2.txt", "m08-needs-the-other")]:
+            with self.subTest(name):
+                self.assertEqual(self.split_rules(self.failing(self.card(name), case)), set())
+
+    def test_saved_cards_the_checker_once_misread(self):
+        # A file name's dot ends no sentence and "the same function as part 1" is no clause; "it" after "because"
+        # is the clause's own part; "parts 1 to 5 are independent of each other" says nothing of part 6; word overlap
+        # between part lines and blocks is noisy; Chinese "第 12 行" is a line number.
+        for name, case, rules in [
+                ("r1-m08-needs-the-other-run1.txt", "m08-needs-the-other", {"part-order"}),
+                ("m01-mega-run2.txt", "m01-mega", {"part-order"}),
+                ("r1-m07-seven-asks-run3.txt", "m07-seven-asks", {"part-order"}),
+                ("r1-m01-mega-run2.txt", "m01-mega", {"parts"}),
+                ("m07-seven-asks-run1.txt", "m07-seven-asks", {"parts"}),
+                ("r1-m09-chinese-why-fix-run2.txt", "m09-chinese-why-fix", {"parts", "why-then-fix", "part-order"}),
+                ("m09-chinese-why-fix-run2.txt", "m09-chinese-why-fix", {"parts", "why-then-fix", "part-order"}),
+                # a measured figure ("the gap ... is 206.00") is the cause's proof
+                ("r3-m02-why-fix-run1.txt", "m02-why-fix", {"why-then-fix"})]:
+            with self.subTest(name):
+                self.assertEqual(set(self.failing(self.card(name), case)) & rules, set())
+
+    def test_a_part_called_independent_on_its_own_only_needs_nothing(self):
+        # Seen live: "Part 2 needs Part 1's result ... Part 1 is independent and comes first."
+        import check_card
+        card = self.card("m08-needs-the-other-run2.txt")
+        line = next(l for l in card.splitlines() if l.startswith("> Order:"))
+        alone = card.replace(line, "> Order: Part 2 needs Part 1's result. Part 1 is independent and comes first. "
+                                   "Part 3 runs after part 1.")
+        self.assertNotIn("part-order", self.failing(alone, "m08-needs-the-other"))
+        both = alone.replace("Part 1 is independent and comes first", "Part 1 is independent of the others")
+        self.assertIn("part-order", self.failing(both, "m08-needs-the-other"))
+
+    def test_part_lines_keep_their_fixed_english_names_on_a_chinese_card(self):
+        failing = self.failing(self.card("r1-m09-chinese-why-fix-run2.txt"), "m09-chinese-why-fix")
+        self.assertNotIn("line 6", failing.get("language", ""))
+
+    def test_a_prerequisite_numbered_after_its_dependent_fails(self):
+        # "Part 2 goes first, because parts 1 and 3 rely on the region names it normalises."
+        self.assertIn("part-order", self.failing(self.card("m01-mega-run3.txt"), "m01-mega"))
+        # "part 7 (average) and part 4 (--top) ... go first", "part 5 finishes before part 3"
+        self.assertIn("part-order", self.failing(self.card("m07-seven-asks-run1.txt"), "m07-seven-asks"))
+
+    def test_a_prerequisite_called_independent_fails(self):
+        # "Part 2 needs the cause Part 1 finds. Parts 1 and 3 are independent of the others."
+        self.assertIn("part-order", self.failing(self.card("m09-chinese-why-fix-run3.txt"), "m09-chinese-why-fix"))
+
+    def test_reversed_order_line_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace("Part 2 needs the cause Part 1 found, so run Part 1 first.",
+                                                         "Part 1 needs the fix Part 2 makes, so run Part 2 first.")
+        self.assertIn("part-order", self.failing(card, "m02-why-fix"))
+
+    def test_order_line_that_skips_a_labelled_dependency_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace("Part 2 needs the cause Part 1 found, so run Part 1 first.",
+                                                         "the two parts are independent.")
+        self.assertIn("part-order", self.failing(card, "m02-why-fix"))
+
+    def test_reversed_blocks_fail(self):
+        card = self.card("m02-why-fix-run2.txt")
+        a, b = card.index("> Part 1 ·"), card.index("> Part 2 ·")
+        end = card.index("\nBold\n")
+        one, two = card[a:b], card[b:end]
+        swapped = card[:a] + two.replace("Part 2 ·", "Part 1 ·") + "\n" + one.replace("Part 1 ·", "Part 2 ·").rstrip("\n") + card[end:]
+        self.assertTrue(self.split_rules(self.failing(swapped, "m02-why-fix")), "reversed blocks passed")
+
+    def test_duplicated_part_line_fails(self):
+        card = self.card("m02-why-fix-run2.txt")
+        line = next(l for l in card.splitlines() if l.startswith("2 · "))
+        self.assertIn("parts", self.failing(card.replace(line, line + "\n" + line), "m02-why-fix"))
+
+    def test_cause_part_without_its_proof_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace(
+            "> Done means: before any change, the gap between Revenue and the four region lines of `python -m csvsummary data/orders.csv` equals the revenue of A1034, A1036 and A1038 (206.00 by hand), and `git status` shows no changed files.",
+            "> Done means: the cause is named.")
+        self.assertIn("why-then-fix", self.failing(card, "m02-why-fix"))
+
+    def test_a_list_in_place_of_the_set_fails(self):
+        card = self.card("m05-one-is-how-run1.txt").replace("in a set instead of a list", "in a list").replace(
+            "against a set", "against a list")
+        self.assertIn("part-merges", self.failing(card, "m05-one-is-how"))
+
+
+    def test_a_user_only_skill_on_one_part_of_a_multi_part_card_passes(self):
+        # SKILL.md: the part line names the skill, "Send this yourself (part <n>):" follows You want, and the card
+        # ends with the user-only reply line.
+        card = self.card("m02-why-fix-run2.txt")
+        part2 = next(l for l in card.splitlines() if l.startswith("2 · "))
+        card = card.replace(part2, part2.replace("Skill: none, improve writes the prompt (built-in)",
+                                                 "Skill: /to-spec, only you can start it (your prompt)"))
+        want = next(l for l in card.splitlines() if l.startswith("You want:"))
+        card = card.replace(want, want + "\n\nSend this yourself (part 2): `/to-spec fix the region totals`")
+        card = card.replace("Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change",
+                            "Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel")
+        failing = self.failing(card, "m02-why-fix")
+        self.assertNotIn("reply-line", failing)
+        self.assertNotIn("send-yourself", failing)
+        broken = card.replace("Send this yourself (part 2): `/to-spec fix the region totals`",
+                              "Send this yourself (part 2): to-spec fix the region totals")
+        self.assertIn("send-yourself", self.failing(broken, "m02-why-fix"))
+
+    def test_blocks_written_out_of_their_numbered_order_fail(self):
+        card = self.card("m02-why-fix-run2.txt")
+        a, b, end = card.index("> Part 1 ·"), card.index("> Part 2 ·"), card.index("\n\nBold\n")
+        moved = card[:a] + card[b:end] + "\n" + card[a:b].rstrip("\n") + card[end:]
+        self.assertIn("parts", self.failing(moved, "m02-why-fix"))
+
+    def test_a_blank_cause_proof_to_show_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace(
+            "> Proof to show: the report output, the three CSV rows, and the git status output.", "> Proof to show:")
+        self.assertIn("why-then-fix", self.failing(card, "m02-why-fix"))
+
+    def test_a_card_without_a_valid_header_gets_no_split_credit(self):
+        card = self.card("m05-one-is-how-run1.txt")
+        first = card.splitlines()[0]
+        failing = self.failing(card.replace(first, "`" + first + "`", 1), "m05-one-is-how")
+        self.assertIn("part-count", failing)
 
 
 if __name__ == "__main__":

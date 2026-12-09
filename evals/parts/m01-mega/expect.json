@@ -1,0 +1,30 @@
+{
+ "parts": 4,
+ "changes_code": true,
+ "asks": {
+  "region option": "--region",
+  "totals fix": "add(s)? up|sum to|match(es)? (the )?revenue|totals?",
+  "csv export": "--csv|export",
+  "export test": "\\btests?\\b"
+ },
+ "groups": [
+  [
+   "region option"
+  ],
+  [
+   "totals fix"
+  ],
+  [
+   "csv export"
+  ],
+  [
+   "export test"
+  ]
+ ],
+ "after": [
+  [
+   "csv export",
+   "export test"
+  ]
+ ]
+}
