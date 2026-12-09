@@ -154,7 +154,7 @@ def new_sandbox(files=None, parent=None, home=None, scaffold=None):
         f.write("\n.claude/\n.improve-data/\n")
     if not made_history:
         subprocess.run(git + ["add", "-A"], cwd=sandbox, check=True)
-        subprocess.run(git + ["commit", "-qm", "start"], cwd=sandbox, check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "start"], cwd=sandbox, check=True)
     return sandbox
 
 
