@@ -234,20 +234,46 @@ def case_pstack_absent(c):
     c.expect("4 cancels", "Cancelled. Nothing ran." in cancel.text, cancel.text[:300])
 
 
-def case_send_yourself(c):
-    """A skill only the user can start shows "Send this yourself"; `1` runs the written-out version."""
+SEND_YOURSELF_PROMPT = "/improve use /to-spec to write up a median function for stats.py next to mean, with a test, as a spec"
+
+
+def send_yourself_card(c):
     (c.sandbox / ".claude" / "skills" / "to-spec").mkdir(parents=True)
     (c.sandbox / ".claude" / "skills" / "to-spec" / "SKILL.md").write_text(TO_SPEC, encoding="utf-8")
-    card = c.send("/improve use /to-spec to write up a median function for stats.py next to mean, with a test, as a spec")
+    card = c.send(SEND_YOURSELF_PROMPT)
     c.expect_card("card shown", card, "--skill", "/to-spec", "--send-yourself")
+    return card
+
+
+def case_send_yourself(c):
+    """A skill only the user can start shows "Send this yourself"; `1` runs the written-out version."""
+    card = send_yourself_card(c)
     run = c.send("1", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
+def case_send_yourself_bold(c):
+    """On the "Send this yourself" card, `2` runs the written-out version bold."""
+    card = send_yourself_card(c)
+    c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
+    run = c.send("2", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+
+
+def case_send_yourself_cancel(c):
+    """On the "Send this yourself" card, `4` cancels and nothing runs."""
+    card = send_yourself_card(c)
+    cancel = c.send("4", card)
+    c.expect("4 cancels", "Cancelled. Nothing ran." in cancel.text, cancel.text[:300])
+    c.expect("nothing ran", c.read("stats.py") == PROJECT["stats.py"])
+
+
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
                                      case_go, case_usage, case_flag_mid_prompt, case_run_bold,
-                                     case_pstack_present, case_pstack_absent, case_send_yourself]}
+                                     case_pstack_present, case_pstack_absent, case_send_yourself,
+                                     case_send_yourself_bold, case_send_yourself_cancel]}
 
 
 def run_case(name, out, run_rel):
@@ -278,6 +304,7 @@ def main(argv=None):
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "evals" / "results" / "replies"),
                         help="report folder inside your home folder (default: evals/results/replies)")
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
+    parser.add_argument("-j", "--concurrency", type=int, default=2, help="cases at once (default 2)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     out, refused = output_root.verified(args.out)
@@ -296,7 +323,7 @@ def main(argv=None):
         run_rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         out_dir = out / run_rel
         began = time.monotonic()
-        with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
             cases = list(pool.map(lambda n: run_case(n, out, run_rel), names))
         wall = time.monotonic() - began
         run_ok, cost, cards = True, 0.0, []
