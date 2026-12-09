@@ -138,8 +138,10 @@ BACKEND_NOTES = {
                  "the free model's sessions cost nothing; the cost is the Opus judge calls. The runner stops starting "
                  "judge calls once the cap is reached, and pauses every new session while the provider rate-limits."),
     "claude": ("Claude Code sessions through tests/claude_session.py (lean settings: no MCP servers, built-in "
-               "tools only, Henry's settings not loaded), each in a sandbox with this repo's skill and a shell "
-               "(Bash: python, git, ls, cat; PowerShell: python, git). " + DRIVER_JUDGE_NOTE,
+               "tools only, Henry's settings not loaded), each in a sandbox outside the user's home with this repo's "
+               "skill and a shell inside Claude Code's Bash sandbox (macOS Seatbelt: writes only to the project and "
+               "its temp folder, no network, the user's skills and improve data unreadable, no unsandboxed retry). "
+               + DRIVER_JUDGE_NOTE,
                "Claude Code's list-price cost of each session plus each judge call. The runner stops starting "
                "sessions and judge calls once the cap is reached; a session may still overrun its share by "
                "one model call."),
@@ -635,16 +637,12 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause):
     rel = f"runs/{arm_name}-{i}"
     keep = out.mkdir(rel)
     scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
+    sandbox, extra = driver.new_sandbox(scaffold=scaffold), {}
     if driver.__name__ == "opencode_session":
-        sandbox = driver.new_sandbox(scaffold=scaffold)
         beside = [p for p in sandbox.parent.iterdir() if p.name not in ("project", "home")]
         extra = {"allow_dirs": beside}
         if (sandbox.parent / "improve-data").is_dir():  # qs-cost-report seeds ../improve-data
             extra["improve_data_dir"] = sandbox.parent / "improve-data"
-    else:
-        if (EVALS / "quality" / case / "setup.sh").exists():
-            raise RuntimeError(f"{case} needs its setup.sh, which only the opencode backend runs")
-        sandbox, extra = driver.new_sandbox(eval_cases.practice_files()), {}
     opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
                           transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
     row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model}
