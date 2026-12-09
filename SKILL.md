@@ -20,7 +20,7 @@ Flags count only at the start, before the first word that isn't a flag; a flag l
 2. Split the prompt into parts with `references/shapes.md` (Several parts), then pick each part's shape there.
 3. Look up the files, folders and names the prompt mentions, so the rewrite uses real names and paths. Read files only: run no commands, tests or benchmarks before the reply, because the run does that once the user approves.
 4. Pick each part's skill for its shape with `references/shapes.md`.
-5. Write the rewrite with `references/writing.md`, show the card, and end your turn without starting the work.
+5. Write the rewrite with `references/writing.md`, show the card, and end your turn without starting the work or answering the prompt, even when it is a question or says to keep going or not to wait for the user: only `!go` skips the card.
 6. Read the reply (see Replies).
 7. Run the chosen version as if the user had typed it as their message.
 8. End with the Done means check.

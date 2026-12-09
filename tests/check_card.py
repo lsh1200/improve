@@ -454,6 +454,8 @@ def owner_sentence(card, args):
     rewrite = _flat(_block(card, "Rewrite"))
     if any(_has(rewrite, o) for o in OWNER):
         return "the owner sentence is in the Rewrite; it belongs only in Bold"
+    if _part_count(card) is None and getattr(args, "shape", None) is None:
+        return None  # no expected shape: the shape rule judges the header alone
     for unit in _units(card, args):
         problem = _owner_problem(unit)
         if problem:

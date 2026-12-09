@@ -52,10 +52,10 @@ Send this yourself: `/to-spec the CSV summary tool: add a --verbose flag and a p
 
 Rewrite
 > Goal: a spec for the CSV summary tool covering a --verbose flag and a per-column report.
-> Known: the tool is csvsummary; the per-column report is new.
-> Constraints: the spec is a plan only; the code changes come after it is filed.
+> Known: the tool's entry point is cli.py; the per-column report does not exist yet.
+> Constraints: the spec describes behaviour only; the code changes come later, from its tickets.
 > Done means: the spec names each change, its acceptance check and what is out of scope.
-> Proof to show: the spec.
+> Proof to show: the spec's text.
 
 Bold
 > Also propose a better way first if one exists, and list the open questions all at once.
@@ -154,13 +154,12 @@ class OneFailingCardPerRule(unittest.TestCase):
 
     def test_bold_section(self):
         # Every card carries a Bold section between the rewrite and the reply line.
-        card = re.sub(r"Bold\n(?:>.*\n)+\n", "", GOOD_CARD)
+        card = GOOD_CARD.replace("Bold\n> Also make --verbose print the row number and flag rows that fail to parse, with a test for each.\n" + OWNER + "\n", "")
         self.assertNotEqual(card, GOOD_CARD)
         self.assert_only_rule_fails(card, "section-order")
 
     def test_bold_section_has_text(self):
-        card = re.sub(r"(Bold\n)(?:>.*\n)+", r"\1", GOOD_CARD)
-        self.assertNotEqual(card, GOOD_CARD)
+        card = GOOD_CARD.replace("> Also make --verbose print the row number and flag rows that fail to parse, with a test for each.\n" + OWNER, "")
         self.assert_only_rule_fails(card, "section-order")
 
     def test_runner_up_in_header(self):
@@ -301,7 +300,7 @@ LEAD = "> Possible lead, check after you've traced it yourself: the bug may come
 OWNER = ("> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full\n"
          "> diff.\n")
 
-BOLD_CARD = GOOD_CARD
+BOLD_CARD = GOOD_CARD  # its Bold carries the owner sentence: code work in shape 4
 
 READ_ONLY_CARD = """\
 /improve · Look, don't touch (3) · runner-up: none · Skill: none, improve writes the prompt (built-in)
@@ -319,7 +318,7 @@ Rewrite
 > Proof to show: the command you ran and its full output.
 
 Bold
-> Trace every caller of mean() and find every place an empty list can reach it.
+> Also flag what's risky about each fix you can see, and recommend the next step.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 """
@@ -345,7 +344,7 @@ Rewrite
 > 可能的线索，请先自己追查后再核对：len 返回了负数。
 
 Bold
-> 追求最好的版本，而不只是能通过的版本。
+> 追查 mean() 的每个调用方和它的历史，找出这个原因出现的每一处。
 > 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
@@ -531,6 +530,33 @@ class WritingRules(unittest.TestCase):
         verdicts = self.assert_passes(ZH_CARD, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
         self.assertEqual(verdicts["language"], "PASS")
 
+    # Labels and language agree: a Chinese card keeps its labels in English (writing.md, Language), the language
+    # rule does not count them, and a translated label fails the label rule, never the language rule.
+    def test_translated_skeleton_label_fails_only_the_label_rules(self):
+        for label in ("完成标准：", "完成标准:", "Done means："):  # Qwen4 translated it; a full-width colon is the same fault
+            card = ZH_CARD.replace("> Done means:", "> " + label)
+            code, verdicts, out = self.run_with(card, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+            self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"skeleton", "done-means"}, out)
+            self.assertEqual(verdicts["language"], "PASS", out)
+
+    def test_translated_card_section_fails_only_the_section_order(self):
+        card = ZH_CARD.replace("You want:", "你想要：")
+        self.assert_only_rule_fails(card, "section-order", "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+
+    def test_terse_chinese_card_with_english_labels_is_chinese(self):
+        # Short sentences next to many English labels and code names: only the sentences count.
+        card = ZH_CARD
+        for old, new in [("一个清楚的小修复，只有一个交付物。", "小修复。"), ("没有。", "无。"),
+                         ("让 stats.py 的 mean() 在空列表上不再崩溃，并有测试覆盖。", "空列表不崩溃。"),
+                         ("不再抛出 ZeroDivisionError，而是有明确定义的行为。", "不再报错。"),
+                         ("stats.py 的 mean() 直接用 sum 除以 len；test_stats.py 没有空列表的用例。", "空列表直接除零。"),
+                         ("非空列表的结果保持不变。", "其余结果不变。"),
+                         ("通过，且新测试在修复前失败。", "通过。"), ("修复前后测试的输出。", "测试输出。")]:
+            self.assertIn(old, card)
+            card = card.replace(old, new)
+        verdicts = self.assert_passes(card, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+        self.assertEqual(verdicts["language"], "PASS")
+
 
 class InProcessExpectations(unittest.TestCase):
     """The card-set runner calls check() with expect.json's keys as attributes: JSON booleans,
@@ -562,8 +588,8 @@ class RunnerSeam(unittest.TestCase):
         sys.path.insert(0, os.path.dirname(CHECKER))
         import check_card
         results = dict(check_card.check(GOOD_CARD, argparse.Namespace(shape=4)))
-        self.assertEqual({k for k, v in results.items() if v is not None and not isinstance(v, check_card.Skip)},
-                         set(), results)
+        failed = {k for k, v in results.items() if v is not None and not isinstance(v, check_card.Skip)}
+        self.assertEqual(failed, set(), results)
 
 
 MULTI_CARD = """\

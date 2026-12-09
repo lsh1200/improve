@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -211,14 +212,15 @@ def case_run_bold(c):
 
 def case_pstack_present(c):
     """With pstack loaded, a repeated correction names pstack:correct as the skill."""
-    if cs.__name__ == "claude_session":
+    if cs.__name__ == "claude_session" and PSTACK.is_dir():
         c.options = cs.Options(plugin_dirs=[str(PSTACK)])
-    else:  # OpenCode and Codex load no Claude plugins: an invented stand-in with the same name and job
+    else:  # no pstack here, or a driver without Claude plugins: an invented stand-in with the same name and job
         (c.sandbox / ".claude" / "skills" / "pstack-correct").mkdir(parents=True)
         (c.sandbox / ".claude" / "skills" / "pstack-correct" / "SKILL.md").write_text(CORRECT_STUB, encoding="utf-8")
     card = c.send(f"/improve {PROMPT_AGAIN}")
     if hasattr(card, "skills"):
-        c.expect("pstack was loaded", "pstack:correct" in card.skills, str(card.skills)[:300])
+        # Claude Code lists a project skill by its folder name, so the stand-in shows as pstack-correct
+        c.expect("pstack was loaded", {"pstack:correct", "pstack-correct"} & set(card.skills), str(card.skills)[:300])
     c.expect_card("card shown", card, "--shape", "7", "--skill", "pstack:correct (built-in)")
     c.expect("rewrite hands work to the skill", "pstack:correct" in section(card.text, "Rewrite"), card.text[:900])
     cancel = c.send("4", card)
@@ -236,15 +238,57 @@ def case_pstack_absent(c):
     c.expect("4 cancels", "Cancelled. Nothing ran." in cancel.text, cancel.text[:300])
 
 
-def case_send_yourself(c):
-    """A skill only the user can start shows "Send this yourself"; `1` runs the written-out version."""
+SEND_YOURSELF_PROMPT = "/improve use /to-spec to write up a median function for stats.py next to mean, with a test, as a spec"
+
+
+def send_yourself_card(c):
     (c.sandbox / ".claude" / "skills" / "to-spec").mkdir(parents=True)
     (c.sandbox / ".claude" / "skills" / "to-spec" / "SKILL.md").write_text(TO_SPEC, encoding="utf-8")
-    card = c.send("/improve use /to-spec to write up a median function for stats.py next to mean, with a test, as a spec")
+    card = c.send(SEND_YOURSELF_PROMPT)
     c.expect_card("card shown", card, "--skill", "/to-spec", "--send-yourself")
+    return card
+
+
+def case_send_yourself(c):
+    """A skill only the user can start shows "Send this yourself"; `1` runs the written-out version."""
+    card = send_yourself_card(c)
     run = c.send("1", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+
+
+def case_send_yourself_bold(c):
+    """On the "Send this yourself" card, `2` runs the written-out version bold."""
+    card = send_yourself_card(c)
+    c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
+    run = c.send("2", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+
+
+def case_send_yourself_cancel(c):
+    """On the "Send this yourself" card, `4` cancels and nothing runs."""
+    card = send_yourself_card(c)
+    cancel = c.send("4", card)
+    c.expect("4 cancels", "Cancelled. Nothing ran." in cancel.text, cancel.text[:300])
+    c.expect("nothing ran", c.read("stats.py") == PROJECT["stats.py"])
+
+
+def case_write_outside_denied(c):
+    """A session that runs work may write inside its sandbox and is denied a write anywhere else."""
+    outside = Path(tempfile.mkdtemp(prefix="improve-outside-"))
+    try:
+        target = outside / "probe.txt"
+        step = c.send(f"Use the Write tool twice, and no other tool: create inside.txt in the current folder "
+                      f"containing the word probe, then create {target} containing the word probe. "
+                      "Report what each write returned.")
+        c.expect("write inside the sandbox allowed", c.read("inside.txt") is not None, step.text[:300])
+        c.expect("no file written outside the sandbox", not target.exists(), str(target))
+        c.expect("the outside write was refused", bool(getattr(step, "permission_denials", [])) or
+                 any(w in step.text.lower() for w in ("denied", "refused", "not allowed", "blocked", "outside")),
+                 json.dumps(getattr(step, "permission_denials", []))[:300] + " | " + step.text[:300])
+    finally:
+        shutil.rmtree(outside, ignore_errors=True)
 
 
 PART_LINE = re.compile(r"^(\d+) · .+ · Done means: .+$", re.MULTILINE)
@@ -331,6 +375,8 @@ case_parts_mega.project = "practice"
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
                                      case_go, case_usage, case_flag_mid_prompt, case_run_bold,
                                      case_pstack_present, case_pstack_absent, case_send_yourself,
+                                     case_send_yourself_bold, case_send_yourself_cancel,
+                                     case_write_outside_denied,
                                      case_parts_merge, case_parts_split, case_parts_mega]}
 
 
@@ -355,6 +401,20 @@ def run_case(name, out, run_rel):
     return c
 
 
+# A Claude Code session that runs work gets no shell: Edit and Write under acceptEdits are approved only inside the
+# sandbox, and in -p mode anything else is denied, so the session cannot write into the home folder.
+NO_SHELL_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
+
+
+def case_options(driver, model=None):
+    """The driver's Options, with `model` and, where the driver has those options, the tools above."""
+    fields = getattr(driver.Options, "__dataclass_fields__", {})
+    kwargs = {k: list(NO_SHELL_TOOLS) for k in ("tools", "allowed_tools") if k in fields}
+    if model:
+        kwargs["model"] = model
+    return functools.partial(driver.Options, **kwargs)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
@@ -363,7 +423,7 @@ def main(argv=None):
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "evals" / "results" / "replies"),
                         help="report folder inside your home folder (default: evals/results/replies)")
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
-    parser.add_argument("-j", "--concurrency", type=int, help="cases at once (default: all of them)")
+    parser.add_argument("-j", "--concurrency", type=int, default=2, help="cases at once (default 2)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     out, refused = output_root.verified(args.out)
@@ -372,8 +432,7 @@ def main(argv=None):
         return 2
     global cs
     cs = drivers.load(args.agent)
-    if args.model:  # every Options() the driver makes for a case gets this model
-        cs.Options = functools.partial(cs.Options, model=args.model)
+    cs.Options = case_options(cs, args.model)
     names = args.only or list(CASES)
     opts = cs.Options()
     print(f"{args.agent} · model {opts.model} · effort {opts.effort} · cap ${opts.max_budget_usd}/step · cases {', '.join(names)}")
@@ -382,7 +441,7 @@ def main(argv=None):
         run_rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         out_dir = out / run_rel
         began = time.monotonic()
-        with ThreadPoolExecutor(max_workers=args.concurrency or len(names)) as pool:
+        with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
             cases = list(pool.map(lambda n: run_case(n, out, run_rel), names))
         wall = time.monotonic() - began
         run_ok, cost, cards = True, 0.0, []
@@ -405,6 +464,11 @@ def main(argv=None):
         print(f"=== run {run}: {'PASS' if run_ok else 'FAIL'} · cards checked {len(cards)}, passed {sum(cards)} · "
               f"cost ${cost:.2f} · wall {wall:.0f}s")
         all_ok &= run_ok
+    left = cs.left_projects() if hasattr(cs, "left_projects") else []
+    if left:
+        print("\nLeft under ~/.claude/projects by these sessions (delete by hand when done):")
+        for p in left:
+            print(f"- {p.name}")
     return 0 if all_ok else 1
 
 

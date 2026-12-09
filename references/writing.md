@@ -2,14 +2,17 @@
 
 ## Language
 
-Write the card's words and the rewrite in the prompt's main language. Keep code names, paths, commands and skill names exactly as written, and keep the card's section names, the reply line and the five skeleton labels in English: they are markers that replies and checks read.
+Write the card's sentences and the rewrite's sentences in the prompt's main language. Keep code names, paths, commands and skill names exactly as written. The labels stay in English, word for word with their ASCII colon, in every language, because replies and checks find the card by them: the header, every section name the card layout shows (`Why:`, `Assumed:`, `Looked up:`, `You want:`, `Rewrite`, `Words:` and the rest), the reply line, and the five skeleton labels `Goal:`, `Known:`, `Constraints:`, `Done means:`, `Proof to show:`. Only the words after a label are translated.
+
+> Before: `> 完成标准：python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
+> After: `> Done means: python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
 
 ## The skeleton
 
-The rewrite is plain sentences under five labels, each label starting a line, in this order:
+The rewrite is plain sentences under five English labels, each label starting a line, in this order:
 
 - `Goal:` what should be true afterwards, in one sentence, in words; the commands and thresholds that test it belong to Done means.
-- `Known:` what the executor can't see by opening the files: the symptom, the repro, the failing value, links. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out what a file shows when opened (its functions, its tests, its entries), what you looked up or ran (the card's Looked up says that), and what the user didn't give or paste. A missing fact the executor must find is written only as where it is ("the pre-change load_orders is in git history"), and only when no other sentence already leads there.
+- `Known:` what the executor would otherwise have to hunt for: the repro and failing value when the Goal doesn't already give them, links, and what your look-ups found that bears on the problem, stated as facts with file and line ("rows A1034 and A1036 of data/orders.csv have the region `North ` with a trailing space"). It never restates the Goal, the symptom the Goal already names, or the prompt. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out a file's general contents (its functions, its tests), that you looked or ran something (the card's Looked up says that), and what the user didn't give or paste. A missing fact the executor must find is written only as where it is ("the pre-change load_orders is in git history"), and only when no other sentence already leads there.
 - `Constraints:` the limits the executor could plausibly break and that no Done means check covers, each with its scope and a concrete reason, such as finance pasting the summary into a sheet. A limit that can be checked ("output unchanged", "no files changed") goes in Done means only, as the check. Behaviour the change doesn't touch needs no line.
 - `Done means:` checks that pass or fail on something observable. Read-only work has them too. "It compiles", "should work" and a time limit never count. A check says what must be true, never what to show.
 - `Proof to show:` the outputs to paste into the report (command output, before/after, the diff), named in a few words. It is the only place that says "show".
@@ -28,7 +31,7 @@ Use these words, translated into the prompt's language (the Chinese wording is g
 - Every rewrite that changes code, features, refactors and speed-ups included, before `Done means:` (leave it out for read-only work, throwaway scripts and prototypes): "Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after."
   - An urgent hotfix is labelled a stopgap, with a note on where the real fix belongs.
   - When the same fault shows up in 2 or more places, also ask for a check that makes it impossible (a lint rule, a type, or code that can't express it), with no comments explaining workarounds.
-- A guess at why something happens, from the user or from what they pasted, goes on the rewrite's last line, and nowhere else. A claim the task is checking is the Goal, and what the look-ups found goes in Known; neither is a lead. The line: "Possible lead, check after you've traced it yourself: …".
+- A guess at why something happens, from the user or from what they pasted (each guess someone makes in a pasted chat counts), goes on the rewrite's last line, after `Proof to show:`, and nowhere else: not in the Goal, and not confirmed or ruled out in Known, even when your look-ups point elsewhere, because the executor checks it after its own trace. Without such a guess there is no lead line. A claim the task is checking is the Goal, and what your own look-ups found goes in Known as a fact; neither is a lead. The line: "Possible lead, check after you've traced it yourself: …".
 - The Bold version of code work in shapes 4, 5 and 12 adds: "You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff." No other rewrite has it.
 
 > Before: Done means: the invoice total is right. I think the tax rounding is off.
@@ -81,6 +84,7 @@ There is no length target. Before showing the card, read the rewrite once more a
 - states what the executor does anyway: temporary files in its scratchpad, the standard library when the project has no dependencies, unrelated files and behaviour left as they are;
 - on read-only work, says a second time that nothing changes;
 - restates what the chosen skill enforces. Name a skill only to override one of its choices.
+- copies a shape's "Adds" or "Bold adds" words instead of saying what they mean for this task. Keep only the parts that change this task's work, in its own terms ("aim for the best version" becomes "also make every output path honour the flag, with a test for each"), and drop the parts the task already implies or another sentence covers ("no new features" on a cleanup, "each with evidence" next to Be empirical).
 
 When the prompt is already strong, keep its own sentences and add only the parts it lacks.
 
@@ -96,7 +100,7 @@ A term is the field's name for a concept (cache, invalidation), never a label th
 ## Domain lines
 
 - Design: name a direction, or ask for 3 or 4 distinct ones, and name the specific defaults to avoid.
-- Code review: every issue with its severity, then the issues ranked.
+- Code review, including "review these files before …": Done means asks for every issue with its severity, then the issues ranked.
 - Outside research: each key claim from 2 or more sources, with a confidence.
 - Writing, including a README section or a message: the audience, length and voice; one sample sentence beats adjectives.
 

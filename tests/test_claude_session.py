@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -66,6 +67,34 @@ class Command(unittest.TestCase):
         self.assertEqual(cmd[:1], ["-p"])
         self.assertNotIn("/improve", " ".join(cmd))
         self.assertIn("--resume", cs.command(cs.Options(), resume="s-1"))
+
+    def test_a_card_only_session_has_read_tools_only_and_leaves_no_session_behind(self):
+        cmd = cs.command(cs.Options(tools=["Read", "Glob", "Grep", "Skill"], allowed_tools=["Read", "Glob", "Grep",
+                                                                                              "Skill"], persist=False))
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Glob,Grep,Skill")
+        self.assertEqual(cmd.count("--tools"), 1)
+        self.assertNotIn("Bash(python *)", cmd)
+        self.assertIn("--no-session-persistence", cmd)
+
+    def test_file_tools_are_approved_only_inside_the_sandbox(self):
+        # A bare Edit or Write allow rule also approves paths outside the working directories (Claude Code
+        # permissions docs, "Allow a file tool outside the working directories"); deny always beats allow, so the
+        # rest is refused with blockWritesOutsideWorkingDirectories, and nothing can prompt in -p mode.
+        sbx = Path(tempfile.mkdtemp(prefix="improve-sbx-"))
+        self.addCleanup(shutil.rmtree, sbx, True)
+        cmd = cs.command(cs.Options(allowed_tools=["Read", "Edit", "Write", "Skill"]), sandbox=sbx)
+        allowed = cmd[cmd.index("--allowedTools") + 1:cmd.index("--allowedTools") + 5]
+        real = str(sbx.resolve())
+        self.assertEqual(allowed, ["Read", f"Edit(/{real}/**)", f"Write(/{real}/**)", "Skill"])
+        self.assertTrue(allowed[1].startswith("Edit(//"))
+        settings = json.loads(cmd[cmd.index("--settings") + 1])
+        self.assertIs(settings["permissions"]["blockWritesOutsideWorkingDirectories"], True)
+        self.assertEqual(cmd[cmd.index("--permission-prompts") + 1], "none")
+
+    def test_without_a_sandbox_no_file_tool_is_approved(self):
+        cmd = cs.command(cs.Options(allowed_tools=["Read", "Edit", "Write"]))
+        self.assertNotIn("Edit", cmd)
+        self.assertNotIn("Write", cmd)
 
     def test_lean_by_default_and_real_settings_on_request(self):
         # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the
@@ -143,6 +172,58 @@ class MessageReachesTheSession(unittest.TestCase):
             step = cs.start(message, self.sandbox)
         self.assertEqual(step.text, message)
 
+
+class SandboxRemoval(unittest.TestCase):
+    """remove_sandbox deletes only a sandbox this driver made, given by the path new_sandbox returned, and nothing
+    under ~/.claude: the project folders Claude Code made there are listed for the user to delete."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="home-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.projects = self.home / ".claude" / "projects"
+        self.projects.mkdir(parents=True)
+
+    def sandbox(self):
+        sbx = cs.new_sandbox({"stats.py": "x = 1\n"}, home=self.home)
+        self.addCleanup(shutil.rmtree, sbx, True)
+        return sbx, self.projects / cs.project_name(sbx)
+
+    def test_nothing_under_the_home_folder_is_removed(self):
+        sbx, project = self.sandbox()
+        (project / "memory").mkdir(parents=True)
+        cs.remove_sandbox(sbx)
+        self.assertFalse(sbx.exists())
+        self.assertTrue((project / "memory").is_dir())
+
+    def test_the_project_folders_left_behind_are_listed(self):
+        sbx, project = self.sandbox()
+        other, _ = self.sandbox()  # Claude Code never ran here: nothing to list
+        (project / "memory").mkdir(parents=True)
+        cs.remove_sandbox(sbx)
+        self.assertEqual(cs.left_projects(home=self.home), [project])
+
+    def test_an_alias_of_a_live_sandbox_is_refused_and_the_sandbox_stays(self):
+        sbx, _ = self.sandbox()
+        alias = self.home / "alias"
+        alias.symlink_to(sbx, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            cs.remove_sandbox(alias)
+        self.assertTrue((sbx / "stats.py").exists())
+        cs.remove_sandbox(sbx)  # its record was not consumed
+        self.assertFalse(sbx.exists())
+
+    def test_an_unknown_folder_is_refused_and_kept(self):
+        stranger = Path(tempfile.mkdtemp(prefix="improve-sbx-"))
+        self.addCleanup(shutil.rmtree, stranger, True)
+        with self.assertRaises(ValueError):
+            cs.remove_sandbox(stranger)
+        self.assertTrue(stranger.is_dir())
+
+    def test_a_sandbox_is_removed_once(self):
+        sbx, _ = self.sandbox()
+        cs.remove_sandbox(sbx)
+        with self.assertRaises(ValueError):
+            cs.remove_sandbox(sbx)
 
 if __name__ == "__main__":
     unittest.main()

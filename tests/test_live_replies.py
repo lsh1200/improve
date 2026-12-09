@@ -1,4 +1,4 @@
-"""Offline tests for the multi-part behaviour cases in live_replies.py: a scripted driver stands in for
+"""Offline tests for the live reply runner: its session options, and the multi-part behaviour cases: a scripted driver stands in for
 the session, so a case that would wave through a run with the wrong parts, or no report per part, fails here
 before it costs a live session."""
 
@@ -8,6 +8,7 @@ import types
 import unittest
 from pathlib import Path
 
+import claude_session
 import live_replies as lr
 
 
@@ -133,6 +134,16 @@ class PartsCases(unittest.TestCase):
         self.assertEqual(lr.parts_report(report((1, "done"), (2, "blocked"))),
                          {1: ("done", ""), 2: ("blocked", "the flag clashes with argparse")})
         self.assertEqual(lr.parts_report("Part 1 · done, but no check block"), {})
+
+
+class ClaudeSessionsHaveNoShell(unittest.TestCase):
+    def test_a_claude_reply_session_can_edit_the_sandbox_but_has_no_shell(self):
+        opts = lr.case_options(claude_session, "claude-haiku-5-5")(plugin_dirs=["p"])
+        cmd = claude_session.command(opts)
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Edit,Write,Glob,Grep,Skill")
+        self.assertFalse(any(t.startswith(("Bash", "PowerShell")) for t in opts.allowed_tools))
+        self.assertEqual((opts.model, opts.plugin_dirs), ("claude-haiku-5-5", ["p"]))
+
 
 
 if __name__ == "__main__":

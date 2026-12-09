@@ -20,38 +20,40 @@ When the prompt asks you to write a big prompt with several deliverables, give t
 
 ## Choosing a shape
 
-For each part, check the rows top to bottom; the first row whose signal the prompt carries wins. "Sounds like" gives examples; "Not this" names a near miss that belongs to a later row.
+The table picks the shape of one part. Asks that Several parts keeps apart are separate parts, each choosing its own row, whatever a Not this cell says. For each part, check the rows top to bottom and note every row whose signal the prompt carries. "Sounds like" gives examples; "Not this" names a near miss that belongs to a later row. A shape's number on the card is from the Shape column, never the Order column.
 
 | Order | Signal | Sounds like | Not this | Shape |
 |---|---|---|---|---|
 | 1 | The agent repeated something the user already corrected | "you did X again", "I told you twice", "third time" | a result that is still not good enough (row 2) | 7 |
 | 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
-| 4 | A number someone claims | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11) | 11 |
-| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "sort it out" | a long but clear prompt (already strong) | 2 |
-| 6 | Asks why or how, no change asked | "why does…", "how does…", "don't change anything" | "why, and fix it" (the fix wins) | 3 |
+| 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is, unless checking that figure is itself the ask | 11 |
+| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask stated plainly beside the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
+| 6 | Asks why or how, no change asked | "why does…", "how does…", "don't change anything" | "why, and fix it" (two parts, see Several parts) | 3 |
 | 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |
 | 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
 | 9 | Unattended work | "while I'm away", "keep going", "don't wait for me" | | 6 |
 | 10 | Old code to clear out | "legacy", "old", "clean up", "dead code" | | 12 |
-| 11 | Ambitious change | "rewrite", "faster", "slow", "delete", "overhaul" | | 5 |
+| 11 | Ambitious change, or a complaint about how something performs | "rewrite", "faster", "delete", "overhaul" | | 5 |
 | 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
 | — | None of the above | | | 4 |
 
-Runner-up: the next row down whose signal the prompt also carries, even a row its Not this column keeps from winning, or none. When it is unclear whether the user wants a change in this run, the row that looks before changing wins and the other is the runner-up.
+One row fits: it wins. Two or more fit and the prompt puts them in order as steps: the row of the step it asks for first wins, so "map the retries first, then look at the claimed 3x" is row 7, not row 4. Otherwise the higher row wins, also when one row says how the work runs (unattended, every time) and the other says what the work is. When it is unclear whether the user wants a change in this run, looking comes before changing.
 
-Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording.
+Runner-up: the highest other row the prompt carries whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 4's figure when it is a target to hit.
+
+Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording, and its card still has shape 4's Bold.
 
 ## The shapes
 
 Each shape adds only what is listed to the skeleton in `writing.md`. "Bold adds" is what the Bold section adds to the rewrite.
 
-Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
+Skill: use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences, only the ones that change this task's work: see the keep-a-sentence test in `writing.md`), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
 
 ### 1 · Find the words
 Adds: first list 5 to 8 terms of the field, what an expert reads first and how they judge "good"; then restate the ask in those terms, same scope.
 Bold adds: what an expert would do differently.
-Skill: `pstack:reframe`, else `domain-modeling` → "List the field's key terms and how an expert judges success, then restate my ask in them without widening it."
+Skill: `grilling` with `domain-modeling`, or `pstack:reframe` → "List the field's key terms and how an expert judges success, then restate my ask in them without widening it."
 
 ### 2 · Align first
 Adds: the card's You want line is the alignment. Gaps you can't fill from the paste or the files become questions the executor asks all at once before starting.
@@ -61,7 +63,7 @@ Skill: none, improve writes the prompt (built-in).
 ### 3 · Look, don't touch
 Adds: read only, change nothing; be empirical; name every file and output checked; give the most likely cause with each claim backed by what was seen.
 Bold adds: trace every caller and the history; find every place the cause shows up.
-Skill: `pstack:how` for how something works, `pstack:why` for why it is this way, `pstack:teach` when the user wants to understand it → "Don't change anything yet; trace how this works from real files and output, and back every claim."
+Skill: `pstack:how` for how something works, `pstack:why` for why it is this way, `pstack:teach` when the user wants to understand it → the Adds above, written out (they already say read only and back every claim, so no extra line).
 
 ### 4 · Just do it
 Adds: nothing beyond the skeleton.
@@ -71,7 +73,7 @@ Skill: none, improve writes the prompt (built-in). When the work spans many file
 ### 5 · Aim high
 Adds: no minimal patch; name the target (half the code, 10× faster measured first, every past bug as a test, prove or break each assumption); compare 2 or 3 runnable approaches; after a failed attempt, try different directions or combinations, not more of the same.
 Bold adds: all the targets at once; a full redesign is allowed.
-Skill: `pstack:poteto-mode` with its Refactoring or Perf playbook, and state the target because poteto-mode defaults to the smallest change → the targets and the compare-approaches line, written out.
+Skill: `pstack:poteto-mode` with its Refactoring or Perf playbook, and state the target because poteto-mode defaults to the smallest change; `pstack:arena` to compare the approaches → the targets and the compare-approaches line, written out.
 
 ### 6 · Run while I'm away
 Adds: keep going until done; the parts as a checklist the agent updates; one change → test → log line each; revert what didn't help; work through ordinary errors; name the stops that are wanted and the routine steps that need no approval; end with a one-page plain summary.
