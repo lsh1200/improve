@@ -9,8 +9,8 @@ Write the card's words and the rewrite in the prompt's main language. Keep code 
 The rewrite is plain sentences under five labels, each label starting a line, in this order:
 
 - `Goal:` what should be true afterwards, in one sentence.
-- `Known:` the symptom, repro, links, and the real paths and names from the look-ups.
-- `Constraints:` the real limits, each with its scope and reason.
+- `Known:` what the executor can't see by opening the files: the symptom, the repro, the failing value, links, and the real paths and names it needs. Leave out what a file shows when opened (its functions, its tests, its entries).
+- `Constraints:` the limits the executor could plausibly break, each with its scope and reason, such as output someone downstream depends on. Behaviour the change doesn't touch needs no line.
 - `Done means:` checks that pass or fail on something observable. Read-only work has them too. "It compiles", "should work" and a time limit never count.
 - `Proof to show:` which real output, value or before/after to show, in a few words, without restating the checks.
 
