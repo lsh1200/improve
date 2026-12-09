@@ -115,7 +115,7 @@ def new_sandbox(files=None, parent=None):
     for rel, content in (files or {}).items():
         target = sandbox / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8", newline="\n")
+        target.write_bytes(content.encode("utf-8"))  # bytes: no newline translation on any OS
     (sandbox / ".improve-data").mkdir()
     # Commit the starting files so a run can show its diff as proof.
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
