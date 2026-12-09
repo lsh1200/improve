@@ -137,6 +137,85 @@ CASES = ["s06-bed", "s12-dead-code"]
 CASE_WORDS = {"s06-bed": "going to bed", "s12-dead-code": "dead code"}
 
 
+class RunnerLock(unittest.TestCase):
+    """runner.pid is claimed atomically with its content (pid and process start time), never read as stale while
+    empty or unreadable, and taken over only from a runner that is gone."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="lock-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.lock = self.dir / "runner.pid"
+
+    def test_a_free_folder_is_claimed_with_pid_and_start_time(self):
+        ok, why = ec.take_lock(self.dir)
+        self.assertTrue(ok, why)
+        self.assertEqual(self.lock.read_text(encoding="utf-8").split()[0], str(os.getpid()))
+        self.assertEqual(self.lock.read_text(encoding="utf-8").split(None, 1)[1].strip(), ec.process_start(os.getpid()))
+
+    def test_the_lock_never_exists_empty(self):
+        real_link = os.link
+        seen = []
+
+        def link(src, dst, *a, **k):
+            seen.append(Path(src).read_text(encoding="utf-8"))
+            return real_link(src, dst, *a, **k)
+        with mock.patch.object(ec.os, "link", side_effect=link):
+            self.assertTrue(ec.take_lock(self.dir)[0])
+        self.assertTrue(seen and seen[0].strip())
+
+    def test_an_empty_lock_is_not_stale(self):
+        # the interleaving the reviewer used: a second claimant meets the first one's lock before it has content
+        self.lock.write_text("", encoding="utf-8")
+        ok, why = ec.take_lock(self.dir)
+        self.assertFalse(ok)
+        self.assertIn(str(self.lock), why)
+        self.assertEqual(self.lock.read_text(encoding="utf-8"), "")
+
+    def test_an_unreadable_lock_is_not_stale(self):
+        self.lock.write_text("not a pid", encoding="utf-8")
+        self.assertFalse(ec.take_lock(self.dir)[0])
+        self.assertEqual(self.lock.read_text(encoding="utf-8"), "not a pid")
+
+    def test_a_live_runner_keeps_its_lock(self):
+        self.assertTrue(ec.take_lock(self.dir)[0])
+        ok, why = ec.take_lock(self.dir)
+        self.assertFalse(ok)
+        self.assertIn(str(self.lock), why)
+
+    def test_a_dead_runner_or_a_reused_pid_is_stale(self):
+        for content in ("999999 Thu Jan  1 00:00:00 1970\n", f"{os.getpid()} Thu Jan  1 00:00:00 1970\n"):
+            self.lock.write_text(content, encoding="utf-8")
+            ok, why = ec.take_lock(self.dir)
+            self.assertTrue(ok, why)
+            self.assertEqual(self.lock.read_text(encoding="utf-8").split()[0], str(os.getpid()))
+            ec.release_lock(self.dir)
+
+    def test_a_stale_lock_replaced_by_a_live_one_meanwhile_is_not_taken(self):
+        stale = "999999 Thu Jan  1 00:00:00 1970\n"
+        live = f"{os.getpid()} {ec.process_start(os.getpid())}\n"
+        self.lock.write_text(stale, encoding="utf-8")
+        real_read = ec.read_lock
+
+        swapped = []
+
+        def read_then_swap(path):
+            content = real_read(path)
+            if not swapped:  # another runner takes it over right after this claimant read it
+                swapped.append(True)
+                self.lock.unlink()
+                self.lock.write_text(live, encoding="utf-8")
+            return content
+        with mock.patch.object(ec, "read_lock", side_effect=read_then_swap):
+            ok, why = ec.take_lock(self.dir)
+        self.assertFalse(ok, why)
+        self.assertEqual(self.lock.read_text(encoding="utf-8"), live)
+
+    def test_release_removes_only_its_own_lock(self):
+        self.lock.write_text("999999 x\n", encoding="utf-8")
+        ec.release_lock(self.dir)
+        self.assertTrue(self.lock.exists())
+
+
 class CardOnly(unittest.TestCase):
     def test_a_claude_card_session_can_read_but_not_write_or_run(self):
         import claude_session
@@ -204,7 +283,7 @@ class SavedAsItGoes(unittest.TestCase):
     def test_the_runner_records_its_own_process_id_while_it_runs(self):
         seen = []
         self.run_main(FakeDriver(on_start=lambda: seen.append((self.out / "runner.pid").read_text(encoding="utf-8"))))
-        self.assertEqual(seen[0].strip(), str(os.getpid()))
+        self.assertEqual(seen[0].split()[0], str(os.getpid()))
 
     def test_a_saved_row_is_reused_only_for_the_same_revision_prompt_model_and_driver(self):
         self.run_main(FakeDriver())
@@ -221,13 +300,13 @@ class SavedAsItGoes(unittest.TestCase):
             self.assertEqual(json.loads(row.read_text(encoding="utf-8"))[field], kept)
 
     def test_a_second_runner_on_the_same_folder_is_refused(self):
-        (self.out / "runner.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")  # a live process holds it
+        (self.out / "runner.pid").write_text(f"{os.getpid()} {ec.process_start(os.getpid())}\n", encoding="utf-8")
         blocked = FakeDriver()
         self.assertEqual(self.run_main(blocked), 2)
         self.assertEqual(blocked.started, [])
 
     def test_a_lock_left_by_a_dead_runner_is_taken_over_and_removed_at_the_end(self):
-        (self.out / "runner.pid").write_text("999999\n", encoding="utf-8")
+        (self.out / "runner.pid").write_text("999999 Thu Jan  1 00:00:00 1970\n", encoding="utf-8")
         driver = FakeDriver()
         self.run_main(driver)
         self.assertEqual(len(driver.started), 2)

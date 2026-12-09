@@ -248,26 +248,82 @@ def left_behind(driver):
             + "\n".join(f"- {p.name}" for p in left))
 
 
+def process_start(pid):
+    """The process's start time as ps prints it, or "" when it is gone or ps is missing."""
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+    return " ".join(out.split())
+
+
+def read_lock(path):
+    """(pid, start time) from a lock file, or None when it is empty, unreadable or malformed."""
+    try:
+        pid, start = Path(path).read_text(encoding="utf-8").split(None, 1)
+        return int(pid), " ".join(start.split())
+    except (OSError, ValueError):
+        return None
+
+
+def _stale(owner):
+    """A lock is stale only when its process is gone or the pid now belongs to a process started at another time."""
+    pid, start = owner
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass
+    return process_start(pid) != start
+
+
 def take_lock(folder):
-    """Create runner.pid holding this process id, unless a live runner holds it: (True, "") or (False, why)."""
-    path = Path(folder) / "runner.pid"
-    for _ in range(2):
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
-        except FileExistsError:
+    """Claim runner.pid for this process: (True, "") or (False, why). The content (pid and start time) is written to
+    a private file first and hard-linked into place, so the lock never exists empty and two claimants cannot both
+    win (link fails when the name exists). An empty, unreadable or live lock refuses; a stale one is first renamed
+    aside, which only one claimant can do, and checked to still be the stale one before the claim is retried."""
+    folder = Path(folder)
+    path = folder / "runner.pid"
+    mine = f"{os.getpid()} {process_start(os.getpid())}\n"
+    fd, tmp = tempfile.mkstemp(prefix=".runner-", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(mine)
+        for _ in range(2):
             try:
-                pid = int(path.read_text(encoding="utf-8").split()[0])
-                os.kill(pid, 0)
-                return False, f"another runner (pid {pid}) is using {folder}; refusing to share it"
-            except (ValueError, IndexError, ProcessLookupError):
-                path.unlink()  # left by a runner that is gone
-                continue
-            except PermissionError:
-                return False, f"{path} is held by a process of another user; refusing"
-        with os.fdopen(fd, "w") as f:
-            f.write(f"{os.getpid()}\n")
-        return True, ""
-    return False, f"could not take {path}"
+                os.link(tmp, path)
+                return True, ""
+            except FileExistsError:
+                pass
+            owner = read_lock(path)
+            if owner is None or not _stale(owner):
+                held = f"pid {owner[0]}" if owner else "an empty or unreadable lock"
+                return False, (f"another runner holds {path} ({held}); if no runner is using this folder, "
+                               f"remove {path} by hand")
+            aside = folder / f".runner-stale-{os.getpid()}"
+            try:
+                os.rename(path, aside)
+            except FileNotFoundError:
+                continue  # someone else moved it: try the claim again
+            if read_lock(aside) != owner:  # it was replaced by a live claim meanwhile: put it back and refuse
+                try:
+                    os.link(aside, path)
+                except FileExistsError:
+                    pass
+                os.unlink(aside)
+                return False, f"another runner claimed {path} at the same moment; refusing"
+            os.unlink(aside)
+        return False, f"could not take {path}; remove it by hand if no runner is using this folder"
+    finally:
+        os.unlink(tmp)
+
+
+def release_lock(folder):
+    """Remove runner.pid if this process holds it."""
+    path = Path(folder) / "runner.pid"
+    if read_lock(path) == (os.getpid(), process_start(os.getpid())):
+        path.unlink()
 
 
 def totals(results):
@@ -333,7 +389,7 @@ def main(argv=None):
     try:
         return run_set(driver, cases, practice, opts, args, out)
     finally:
-        (out / "runner.pid").unlink()
+        release_lock(out.path)
 
 
 def run_set(driver, cases, practice, opts, args, out):
