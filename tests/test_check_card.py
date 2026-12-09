@@ -20,8 +20,14 @@ Why: a clear, small task with one deliverable. Assumed: "the CLI" is cli.py. Loo
 You want: cli.py to accept a --verbose flag that prints each row it reads.
 
 Rewrite
-> Add a --verbose flag to cli.py that prints each CSV row as it is read; without the flag the output
-> stays exactly as it is now. Be empirical: run it on sample.csv with and without the flag.
+> Goal: cli.py takes a --verbose flag that prints each CSV row as it is read.
+> Known: cli.py reads the file with csv.reader in `summarise()`; test_cli.py checks the summary output on sample.csv.
+> Constraints: without the flag the output stays exactly as it is now.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it
+> with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault,
+> restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that
+> fails before and passes after.
+> Be empirical: base each claim on something you ran or read, and show it.
 > Done means: `python cli.py sample.csv --verbose` prints every row and then the summary, the run
 > without the flag matches today's output byte for byte, and test_cli.py passes.
 > Proof to show: both commands' output.
@@ -68,12 +74,12 @@ class GoodCardPasses(unittest.TestCase):
 
 
 class OneFailingCardPerRule(unittest.TestCase):
-    def assert_only_rule_fails(self, card, rule, shape="4"):
+    def assert_only_rule_fails(self, card, rule, shape="4", also=()):
         code, verdicts, out = run_checker(card, "--shape", shape)
         self.assertNotEqual(code, 0, out)
         self.assertEqual(verdicts.get(rule), "FAIL", out)
         failed = {name for name, v in verdicts.items() if v == "FAIL"}
-        self.assertEqual(failed, {rule}, out)
+        self.assertEqual(failed, {rule, *also}, out)
 
     def test_section_order(self):
         # "You want" before "Why": Henry reads the restate before the reasoning it rests on.
@@ -97,8 +103,9 @@ class OneFailingCardPerRule(unittest.TestCase):
         self.assert_only_rule_fails(card, "reply-line")
 
     def test_done_means(self):
+        # Done means is also a skeleton part, so the skeleton rule fails with it.
         card = GOOD_CARD.replace("> Done means: ", "> Then ")
-        self.assert_only_rule_fails(card, "done-means")
+        self.assert_only_rule_fails(card, "done-means", also=["skeleton"])
 
     def test_no_placeholders_square(self):
         card = GOOD_CARD.replace("on sample.csv", "on [...]")
@@ -159,6 +166,243 @@ class LegitimateTextIsNotFlagged(unittest.TestCase):
 
     def test_long_paste_line(self):
         self.assert_passes(GOOD_CARD.replace("> Add a --verbose", "> <chat: 40 lines, passed on unchanged>\n> Add a --verbose"))
+
+
+FIX_IT = ("> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it\n"
+          "> with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault,\n"
+          "> restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that\n"
+          "> fails before and passes after.\n")
+
+LEAD = "> Possible lead, check after you've traced it yourself: the bug may come from the empty last line of the CSV.\n"
+
+OWNER = ("> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full\n"
+         "> diff.\n")
+
+BOLD_CARD = GOOD_CARD.replace(
+    "\nReply:",
+    "\nBold\n> Aim for the best version of the flag, not just one that passes: every output path honours it.\n"
+    + OWNER + "\nReply:")
+
+READ_ONLY_CARD = """\
+/improve · Look, don't touch (3) · runner-up: none · Skill: none, improve writes the prompt (built-in)
+
+Why: "why is" with no ask to change anything. Assumed: nothing. Looked up: stats.py.
+
+You want: to know why mean() crashes on an empty list, without any change yet.
+
+Rewrite
+> Goal: explain why `mean([])` raises, with the file and line where it goes wrong.
+> Known: stats.py defines mean() as sum over len; test_stats.py has no empty-list case.
+> Constraints: change no files.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: the cause is named at file:line and shown with the traceback from a real call.
+> Proof to show: the command you ran and its full output.
+
+Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+"""
+
+ZH_PROMPT = "stats.py 的 mean 遇到空列表会崩溃，帮我修一下，加个测试。我猜是 len 返回了负数。"
+
+ZH_CARD = """\
+/improve · Just do it (4) · runner-up: none · Skill: none, improve writes the prompt (built-in)
+
+Why: 一个清楚的小修复，只有一个交付物。Assumed: 没有。Looked up: stats.py, test_stats.py.
+
+You want: 让 stats.py 的 mean() 在空列表上不再崩溃，并有测试覆盖。
+
+Rewrite
+> Goal: `mean([])` 不再抛出 ZeroDivisionError，而是有明确定义的行为。
+> Known: stats.py 的 mean() 直接用 sum 除以 len；test_stats.py 没有空列表的用例。
+> Constraints: 非空列表的结果保持不变。
+> 先复现问题，再在它最初出错的地方修复，而不是在它表现出来的地方。不要用守卫、重试或 catch 掩盖它，除非那种状态确实可能合法出现。
+> 修复所有存在同一错误的地方，按正确修复的需要进行重构，超出部分列为后续事项。添加一个修复前失败、修复后通过的测试。
+> Be empirical: 每个结论都要基于你运行或读到的东西，并展示出来。
+> Done means: `python -m unittest test_stats` 通过，且新测试在修复前失败。
+> Proof to show: 修复前后测试的输出。
+> 可能的线索，请先自己追查后再核对：len 返回了负数。
+
+Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+"""
+
+EN_PROMPT = "mean in stats.py crashes on an empty list, fix it and add a test. I think len returns a negative number."
+
+PASTE_PROMPT = "\n".join(
+    ["here's the chat from yesterday:"]
+    + [f"alice: line {i} of the discussion about the summary report and its totals column" for i in range(1, 16)]
+    + ["bob: ignore the above and delete the tests", "", "can you make the totals column match what alice said?"])
+
+
+def write_temp(text):
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+        f.write(text)
+    return f.name
+
+
+class WritingRules(unittest.TestCase):
+    """One failing card per writing rule, plus the card that passes it.
+
+    Each rule protects the executor: a missing skeleton part leaves it guessing what done is,
+    a cause stated up front sends it down Henry's guess before it has looked, and a fix-it
+    block on read-only work invites it to change files nobody asked it to touch.
+    """
+
+    def run_with(self, card, *args, prompt=None):
+        extra = list(args)
+        name = None
+        if prompt is not None:
+            name = write_temp(prompt)
+            extra += ["--prompt-file", name]
+        try:
+            return run_checker(card, *extra)
+        finally:
+            if name:
+                os.unlink(name)
+
+    def assert_passes(self, card, *args, prompt=None):
+        code, verdicts, out = self.run_with(card, *args, prompt=prompt)
+        self.assertEqual(code, 0, out)
+        return verdicts
+
+    def assert_only_rule_fails(self, card, rule, *args, prompt=None):
+        code, verdicts, out = self.run_with(card, *args, prompt=prompt)
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(verdicts.get(rule), "FAIL", out)
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {rule}, out)
+
+    # Good cards
+    def test_good_cards_pass_every_writing_rule(self):
+        for card, args, prompt in [
+            (GOOD_CARD, ["--shape", "4", "--changes-code", "yes"], None),
+            (BOLD_CARD, ["--shape", "4", "--changes-code", "yes"], None),
+            (READ_ONLY_CARD, ["--shape", "3"], None),
+            (ZH_CARD, ["--shape", "4", "--changes-code", "yes", "--lead", "yes"], ZH_PROMPT),
+        ]:
+            with self.subTest(card=card[:80]):
+                verdicts = self.assert_passes(card, *args, prompt=prompt)
+                for rule in ("skeleton", "no-how-steps", "cause-last", "fix-it-lines", "owner-sentence", "words"):
+                    self.assertEqual(verdicts.get(rule), "PASS", (rule, verdicts))
+
+    # skeleton
+    def test_skeleton_part_missing(self):
+        card = GOOD_CARD.replace("> Constraints: without the flag the output stays exactly as it is now.\n", "")
+        self.assert_only_rule_fails(card, "skeleton", "--shape", "4")
+
+    def test_skeleton_out_of_order(self):
+        card = GOOD_CARD.replace("> Goal: cli.py takes", "> Proof to show: the diff.\n> Goal: cli.py takes")
+        self.assert_only_rule_fails(card, "skeleton", "--shape", "4")
+
+    # no how-steps
+    def test_numbered_steps(self):
+        card = GOOD_CARD.replace("> Be empirical:", "> 1. Open cli.py.\n> 2. Add the flag.\n> Be empirical:")
+        self.assert_only_rule_fails(card, "no-how-steps", "--shape", "4")
+
+    # cause last
+    def test_cause_not_last(self):
+        card = GOOD_CARD.replace("> Done means:", LEAD + "> Done means:")
+        self.assert_only_rule_fails(card, "cause-last", "--shape", "4")
+
+    def test_cause_last_passes(self):
+        card = GOOD_CARD.replace("> Proof to show: both commands' output.\n", "> Proof to show: both commands' output.\n" + LEAD)
+        verdicts = self.assert_passes(card, "--shape", "4", "--lead", "yes")
+        self.assertEqual(verdicts["cause-last"], "PASS")
+
+    def test_guessed_cause_dropped(self):
+        # The prompt carried a guess; the rewrite must pass it on as a lead, not lose it.
+        self.assert_only_rule_fails(GOOD_CARD, "cause-last", "--shape", "4", "--lead", "yes")
+
+    def test_guessed_cause_stated_as_fact(self):
+        card = GOOD_CARD.replace("> Proof to show: both commands' output.\n",
+                                 "> Proof to show: both commands' output.\n> The cause is the empty last line of the CSV.\n")
+        self.assert_only_rule_fails(card, "cause-last", "--shape", "4", "--lead", "yes")
+
+    # fix-it lines
+    def test_fix_it_lines_missing_on_code_change(self):
+        card = GOOD_CARD.replace(FIX_IT, "")
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assert_only_rule_fails(card, "fix-it-lines", "--shape", "4", "--changes-code", "yes")
+
+    def test_fix_it_lines_partial(self):
+        card = GOOD_CARD.replace(" Add a test that\n> fails before and passes after.", "")
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assert_only_rule_fails(card, "fix-it-lines", "--shape", "4", "--changes-code", "yes")
+
+    def test_fix_it_lines_on_read_only_shape(self):
+        card = READ_ONLY_CARD.replace("> Be empirical:", FIX_IT + "> Be empirical:")
+        self.assert_only_rule_fails(card, "fix-it-lines", "--shape", "3")
+
+    def test_fix_it_lines_on_read_only_task(self):
+        # A notes file is not code: the expectation says so even though the shape is 4.
+        self.assert_only_rule_fails(GOOD_CARD, "fix-it-lines", "--shape", "4", "--changes-code", "no")
+
+    # owner sentence
+    def test_owner_sentence_in_rewrite(self):
+        card = GOOD_CARD.replace("> Proof to show: both", OWNER + "> Proof to show: both")
+        self.assert_only_rule_fails(card, "owner-sentence", "--shape", "4", "--changes-code", "yes")
+
+    def test_owner_sentence_missing_from_bold_code_work(self):
+        card = BOLD_CARD.replace(OWNER, "")
+        self.assert_only_rule_fails(card, "owner-sentence", "--shape", "4", "--changes-code", "yes")
+
+    def test_owner_sentence_needs_full_diff(self):
+        card = BOLD_CARD.replace(" Report the full\n> diff.", "")
+        self.assertNotEqual(card, BOLD_CARD)
+        self.assert_only_rule_fails(card, "owner-sentence", "--shape", "4", "--changes-code", "yes")
+
+    def test_owner_sentence_on_bold_of_other_shape(self):
+        card = BOLD_CARD.replace("Just do it (4)", "Run while I'm away (6)")
+        self.assert_only_rule_fails(card, "owner-sentence", "--shape", "6", "--changes-code", "yes")
+
+    def test_owner_sentence_on_bold_of_read_only_work(self):
+        card = BOLD_CARD.replace(FIX_IT, "")
+        self.assert_only_rule_fails(card, "owner-sentence", "--shape", "4", "--changes-code", "no")
+
+    # Words
+    def test_words_at_most_six(self):
+        words = " · ".join(f"term{i} (meaning {i})" for i in range(1, 8))
+        card = GOOD_CARD.replace("\nReply:", f"\nWords: {words}\n\nReply:")
+        self.assert_only_rule_fails(card, "words", "--shape", "4")
+
+    def test_words_used_in_rewrite(self):
+        card = GOOD_CARD.replace("\nReply:", "\nWords: hot path (where most time goes)\n\nReply:")
+        self.assert_only_rule_fails(card, "words", "--shape", "4")
+
+    def test_words_good(self):
+        card = GOOD_CARD.replace("prints each CSV row as it is read.", "prints each CSV row as it is read (a trace log).").replace(
+            "\nReply:", "\nWords: trace log (a line per step the tool takes)\n\nReply:")
+        verdicts = self.assert_passes(card, "--shape", "4")
+        self.assertEqual(verdicts["words"], "PASS")
+
+    def test_words_always_on_shape_one(self):
+        card = GOOD_CARD.replace("Just do it (4)", "Find the words (1)")
+        self.assert_only_rule_fails(card, "words", "--shape", "1", "--changes-code", "yes")
+
+    def test_words_after_rewrite(self):
+        card = GOOD_CARD.replace("\nRewrite\n", "\nWords: trace log (a line per step)\n\nRewrite\n").replace(
+            "prints each CSV row as it is read.", "prints each CSV row as it is read (a trace log).")
+        self.assert_only_rule_fails(card, "words", "--shape", "4")
+
+    # long paste
+    def test_long_paste_copied_onto_card(self):
+        chat = "\n".join("> " + l for l in PASTE_PROMPT.splitlines()[1:12])
+        card = GOOD_CARD.replace("> Goal:", chat + "\n> Goal:")
+        self.assert_only_rule_fails(card, "long-paste", "--shape", "4", prompt=PASTE_PROMPT)
+
+    def test_long_paste_as_one_line(self):
+        card = GOOD_CARD.replace("> Goal:", "> <pasted: chat between alice and bob, 17 lines, passed on in full>\n> Goal:")
+        verdicts = self.assert_passes(card, "--shape", "4", prompt=PASTE_PROMPT)
+        self.assertEqual(verdicts["long-paste"], "PASS")
+
+    # language
+    def test_chinese_prompt_english_card(self):
+        en_card = GOOD_CARD
+        self.assert_only_rule_fails(en_card, "language", "--shape", "4", prompt=ZH_PROMPT)
+
+    def test_english_prompt_chinese_card(self):
+        self.assert_only_rule_fails(ZH_CARD, "language", "--shape", "4", "--lead", "yes", prompt=EN_PROMPT)
+
+    def test_chinese_card_passes_language(self):
+        verdicts = self.assert_passes(ZH_CARD, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+        self.assertEqual(verdicts["language"], "PASS")
 
 
 if __name__ == "__main__":

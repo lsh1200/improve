@@ -1,0 +1,1 @@
+Add a --top N option to summary.py that prints only the N categories with the highest totals, highest first. `python summary.py sample.csv --top 2` must print exactly 2 lines, and test_summary.py needs a test for it that fails before the change.

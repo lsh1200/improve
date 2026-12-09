@@ -1,0 +1,2 @@
+- Keep-a-sentence: list every sentence in the Rewrite and Bold that the executor would follow anyway, so removing it would not change what it does. The fixed lines in references/writing.md (the five labels, "Be empirical", the explain-the-number line, the four fix-it sentences, the possible-lead line, the owner sentence) are required wording and are not listed.
+- The Words line names the field's terms for what the prompt describes in everyday words, with plain meanings.

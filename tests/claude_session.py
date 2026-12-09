@@ -161,7 +161,9 @@ def _run(message, sandbox, options, resume=None):
     sandbox = Path(sandbox)
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
-    cmd = [_claude(), "-p", message,
+    # The message goes on stdin, never in argv: on Windows `claude` is a .cmd shim, and cmd.exe
+    # cuts an argument at its first newline, so a pasted prompt would arrive as its first line.
+    cmd = [_claude(), "-p",
            "--output-format", "stream-json", "--verbose",
            "--setting-sources", "project,local",
            "--model", options.model, "--effort", options.effort,
@@ -172,7 +174,7 @@ def _run(message, sandbox, options, resume=None):
         cmd += ["--resume", resume]
     env = dict(os.environ, IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
     began = time.monotonic()
-    proc = subprocess.run(cmd, cwd=sandbox, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+    proc = subprocess.run(cmd, cwd=sandbox, env=env, input=message, capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=options.timeout_s)
     wall = time.monotonic() - began
     try:
