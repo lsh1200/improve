@@ -1,10 +1,12 @@
 """The card-set runner: every labelled card case N times, checked and judged (costs money).
 
-Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--agent claude|codex] [-j 6] [--out DIR]
+Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--agent opencode|claude|codex]
+       [--model M] [-j 6] [--out DIR]
 
 CASES_DIR (default evals/cards) holds one folder per case (C:/tmp/improve-v1/notes/eval-case-format.md).
 For each case and run: a fresh sandbox with the practice project and this repo's skill, the case's
-`/improve ...` message through the driver, the card through tests/check_card.py with the case's
+`/improve ...` message through the driver (OpenCode on a free model by default; a rate-limited session is
+retried with backoff), the card through tests/check_card.py with the case's
 expect.json, and the judge items (graders/*.md of type llm) put to Opus in one tool-free call per card.
 
 Prints an accuracy table (case x run: expected shape against the card's, the checker's failed rules,
@@ -12,7 +14,6 @@ the judge items) with totals, the cost and the time, and writes it to --out. Exi
 """
 
 import argparse
-import importlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import check_card
+import drivers
 import eval_cases
 
 REPO = Path(__file__).resolve().parent.parent
@@ -76,9 +78,9 @@ Answer with one line per item, in this order and nothing else: `<item name>: PAS
 `<item name>: FAIL - <why, one sentence>`."""
 
 
-def judge_command():
+def judge_command(system=JUDGE_SYSTEM):
     """A tool-free call with its own short system prompt: no Claude Code base context, tools, MCP or skills."""
-    return [shutil.which("claude") or "claude", "-p", "--model", JUDGE_MODEL, "--system-prompt", JUDGE_SYSTEM,
+    return [shutil.which("claude") or "claude", "-p", "--model", JUDGE_MODEL, "--system-prompt", system,
             "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
             "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "0.5"]
 
@@ -117,10 +119,10 @@ class CardResult:
         return not self.error and not self.failed_rules and all(self.judge.values())
 
 
-def run_one(driver, case, run, practice):
+def run_one(driver, case, run, practice, options=None):
     sandbox = driver.new_sandbox(practice)
     try:
-        step = driver.start(case.message, sandbox)
+        step = drivers.with_backoff(driver, driver.start, case.message, sandbox, options or driver.Options())
     except Exception as e:  # a crashed session is a failed card; keep the others
         driver.remove_sandbox(sandbox)
         return CardResult(case.name, run, case.expect["shape"], None, ["session"], {}, 0.0, 0, 0.0, "", repr(e))
@@ -164,13 +166,14 @@ def main(argv=None):
     parser.add_argument("cases_dir", nargs="?", default=str(REPO / "evals" / "cards"))
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--only", nargs="*", help="case folder names")
-    parser.add_argument("--agent", choices=["claude", "codex"], default="claude")
+    parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
+    parser.add_argument("--model", help="the driver's model (default: the driver's own default)")
     parser.add_argument("-j", "--concurrency", type=int, default=6)
     parser.add_argument("--out", help="report folder (default: evals/results/cards-<time>)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
 
-    driver = importlib.import_module("claude_session" if args.agent == "claude" else "codex_session")
+    driver = drivers.load(args.agent)
     folders = sorted(p for p in Path(args.cases_dir).iterdir() if p.is_dir() and (p / "prompt.md").exists())
     if args.only:
         folders = [p for p in folders if p.name in args.only]
@@ -180,13 +183,13 @@ def main(argv=None):
         return 2
     cases = [eval_cases.load_card(p) for p in folders]
     practice = eval_cases.practice_files()
-    opts = driver.Options()
-    print(f"{args.agent} · model {opts.model} · effort {opts.effort} · judge {JUDGE_MODEL} (one call per card) · "
+    opts = driver.Options(model=args.model) if args.model else driver.Options()
+    print(f"{args.agent} · model {opts.model} · effort {opts.effort or 'default'} · judge {JUDGE_MODEL} (one call per card) · "
           f"{len(cases)} cases x {args.runs} runs", flush=True)
     began = time.monotonic()
     jobs = [(c, run) for c in cases for run in range(1, args.runs + 1)]
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-        results = list(pool.map(lambda job: run_one(driver, job[0], job[1], practice), jobs))
+        results = list(pool.map(lambda job: run_one(driver, job[0], job[1], practice, opts), jobs))
     wall = time.monotonic() - began
 
     out_dir = Path(args.out or REPO / "evals" / "results" / time.strftime("cards-%Y%m%d-%H%M%S")).resolve()

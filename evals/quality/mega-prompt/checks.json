@@ -1,0 +1,14 @@
+{
+  "region-option": [
+    "region_filter_ok"
+  ],
+  "totals-fixed": [
+    "bug_fixed"
+  ],
+  "csv-export": [
+    "csv_export_ok"
+  ],
+  "all-four-shown": [
+    "tests_ok"
+  ]
+}

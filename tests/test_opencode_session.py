@@ -1,0 +1,224 @@
+"""Offline tests for the OpenCode driver: no model is called.
+
+The behaviour cases written for Claude Code must run unchanged on OpenCode, the free model must never see
+Henry's installed skills or instruction files, and a rate-limited call must be told apart from a real failure
+so runners back off instead of scoring it.
+"""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import claude_session
+import drivers
+import opencode_session as oc
+
+SESSION = "ses_abc"
+
+
+def ev(kind, part, **extra):
+    return json.dumps({"type": kind, "sessionID": SESSION, "part": part, **extra})
+
+
+EVENTS = [
+    ev("step_start", {"type": "step-start"}),
+    ev("tool_use", {"type": "tool", "tool": "read", "state": {"status": "completed",
+       "input": {"path": "C:\\sbx\\project\\.claude\\skills\\improve\\SKILL.md"}, "output": "---\nname: improve"}}),
+    ev("step_finish", {"type": "step-finish", "reason": "tool-calls", "cost": 0,
+       "tokens": {"input": 100, "output": 10, "reasoning": 5, "cache": {"read": 1000, "write": 0}}}),
+    ev("text", {"type": "text", "text": "Reading the skill."}),
+    ev("tool_use", {"type": "tool", "tool": "shell", "state": {"status": "completed",
+       "input": {"command": "python -m unittest"}, "output": "OK"}}),
+    ev("text", {"type": "text", "text": "/improve · Just do it (4)"}),
+    ev("step_finish", {"type": "step-finish", "reason": "stop", "cost": 0,
+       "tokens": {"input": 50, "output": 20, "reasoning": 0, "cache": {"read": 2000, "write": 7}}}),
+]
+
+
+class ParseEvents(unittest.TestCase):
+    def test_text_session_tool_calls_and_summed_tokens(self):
+        p = oc.parse_events(EVENTS)
+        self.assertEqual(p["text"], "/improve · Just do it (4)")
+        self.assertEqual(p["all_text"], "Reading the skill.\n\n/improve · Just do it (4)")
+        self.assertEqual(p["session_id"], SESSION)
+        self.assertEqual([c["name"] for c in p["tool_calls"]], ["read", "shell"])
+        self.assertEqual(p["tool_calls"][1]["input"], {"command": "python -m unittest"})
+        self.assertEqual(p["usage"]["input_tokens"], 150)
+        self.assertEqual(p["usage"]["cache_read_input_tokens"], 3000)
+        self.assertEqual(p["usage"]["cache_creation_input_tokens"], 7)
+        self.assertEqual(p["num_turns"], 2)
+        self.assertFalse(p["is_error"])
+
+    def test_turn_that_never_stopped_is_an_error(self):
+        # A session cut off after a tool call has no final answer; it must not pass as a finished card.
+        self.assertTrue(oc.parse_events(EVENTS[:3])["is_error"])
+
+    def test_error_event_is_kept_and_rate_limits_are_recognised(self):
+        err = json.dumps({"type": "error", "sessionID": SESSION,
+                          "error": {"name": "APIError", "data": {"message": "Rate limit exceeded: free usage, retry later"}}})
+        p = oc.parse_events(EVENTS[:1] + [err])
+        self.assertTrue(p["is_error"])
+        self.assertTrue(oc.is_rate_limited(p["errors"]))
+        self.assertFalse(oc.is_rate_limited(["File not found: stats.py"]))
+
+    def test_no_session_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            oc.parse_events(["not json", ""])
+
+
+class SkillLoaded(unittest.TestCase):
+    def test_read_of_the_sandbox_skill_or_the_skill_tool_counts(self):
+        self.assertTrue(oc.loaded_improve(oc.parse_events(EVENTS)["tool_calls"]))
+        self.assertTrue(oc.loaded_improve([{"name": "skill", "input": {"name": "improve"}}]))
+
+    def test_other_skills_and_files_do_not(self):
+        self.assertFalse(oc.loaded_improve([{"name": "skill", "input": {"name": "improve-writing"}},
+                                            {"name": "read", "input": {"path": "stats.py"}}]))
+
+
+class Command(unittest.TestCase):
+    def test_private_server_json_auto_and_message_last(self):
+        cmd = oc.command("/improve a\nb", oc.Options(model="opencode/x-free"))
+        self.assertEqual(cmd[:3], ["run", "--standalone", "--format"])
+        self.assertIn("--auto", cmd)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "opencode/x-free")
+        self.assertEqual(cmd[-1], "/improve a\nb")  # whole, newlines and all (opencode.exe, not the .cmd shim)
+
+    def test_reply_continues_the_same_session(self):
+        cmd = oc.command("1", oc.Options(), session=SESSION)
+        self.assertEqual(cmd[cmd.index("--session") + 1], SESSION)
+
+    def test_environment_keeps_opencode_away_from_henrys_files(self):
+        sbx = Path(tempfile.gettempdir()) / "x" / "project"
+        env = oc.environment(sbx)
+        home = str(oc.home_for(sbx))
+        for key in ("OPENCODE_TEST_HOME", "HOME", "USERPROFILE"):
+            self.assertEqual(env[key], home)
+        self.assertTrue(env["XDG_CONFIG_HOME"].startswith(home))
+        perms = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]
+        self.assertEqual(perms["external_directory"], "deny")
+        # external_directory does not cover the shell: commands naming the profile are denied by pattern.
+        fwd = str(Path.home()).replace("\\", "/")
+        self.assertEqual(perms["shell"][f"*{fwd}*"], "deny")
+        self.assertEqual(perms["shell"]["*"], "allow")
+        self.assertNotIn("OPENCODE_SERVER_PASSWORD", env)
+
+
+class Sandbox(unittest.TestCase):
+    def test_skill_installed_and_no_foreign_context_above(self):
+        root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))
+        try:
+            if oc.foreign_context(root / "p"):
+                self.skipTest(f"{root} has skills above it; set IMPROVE_SANDBOX_ROOT")
+            sbx = oc.new_sandbox({"stats.py": "x = 1\n"}, parent=root)
+            self.assertEqual(claude_session.skill_digest(sbx / oc.SKILL_SUBDIR), claude_session.skill_digest(oc.REPO))
+            self.assertEqual(oc.foreign_context(sbx), [])
+            self.assertFalse(any(oc.home_for(sbx).iterdir()))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_refuses_a_root_with_skills_above_it(self):
+        # OpenCode walks up from the project: a sandbox under a folder holding .claude/skills would load those.
+        root = Path(tempfile.mkdtemp(prefix="oc-test-"))
+        try:
+            (root / ".claude" / "skills" / "improve").mkdir(parents=True)
+            with self.assertRaises(RuntimeError):
+                oc.new_sandbox({}, parent=root / "inner")
+            self.assertFalse(list((root / "inner").glob("improve-oc-*")))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class SlashExpansion(unittest.TestCase):
+    # Claude Code turns `/improve ...` into the skill's text plus the arguments before the model sees it. OpenCode
+    # does not, and free models often never open the skill, so a card test would measure skill discovery instead
+    # of the skill. The driver expands it the way Claude Code does.
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))
+        self.sbx = self.root / "project"
+        (self.sbx / oc.SKILL_SUBDIR).mkdir(parents=True)
+        (self.sbx / oc.SKILL_SUBDIR / "SKILL.md").write_bytes(b"---\r\nname: improve\r\n---\r\nRewrite the prompt.\r\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_slash_message_becomes_skill_body_then_arguments(self):
+        sent, expanded = oc.expand_skill("/improve fix this:\n\nline 2", self.sbx)
+        self.assertTrue(expanded)
+        self.assertNotIn("name: improve", sent)
+        self.assertIn("Rewrite the prompt.", sent)
+        self.assertTrue(sent.endswith("ARGUMENTS: fix this:\n\nline 2"))
+
+    def test_replies_and_other_text_go_as_they_are(self):
+        self.assertEqual(oc.expand_skill("1", self.sbx), ("1", False))
+        self.assertEqual(oc.expand_skill("/improvement ideas", self.sbx), ("/improvement ideas", False))
+
+
+class CaseScaffold(unittest.TestCase):
+    # still-slow's history must show only the user's first try, so the driver's skill copy must stay out of git.
+    def test_scaffold_history_is_kept_and_the_skill_stays_out_of_git(self):
+        root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))
+        try:
+            if oc.foreign_context(root / "p"):
+                self.skipTest(f"{root} has skills above it; set IMPROVE_SANDBOX_ROOT")
+            sbx = oc.new_sandbox(parent=root, scaffold=oc.REPO / "evals" / "quality" / "still-slow" / "raw" / "scaffold.sh")
+            git = lambda *a: subprocess.run(["git", *a], cwd=sbx, capture_output=True, text=True).stdout
+            self.assertEqual(git("status", "--short").strip(), "")
+            self.assertEqual(len(git("log", "--oneline").splitlines()), 2)
+            self.assertTrue((sbx / oc.SKILL_SUBDIR / "SKILL.md").exists())
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_folders_a_case_planted_beside_the_project_can_be_opened(self):
+        perms = oc.permissions([Path("C:/sbx/improve-oc-1/qs-skills")])["permission"]["external_directory"]
+        self.assertEqual(perms["*"], "deny")
+        self.assertEqual(perms["C:/sbx/improve-oc-1/qs-skills/*"], "allow")
+
+
+class SameInterfaceAsClaude(unittest.TestCase):
+    def test_step_has_every_field_a_behaviour_case_reads(self):
+        claude_fields = set(claude_session.Step.__dataclass_fields__) - {"duration_api_ms", "permission_denials", "skills"}
+        self.assertLessEqual(claude_fields, set(oc.Step.__dataclass_fields__))
+        for name in ("new_sandbox", "start", "reply", "remove_sandbox", "Options"):
+            self.assertTrue(callable(getattr(oc, name)), name)
+
+
+class Backoff(unittest.TestCase):
+    def test_rate_limited_calls_are_retried_with_growing_waits(self):
+        calls, waits = [], []
+
+        def flaky():
+            calls.append(1)
+            if len(calls) < 3:
+                raise oc.RateLimited("429")
+            return "card"
+        self.assertEqual(drivers.with_backoff(oc, flaky, sleep=waits.append), "card")
+        self.assertEqual(waits, [30, 60])
+
+    def test_other_failures_are_not_retried(self):
+        calls = []
+
+        def broken():
+            calls.append(1)
+            raise RuntimeError("no session")
+        with self.assertRaises(RuntimeError):
+            drivers.with_backoff(oc, broken, sleep=lambda s: None)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_rate_limit_holds_every_caller_sharing_the_gate(self):
+        now = [0.0]
+        gate = drivers.Gate(clock=lambda: now[0])
+        gate.pause(30)
+        slept = []
+        gate.wait(slept.append)  # another thread about to start a session waits out the same pause
+        self.assertEqual(slept, [30])
+
+    def test_opencode_is_the_default(self):
+        self.assertIs(drivers.load(), oc)
+
+
+if __name__ == "__main__":
+    unittest.main()

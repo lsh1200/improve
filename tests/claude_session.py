@@ -54,6 +54,7 @@ class Options:
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     lean: bool = True       # False: the full configuration, for numbers that must describe real use
     plugin_dirs: list = field(default_factory=list)   # e.g. pstack's folder; user plugins are off otherwise
+    transcript: object = None  # a file path: each turn's raw stream-json output is written there
 
 
 @dataclass
@@ -196,6 +197,8 @@ def _run(message, sandbox, options, resume=None):
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
+    if options.transcript:
+        Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
     try:
         parsed = parse_stream(proc.stdout.splitlines())
     except (RuntimeError, json.JSONDecodeError) as e:

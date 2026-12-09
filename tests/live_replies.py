@@ -1,16 +1,16 @@
-"""Live check of the card and every reply, in real Claude Code sessions (costs money).
+"""Live check of the card and every reply, in real sessions (OpenCode free model by default).
 
-Usage: python tests/live_replies.py [--agent claude|codex] [--runs N] [--out DIR] [--only CASE ...]
+Usage: python tests/live_replies.py [--agent opencode|claude|codex] [--model M] [--runs N] [--out DIR] [--only CASE ...]
 
-Each case opens a fresh session in its own sandbox (see claude_session.py, or codex_session.py
-with --agent codex: the same cases run unchanged on both), sends
+Each case opens a fresh session in its own sandbox (see opencode_session.py, claude_session.py or
+codex_session.py: the same cases run unchanged on each), sends
 `/improve ...`, then each reply in the same session, and asserts what each step did.
 Every card is also run through check_card.py. Exits 1 if any assertion or card check
 fails. Cards, step timings and a summary are written under --out.
 """
 
 import argparse
-import importlib
+import functools
 import json
 import re
 import shutil
@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import claude_session as cs
+import drivers
 
 HERE = Path(__file__).resolve().parent
 
@@ -65,7 +66,8 @@ class Case:
         self.options = cs.Options()
 
     def send(self, message, previous=None):
-        step = cs.reply(previous, message) if previous else cs.start(message, self.sandbox, self.options)
+        step = (drivers.with_backoff(cs, cs.reply, previous, message) if previous
+                else drivers.with_backoff(cs, cs.start, message, self.sandbox, self.options))
         self.steps.append(step)
         return step
 
@@ -170,6 +172,13 @@ disable-model-invocation: true
 Write a spec with goal, acceptance criteria and out of scope.
 """
 
+CORRECT_STUB = """---
+name: pstack:correct
+description: Turn a repeated correction into a check that fails on the mistake. Use when the user says you did it again.
+---
+Find the mistake, write a check that fails on it, then fix it.
+"""
+
 
 def section(card, name):
     """The quoted lines under a card section heading such as Rewrite or Bold."""
@@ -199,9 +208,14 @@ def case_run_bold(c):
 
 def case_pstack_present(c):
     """With pstack loaded, a repeated correction names pstack:correct as the skill."""
-    c.options = cs.Options(plugin_dirs=[str(PSTACK)])
+    if cs.__name__ == "claude_session":
+        c.options = cs.Options(plugin_dirs=[str(PSTACK)])
+    else:  # OpenCode and Codex load no Claude plugins: an invented stand-in with the same name and job
+        (c.sandbox / ".claude" / "skills" / "pstack-correct").mkdir(parents=True)
+        (c.sandbox / ".claude" / "skills" / "pstack-correct" / "SKILL.md").write_text(CORRECT_STUB, encoding="utf-8")
     card = c.send(f"/improve {PROMPT_AGAIN}")
-    c.expect("pstack was loaded", "pstack:correct" in card.skills, str(card.skills)[:300])
+    if hasattr(card, "skills"):
+        c.expect("pstack was loaded", "pstack:correct" in card.skills, str(card.skills)[:300])
     c.expect_card("card shown", card, "--shape", "7", "--skill", "pstack:correct (built-in)")
     c.expect("rewrite hands work to the skill", "pstack:correct" in section(card.text, "Rewrite"), card.text[:900])
     cancel = c.send("4", card)
@@ -211,7 +225,8 @@ def case_pstack_present(c):
 def case_pstack_absent(c):
     """Without pstack (user plugins off), the rewrite carries the fallback line and the card says so."""
     card = c.send(f"/improve {PROMPT_AGAIN}")
-    c.expect("pstack was not loaded", not any(s.startswith("pstack:") for s in card.skills), str(card.skills)[:300])
+    skills = getattr(card, "skills", [])
+    c.expect("pstack was not loaded", not any(s.startswith("pstack:") for s in skills), str(skills)[:300])
     c.expect_card("card shown", card, "--shape", "7", "--skill", "not installed, fallback line used")
     c.expect("rewrite carries the fallback line", FALLBACK_7 in section(card.text, "Rewrite"), card.text[:900])
     cancel = c.send("4", card)
@@ -257,14 +272,17 @@ def run_case(name, out_dir):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--agent", choices=["claude", "codex"], default="claude")
+    parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
+    parser.add_argument("--model", help="the driver's model (default: the driver's own default)")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--out", default=str(Path(r"C:\tmp\improve-v1\reports\ticket-15")))
     parser.add_argument("--only", nargs="*", choices=sorted(CASES))
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     global cs
-    cs = importlib.import_module("claude_session" if args.agent == "claude" else "codex_session")
+    cs = drivers.load(args.agent)
+    if args.model:  # every Options() the driver makes for a case gets this model
+        cs.Options = functools.partial(cs.Options, model=args.model)
     names = args.only or list(CASES)
     opts = cs.Options()
     print(f"{args.agent} · model {opts.model} · effort {opts.effort} · cap ${opts.max_budget_usd}/step · cases {', '.join(names)}")
