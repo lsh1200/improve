@@ -514,13 +514,32 @@ def environment(sandbox, improve_data_dir=None, allow_dirs=()):
     return env
 
 
+CREDENTIAL_KEY = re.compile(r"key|token|secret|password|authorization|credential|headers?$", re.IGNORECASE)
+
+
 def extra_providers():
-    """The `provider` block of the OpenCode config file IMPROVE_OPENCODE_PROVIDERS names (a local or bring-your-own
-    model, used as --model <provider>/<model>); nothing else of that file is taken, so the driver's permissions hold."""
+    """The `provider` block of the OpenCode config file IMPROVE_OPENCODE_PROVIDERS names (a local model, used as
+    --model <provider>/<model>); nothing else of that file is taken, so the driver's permissions hold. The block
+    travels in the session's environment, which every shell command the model runs inherits, so a block holding a
+    credential (an API key, a token, request headers) is refused: this path is for providers that need none."""
     path = os.environ.get("IMPROVE_OPENCODE_PROVIDERS")
     if not path:
         return {}
-    return {"provider": json.loads(Path(path).read_text(encoding="utf-8"))["provider"]}
+    block = json.loads(Path(path).read_text(encoding="utf-8"))["provider"]
+
+    def keys(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                yield k
+                yield from keys(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from keys(v)
+    found = sorted(k for k in keys(block) if CREDENTIAL_KEY.search(k))
+    if found:
+        raise RuntimeError(f"refusing {path}: its provider block holds {found}, which the model's shell could read "
+                           "from the environment; only credential-free providers (a local server) can be used here")
+    return {"provider": block}
 
 
 SLASH = re.compile(r"\s*/improve(?:\s+(.*))?\Z", re.DOTALL)

@@ -127,6 +127,18 @@ class ProviderFile(unittest.TestCase):
         self.assertEqual(sent["permission"], oc.permissions()["permission"])
         self.assertNotIn("model", sent)
 
+    def test_a_provider_block_holding_a_credential_is_refused(self):
+        import tempfile
+        from unittest import mock
+        for extra in ({"apiKey": "sk-x"}, {"headers": {"X": "y"}}, {"nested": [{"access_token": "t"}]}):
+            with tempfile.TemporaryDirectory() as d:
+                cfg = Path(d) / "opencode.json"
+                cfg.write_text(json.dumps({"provider": {"p": {"options": {"baseURL": "http://127.0.0.1:1/v1", **extra}}}}),
+                               encoding="utf-8")
+                with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                    with self.assertRaises(RuntimeError):
+                        oc.environment(Path(d) / "project")
+
     def test_without_the_variable_no_provider_is_added(self):
         from unittest import mock
         with mock.patch.dict(os.environ):
