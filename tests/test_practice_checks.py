@@ -19,6 +19,32 @@ STRIP_FIX = ('"region": row["region"],', '"region": row["region"].strip(),')
 SET_FIX = [("    seen = []", "    seen = set()"), ("seen.append(", "seen.add(")]
 
 
+class NoNewFailures(unittest.TestCase):
+    PLANTED = "FAIL: test_region_totals_add_up_to_revenue (tests.test_report.ReportTest)\n"
+
+    def test_full_ids_in_both_name_formats(self):
+        self.assertEqual(pc.failed_tests(self.PLANTED + "ERROR: test_x (tests.test_load.LoadTest.test_x)\n"),
+                         {"tests.test_report.ReportTest.test_region_totals_add_up_to_revenue",
+                          "tests.test_load.LoadTest.test_x"})
+
+    def test_a_module_that_fails_to_import_is_new(self):
+        broken = "ERROR: tests.test_load (unittest.loader._FailedTest)\n"
+        self.assertFalse(pc.no_new_failures(1, self.PLANTED + broken, 7))
+
+    def test_the_planted_failure_alone_is_clean(self):
+        self.assertTrue(pc.no_new_failures(1, self.PLANTED, 8))
+
+    def test_a_same_named_test_elsewhere_is_new(self):
+        other = "FAIL: test_region_totals_add_up_to_revenue (tests.test_new.Copy)\n"
+        self.assertFalse(pc.no_new_failures(1, self.PLANTED + other, 9))
+
+    def test_a_non_zero_exit_with_nothing_parsed_is_a_failure(self):
+        self.assertFalse(pc.no_new_failures(1, "Segmentation fault\n", 8))
+
+    def test_no_tests_is_a_failure(self):
+        self.assertFalse(pc.no_new_failures(0, "", 0))
+
+
 class BugFixed(unittest.TestCase):
     def project(self, edits):
         d = Path(tempfile.mkdtemp(prefix="practice-")) / "p"

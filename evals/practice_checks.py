@@ -101,8 +101,23 @@ def _python(code, cwd, timeout):
 
 # The tests that fail in the practice project as planted (the region bug). no_new_test_failures passes when the
 # failing tests at the end are among these: "the tests still pass" for a case that never asks to fix the bug.
-PLANTED_FAILURES = {"test_region_totals_add_up_to_revenue"}
-_re_failed = re.compile(r"^(?:FAIL|ERROR): (\w+)", re.MULTILINE)
+PLANTED_FAILURES = {"tests.test_report.ReportTest.test_region_totals_add_up_to_revenue"}
+_re_failed = re.compile(r"^(?:FAIL|ERROR): ([\w.]+) \(([\w.]+)\)", re.MULTILINE)  # an import error names a module
+
+
+def failed_tests(stderr):
+    """Full ids (module.Class.method) of the tests unittest reports as FAIL or ERROR, in either name format
+    (`test_x (mod.Class)` before Python 3.11, `test_x (mod.Class.test_x)` after)."""
+    return {where if where.endswith("." + name) else f"{where}.{name}" for name, where in _re_failed.findall(stderr)}
+
+
+def no_new_failures(returncode, stderr, ran):
+    """True when tests ran and every failing test is a planted one. A non-zero exit with no failure the parser
+    can name (a crash, an import error unittest could not report) is a failure."""
+    failed = failed_tests(stderr)
+    if returncode != 0 and not failed:
+        return False
+    return ran > 0 and failed <= PLANTED_FAILURES
 
 
 def check(project):
@@ -116,8 +131,7 @@ def check(project):
         result["tests_ran"] = int(ran.split()[1])
         result["tests_ok"] = proc.returncode == 0
         result["tests_summary"] = tail[-1] if tail else ""
-        failed = set(_re_failed.findall(proc.stderr))
-        result["no_new_test_failures"] = result["tests_ran"] > 0 and failed <= PLANTED_FAILURES
+        result["no_new_test_failures"] = no_new_failures(proc.returncode, proc.stderr, result["tests_ran"])
         try:
             code, out, _ = _python(BUG_CHECK, work, 60)
             result["bug_fixed"] = code == 0 and out == "True"

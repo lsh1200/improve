@@ -648,31 +648,34 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
     budget = ledger.reserve(session_budget) if paid else 0.0
     if budget is None:
         return None
-    out = as_root(out)
-    rel = f"runs/{arm_name}-{i}"
-    keep = out.mkdir(rel)
-    scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
-    sandbox, extra = driver.new_sandbox(scaffold=scaffold), {}
-    if driver.__name__ == "opencode_session":
-        beside = [p for p in sandbox.parent.iterdir() if p.name not in ("project", "home")]
-        extra = {"allow_dirs": beside}
-        if (sandbox.parent / "improve-data").is_dir():  # qs-cost-report seeds ../improve-data
-            extra["improve_data_dir"] = sandbox.parent / "improve-data"
-    opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
-                          transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
-    row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model,
-           "session_cost": 0.0, "judge_cost": 0.0}
-    started = True
-    try:
-        step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=pause,
-                                    tries=RATE_LIMIT_TRIES)
-        ledger.settle(budget, step.cost_usd)
-        row.update(cost=step.cost_usd, session_cost=step.cost_usd, seconds=step.wall_s,
-                   error="session error" if step.is_error else None)
-        final = step.text
-    except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
-        ledger.settle(budget, 0.0)
-        row["error"], final, started = repr(e)[:300], "", False
+    spent = 0.0
+    try:  # the share goes back however setup or the session ends; judge votes reserve only after it is settled
+        out = as_root(out)
+        rel = f"runs/{arm_name}-{i}"
+        keep = out.mkdir(rel)
+        scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
+        sandbox, extra = driver.new_sandbox(scaffold=scaffold), {}
+        if driver.__name__ == "opencode_session":
+            beside = [p for p in sandbox.parent.iterdir() if p.name not in ("project", "home")]
+            extra = {"allow_dirs": beside}
+            if (sandbox.parent / "improve-data").is_dir():  # qs-cost-report seeds ../improve-data
+                extra["improve_data_dir"] = sandbox.parent / "improve-data"
+        opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
+                              transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
+        row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model,
+               "session_cost": 0.0, "judge_cost": 0.0}
+        started = True
+        try:
+            step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=pause,
+                                        tries=RATE_LIMIT_TRIES)
+            spent = step.cost_usd
+            row.update(cost=step.cost_usd, session_cost=step.cost_usd, seconds=step.wall_s,
+                       error="session error" if step.is_error else None)
+            final = step.text
+        except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
+            row["error"], final, started = repr(e)[:300], "", False
+    finally:
+        ledger.settle(budget, spent)
     out.write(f"{rel}/final.txt", final)
     events = stream_events(keep / "trace.jsonl")
     calls = shell_calls(events)

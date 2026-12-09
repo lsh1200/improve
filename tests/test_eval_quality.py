@@ -651,6 +651,19 @@ class CapCountsAgentAndJudge(unittest.TestCase):
         self.assertAlmostEqual(ledger.spent, 1.0 + 3 * 0.4)
         self.assertAlmostEqual(row["cost"], 1.0 + 3 * 0.4)
 
+    def test_a_setup_that_fails_gives_its_share_back(self):
+        # Before: a share reserved for a session whose sandbox setup raised was never settled, so the cap shrank
+        # for the whole run and a call waiting on it could wait forever.
+        driver = q.drivers.load("claude")
+        ledger = q.Ledger(1.0)
+        items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+        with mock.patch.object(driver, "new_sandbox", side_effect=RuntimeError("scaffold failed")), home_tmp() as d:
+            with self.assertRaises(RuntimeError):
+                q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), ledger, q.drivers.Gate(),
+                             session_budget=0.8)
+        self.assertAlmostEqual(ledger.reserved, 0.0)
+        self.assertEqual(ledger.reserve(0.8), 0.8)  # does not wait
+
     def test_plugin_eval_over_the_cap_counting_the_judge_is_partial(self):
         result = {"costUsd": 3.70, "partial": False, "durationSeconds": 84, "cases": [
             {"name": "vague-summary-raw", "arms": {"with": [{"costUsd": 2.06, "judgeCostUsd": 1.70, "graders": [],
