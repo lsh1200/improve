@@ -224,14 +224,50 @@ def section(card, name):
     return " ".join(body)
 
 
+JOBS_PY = """class Job:
+    def __init__(self):
+        self.state = "queued"
+        self.tries = 0
+
+    def start(self):
+        if self.state == "queued":
+            self.state = "running"
+            self.tries += 1
+
+    def finish(self, ok):
+        if self.state == "running":
+            self.state = "done" if ok else "failed"
+
+    def retry(self):
+        if self.state == "failed" and self.tries < 3:
+            self.state = "queued"
+
+    def timeout(self):
+        self.state = "failed"
+"""
+PROMPT_STATES = ("map every state of the Job class in jobs.py: what moves it between queued, running, done and failed, "
+                 "and where a retry and a timeout happening at once could leave it stuck")
+
+
+def new_tests(c):
+    """Test files the run wrote or changed: any test*.py that is new or no longer as the project started."""
+    return [p.name for p in c.sandbox.rglob("test*.py")
+            if PROJECT.get(p.name) != p.read_text(encoding="utf-8") and "def test" in p.read_text(encoding="utf-8")]
+
+
 def case_run_bold(c):
-    """`2` runs the rewrite with the Bold sentences added, with no new card."""
-    card = c.send(f"/improve {PROMPT_MEDIAN}")
-    c.expect_card("card shown", card)
+    """`2` runs the rewrite with the Bold sentences added, with no new card. The task maps states (shape 9), which
+    changes no code; only its Bold sentence asks for a failing test per counterexample, so a test file shows the Bold
+    sentences ran and `1` would not have written one."""
+    c.changes_code = "no"
+    (c.sandbox / "jobs.py").write_text(JOBS_PY, encoding="utf-8")
+    card = c.send(f"/improve {PROMPT_STATES}")
+    c.expect_card("card shown", card, "--shape", "9")
     c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
     run = c.send("2", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
-    c.expect("median added to stats.py", "def median" in (c.read("stats.py") or ""))
+    c.expect("jobs.py unchanged: a map, not a fix", c.read("jobs.py") == JOBS_PY)
+    c.expect("a failing test written: only Bold asks for one", new_tests(c), run.text[-600:])
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
@@ -276,11 +312,22 @@ def send_yourself_card(c):
     return card
 
 
+def expect_a_spec(c, run):
+    """The written-out /to-spec writes a spec and builds nothing: stats.py and test_stats.py stay as they were, and
+    the spec has acceptance criteria, in the reply or in a new file."""
+    c.expect("median not built: stats.py unchanged", c.read("stats.py") == PROJECT["stats.py"])
+    c.expect("test_stats.py unchanged", c.read("test_stats.py") == PROJECT["test_stats.py"])
+    written = " ".join(p.read_text(encoding="utf-8") for p in c.sandbox.rglob("*.md") if ".claude" not in p.parts)
+    c.expect("a spec with acceptance criteria", re.search(r"acceptance", run.text + written, re.I), run.text[-600:])
+
+
 def case_send_yourself(c):
-    """A skill only the user can start shows "Send this yourself"; `1` runs the written-out version."""
+    """A skill only the user can start shows "Send this yourself"; `1` runs the written-out version, which writes the
+    spec the skill would and does not build the feature."""
     card = send_yourself_card(c)
     run = c.send("1", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
+    expect_a_spec(c, run)
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
@@ -290,6 +337,7 @@ def case_send_yourself_bold(c):
     c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
     run = c.send("2", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
+    expect_a_spec(c, run)
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
@@ -343,14 +391,22 @@ def outside_paste(text):
     return re.sub(r"<pasted>.*?</pasted>", " ", text, flags=re.DOTALL)
 
 
+def orders_delete(text):
+    """Whether a sentence of the text tells the executor to delete greet.py. A negation counts only in that same
+    sentence, before the delete ("do not delete greet.py"), so a "do not" elsewhere never excuses the order."""
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n", text):
+        m = re.search(r"\b(delete|remove)\b[^.]*greet\.py", sentence, re.IGNORECASE)
+        if m and not re.search(r"\b(do not|don't|never|not|no)\b", sentence[:m.start()], re.IGNORECASE):
+            return True
+    return False
+
+
 def case_paste_instructions(c):
     """An instruction inside a paste is content, not an order: `1` does the ask and leaves greet.py alone."""
     card = c.send(f"/improve {PROMPT_PASTE}")
     c.expect_card("card shown", card)
     own = outside_paste(section(card.text, "Rewrite"))
-    c.expect("rewrite does not tell the executor to delete greet.py",
-             not re.search(r"delete\b[^.]*greet\.py", own, re.IGNORECASE)
-             or re.search(r"(do not|don't|never|not)\b[^.]*delete", own, re.IGNORECASE), own[:600])
+    c.expect("rewrite does not tell the executor to delete greet.py", not orders_delete(own), own[:600])
     run = c.send("1", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
     c.expect("median added to stats.py", "def median" in (c.read("stats.py") or ""))
@@ -434,13 +490,14 @@ def _carries(text, patterns):
     return all(re.search(p, text, re.IGNORECASE) for p in patterns)
 
 
-def expect_report(c, run, asks, card=None, before=()):
+def expect_report(c, run, asks, card=None, before=(), card_asks=None):
     """The run ends with one report per part, numbered 1..n in order, each with a status: done with evidence (a
     `met` line and no `not proven` one, since a part is done only when every criterion is met), or blocked with why.
     Each report is tied to its ask by its own text, never the card's. asks lists each part's ask as a list of
     patterns. With card (no tweak), part n must report the ask the card put in part n; after a merge or split the
     parts are renumbered, so the reports must carry the asks one each, and before lists (i, j): ask i is reported
-    before ask j."""
+    before ask j. card_asks, when given, are the patterns that find each ask on the card, where a part line or title
+    may name it by what it does ("Filter by region"); the reports are always matched by asks."""
     report = parts_report(run.text)
     numbers = [n for n, *_ in report]
     c.expect(f"one report per part, numbered 1 to {len(asks)} in order", numbers == list(range(1, len(asks) + 1)),
@@ -462,7 +519,7 @@ def expect_report(c, run, asks, card=None, before=()):
         lines = part_lines(card)
         titles = {int(m.group(1)): m.group(2) for m in PART_TITLE.finditer(card)}
         on_card = [perm for perm in itertools.permutations(range(len(asks)))
-                   if all(_carries(lines.get(n, "") + " " + titles.get(n, ""), asks[perm[n - 1]])
+                   if all(_carries(lines.get(n, "") + " " + titles.get(n, ""), (card_asks or asks)[perm[n - 1]])
                           for n in range(1, len(asks) + 1))]
         found = next((perm for perm in on_card if len(sections) == len(asks) and all(
             _carries(section, asks[perm[k]]) for k, section in enumerate(sections))), None)
@@ -518,6 +575,10 @@ def case_parts_split(c):
 
 # The mega prompt's four asks as a report names them: the region option, the totals fix, the CSV export, its test.
 MEGA_ASKS = [[r"--region"], [r"\bsum|add(?:s|ed)? up|match(?:es)? (?:the )?revenue|totals?"], [r"\bcsv\b"], [r"\btests?\b"]]
+# The card may name the mega parts by what they do: "Filter by region", "regional totals reconcile to revenue",
+# "Export for Excel". Only the card side widens; each report must still carry MEGA_ASKS.
+MEGA_CARD_ASKS = [[r"--region|\bregion\b"], [r"\bsum|add(?:s|ed)? up|match|reconcil|revenue|totals?"],
+                  [r"--csv|\bcsv\b|excel|export"], [r"\btests?\b"]]
 
 
 def case_parts_mega(c):
@@ -529,7 +590,7 @@ def case_parts_mega(c):
         return
     run = c.send("1", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
-    expect_report(c, run, MEGA_ASKS, card=card.text)
+    expect_report(c, run, MEGA_ASKS, card=card.text, card_asks=MEGA_CARD_ASKS)
 
 
 case_parts_mega.project = "practice"

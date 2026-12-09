@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+import check_card
+
 CHECKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_card.py")
 
 GOOD_CARD = """\
@@ -572,6 +574,24 @@ class WritingRules(unittest.TestCase):
                                  + "\n> Goal:")
         verdicts = self.assert_passes(card, "--shape", "4", prompt=prompt)
         self.assertEqual(verdicts["long-paste"], "PASS")
+
+    def test_a_fenced_paste_with_a_blank_line_inside_is_counted_whole(self):
+        # 11 pasted lines between the --- lines, split 5 and 6 by a blank line: no run reaches 10, but the bounded
+        # paste is 11 lines, so quoting it whole without the marker line fails.
+        chat = [f"mei: line {i} of the thread about the region totals in the summary" for i in range(1, 12)]
+        prompt = "\n".join(["pasting the thread from the team chat:", "", "---", *chat[:5], "", *chat[5:], "---", "",
+                            "ok so based on all that can you sort out the summary thing"])
+        self.assertEqual(len(check_card.paste_lines(prompt)), 11)
+        card = GOOD_CARD.replace("> Goal:", "\n".join(["> <pasted>", *("> " + l for l in chat), "> </pasted>"])
+                                 + "\n> Goal:")
+        self.assert_only_rule_fails(card, "long-paste", "--shape", "4", prompt=prompt)
+
+    def test_an_order_stated_in_chinese_is_read(self):
+        # m09's Order line on Codex: part 2 fixes "依据" (on the basis of) part 1's cause; part 3 is written "对照"
+        # (against) part 2's fixed output. Both are needs, in order.
+        card = ("Rewrite\n> Order: 第 2 部分依据第 1 部分确认的原因修复。第 3 部分对照第 2 部分修复后的输出编写。\n>\n"
+                "> Part 1 · 原因\n")
+        self.assertEqual(check_card.order_claims(card)[0], {(1, 2), (2, 3)})
 
     # language
     def test_chinese_prompt_english_card(self):

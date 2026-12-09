@@ -635,15 +635,29 @@ SEPARATOR = re.compile(r"^\s*(?:-{3,}|`{3,}\w*|={3,})\s*$")
 
 
 def paste_lines(prompt):
-    """The pasted lines of a prompt: its longest run of non-empty lines. A separator line (---, ```) ends a run,
-    so the intro, the fences and the ask around a fenced paste are not counted."""
-    best, run = [], []
+    """The pasted lines of a prompt. Between a pair of separator lines (---, ```, ===) every non-empty line is the
+    paste, blank lines and all, so a bounded paste is counted whole; elsewhere the longest run of non-empty lines.
+    The intro, the separators and the ask around a fenced paste are not counted."""
+    candidates, run, fenced = [], [], None
     for line in prompt.splitlines() + [""]:
-        if line.strip() and not SEPARATOR.match(line):
+        if SEPARATOR.match(line):
+            if fenced is not None:
+                candidates.append(fenced)
+                fenced = None
+            else:
+                fenced = []
+            candidates.append(run)
+            run = []
+            continue
+        if fenced is not None and line.strip():
+            fenced.append(line)
+        if line.strip():
             run.append(line)
         else:
-            best, run = max(best, run, key=len), []
-    return best
+            candidates.append(run)
+            run = []
+    candidates.append(run)
+    return max(candidates, key=len)
 
 
 def long_paste(card, args):
@@ -900,7 +914,7 @@ def part_merges(card, args):
 PART_REF = re.compile(r"(?:\bparts?\s+|第\s*)(\d+)(?:\s*部分)?((?:\s*(?:,|、|，|\band\b|和|与|to|-|–)\s*(?:parts?\s+|第\s*)?\d+(?:\s*部分)?)*)",
                       re.IGNORECASE)
 NEEDS = re.compile(r"\b(?:needs?|needing|relies on|rely on|reads?|reuses?|depends? on|uses?|waits? for|builds? on|tests?|"
-                   r"(?:runs?|comes?|goes?|starts?) after|after)\b|需要|依赖|用到|之后", re.IGNORECASE)
+                   r"(?:runs?|comes?|goes?|starts?) after|after)\b|需要|依赖|用到|之后|依据|根据|基于|对照|按照|沿用|复用", re.IGNORECASE)
 BEFORE = re.compile(r"\bbefore\b|之前", re.IGNORECASE)
 NOT_NEEDS = re.compile(r"\b(?:needs? nothing|doesn'?t need|does not need|don'?t need|do not need|doesn'?t depend|"
                        r"does not depend|don'?t depend|do not depend)\b|不需要|不依赖", re.IGNORECASE)

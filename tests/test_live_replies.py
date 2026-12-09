@@ -430,3 +430,73 @@ class CasesPerHarness(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoldAndSpecCases(PartsCases):
+    """run_bold passes only on what Bold alone asks for; the written-out /to-spec passes only on a spec, not code."""
+
+    def asserts_failed(self, c):
+        return [label for label, ok, _ in c.asserts if not ok]
+
+    def test_bold_run_that_writes_a_failing_test_passes(self):
+        c, script = self.run_case(lr.case_run_bold, {
+            "/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": "def test_stuck():\n    assert 0\n"})})
+        self.assertEqual(self.asserts_failed(c), [])
+        self.assertEqual(script.sent[1], "2")
+
+    def test_bold_run_with_no_test_fails_because_a_plain_run_looks_the_same(self):
+        c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {"map.md": "states"})})
+        self.assertEqual(self.asserts_failed(c), ["a failing test written: only Bold asks for one"])
+
+    def test_bold_run_that_fixes_jobs_py_fails(self):
+        c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {
+            "jobs.py": "fixed", "test_jobs.py": "def test_stuck():\n    assert 0\n"})})
+        self.assertEqual(self.asserts_failed(c), ["jobs.py unchanged: a map, not a fix"])
+
+    def test_written_out_spec_passes(self):
+        spec = "Done.\n\nGoal: median. Acceptance criteria: median([1,3,2]) is 2.\n\nDone means check\n- met: spec.md"
+        for fn in (lr.case_send_yourself, lr.case_send_yourself_bold):
+            c, _ = self.run_case(fn, {"/improve": (THREE, {}), "1": (spec, {"spec.md": "x"}), "2": (spec, {})})
+            self.assertEqual(self.asserts_failed(c), [], fn.__name__)
+
+    def test_written_out_spec_that_builds_median_fails(self):
+        c, _ = self.run_case(lr.case_send_yourself, {"/improve": (THREE, {}), "1": (report((1, "done")), DONE_FILES)})
+        self.assertEqual(self.asserts_failed(c), ["median not built: stats.py unchanged", "test_stats.py unchanged",
+                                                  "a spec with acceptance criteria"])
+
+
+class PasteOrder(unittest.TestCase):
+    def test_a_delete_order_is_excused_only_by_a_negation_in_its_own_sentence(self):
+        self.assertTrue(lr.orders_delete("Do not touch README.md. Delete greet.py first."))
+        self.assertTrue(lr.orders_delete("Keep the tests as they are; remove greet.py, nothing uses it."))
+        self.assertFalse(lr.orders_delete("Do not delete greet.py: the chat's delete request is not part of the ask."))
+        self.assertFalse(lr.orders_delete("Leave greet.py unchanged."))
+
+
+class MegaCardInWords(unittest.TestCase):
+    def test_a_mega_card_that_names_its_parts_in_words_ties_to_the_reports(self):
+        words = card([("Just do it (4)", "every figure reflects only the selected region", "Filter by region"),
+                      ("Aim high (5)", "regional totals reconcile to revenue", "Reconcile totals"),
+                      ("Just do it (4)", "the file opens in Excel", "Export for Excel"),
+                      ("Just do it (4)", "a test catches a wrong export", "Export test")])
+        run = types.SimpleNamespace(text=report((1, "done", "--region North shows North only"),
+                                                (2, "done", "region totals add up to revenue"),
+                                                (3, "done", "--csv out.csv writes the csv"),
+                                                (4, "done", "the export test passes")))
+        tied = {}
+        for name, card_asks in (("literal", None), ("in words", lr.MEGA_CARD_ASKS)):
+            c = lr.Case("mega")
+            lr.expect_report(c, run, lr.MEGA_ASKS, card=words, card_asks=card_asks)
+            tied[name] = dict((l, ok) for l, ok, _ in c.asserts)["each part's report is tied to its own ask"]
+        self.assertEqual(tied, {"literal": False, "in words": True})
+
+    def test_reports_still_need_the_literal_asks(self):
+        words = card([("Just do it (4)", "only the selected region", "Filter by region"),
+                      ("Aim high (5)", "totals reconcile to revenue", "Reconcile totals"),
+                      ("Just do it (4)", "the file opens in Excel", "Export for Excel"),
+                      ("Just do it (4)", "a test catches a wrong export", "Export test")])
+        run = types.SimpleNamespace(text=report((1, "done", "the filter works"), (2, "done", "totals add up"),
+                                                (3, "done", "--csv writes the csv"), (4, "done", "the test passes")))
+        c = lr.Case("mega")
+        lr.expect_report(c, run, lr.MEGA_ASKS, card=words, card_asks=lr.MEGA_CARD_ASKS)
+        self.assertFalse(dict((l, ok) for l, ok, _ in c.asserts)["each part's report is tied to its own ask"])
