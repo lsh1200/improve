@@ -40,8 +40,8 @@ class RealSuite(unittest.TestCase):
                          [("vague", "vague-summary")])
 
     def test_every_card_case_is_well_formed(self):
-        cases = sorted(p for p in (EVALS / "cards").iterdir() if p.is_dir())
-        self.assertGreaterEqual(len(cases), 2)
+        cases = sorted(p for d in ("cards", "model-pick") for p in (EVALS / d).iterdir() if p.is_dir())
+        self.assertGreaterEqual(len(cases), 8)
         for case in cases:
             self.assertEqual(ec.lint_card(case), [], case.name)
 

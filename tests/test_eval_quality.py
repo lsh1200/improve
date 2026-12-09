@@ -74,18 +74,35 @@ class CostCap(unittest.TestCase):
         ledger.settle(share, 1.5)
         self.assertAlmostEqual(ledger.reserve(5.0), 4.5)
 
-    def test_no_session_starts_with_no_money_left(self):
+    def test_no_paid_session_starts_with_no_money_left(self):
+        cs = q.drivers.load("claude")
         started = []
-        real = q.cs.start
-        q.cs.start = lambda *a, **k: started.append(a)
+        real = cs.start
+        cs.start = lambda *a, **k: started.append(a)
         try:
             with tempfile.TemporaryDirectory() as d:
-                rows, cost, partial = q.run_driver("vague-summary", 1, 0.0, 2, q.Path(d))
+                rows, cost, partial = q.run_driver("vague-summary", 1, 0.0, 2, q.Path(d), agent="claude")
         finally:
-            q.cs.start = real
+            cs.start = real
         self.assertEqual(started, [])
         self.assertTrue(partial)
         self.assertEqual(rows, {"raw": [], "improve": []})
+
+
+class OpenCodeTranscript(unittest.TestCase):
+    # The quality report's "ran tests" column and the scope item's transcript must work on OpenCode's events too.
+    EVENTS = [{"type": "text", "part": {"type": "text", "text": "Running the tests."}},
+              {"type": "tool_use", "part": {"tool": "shell", "state": {"input": {"command": "python -m unittest discover -s tests"},
+                                                                        "output": "Ran 8 tests\nOK"}}},
+              {"type": "tool_use", "part": {"tool": "edit", "state": {"input": {"filePath": "csvsummary/load.py"}, "output": "ok"}}}]
+
+    def test_commands_and_transcript(self):
+        self.assertEqual(q.shell_commands(self.EVENTS), ["python -m unittest discover -s tests"])
+        self.assertTrue(q.ran(q.shell_commands(self.EVENTS))["tests"])
+        text = q.transcript_text(self.EVENTS)
+        self.assertIn("assistant: Running the tests.", text)
+        self.assertIn("tool call edit:", text)
+        self.assertIn("tool result: Ran 8 tests", text)
 
 
 class Votes(unittest.TestCase):

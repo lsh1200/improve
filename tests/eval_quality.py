@@ -1,24 +1,28 @@
-"""The quality loop: one prompt raw against `/improve !go`, judged by Opus (costs money).
+"""The quality loop: one prompt raw against `/improve !go`, judged by Opus.
 
-Usage: python tests/eval_quality.py <case> [--backend driver|plugin-eval] [--runs 3] [--max-cost-usd 30] [--out DIR]
+Usage: python tests/eval_quality.py <case> [--backend opencode|claude|plugin-eval] [--model M] [--runs 3]
+       [--max-cost-usd 30] [--out DIR]
 
 <case> is a folder under evals/quality/ holding the two arms raw/ and improve/ (see
 C:/tmp/improve-v1/notes/eval-case-format.md). Each run gets a fresh copy of the practice project and is
 judged against the case's checklist (each item passes on 2 of 3 Opus votes); afterwards its project
-folder is checked with evals/practice_checks.py (tests, planted bug, dedupe speed). Two backends:
+folder is checked with evals/practice_checks.py (tests, planted bug, dedupe speed). Backends:
 
-- driver (default): each run is a Claude Code session through tests/claude_session.py, in a sandbox with
-  this repo's skill and a shell (python, git), so a run can run the tests and bench.py. The judge is one
-  tool-free Opus call per vote. The runner keeps the cost under --max-cost-usd: it stops starting sessions
-  and judge calls once the cap is reached, and gives each session only the budget left.
-- plugin-eval: both arms through `claude plugin eval` (report local, --no-publish, its own cost cap).
-  On native Windows it can't give a run a shell, so no arm can run anything.
+- opencode (default) and claude: each run is a session through the driver (tests/opencode_session.py on a
+  free model, or tests/claude_session.py on Claude credits, only when Henry approves the run), in a sandbox
+  with this repo's skill and a shell, so a run can run the tests and bench.py. The transcript (trace.jsonl),
+  the final message and the final project are kept per run. The judge is one tool-free Opus call per vote.
+  The runner keeps the cost under --max-cost-usd: it stops starting judge calls (and paid sessions) once
+  the cap is reached. A rate-limited session pauses every new session, then retries with backoff.
+- plugin-eval: both arms through `claude plugin eval` (Claude credits; report local, --no-publish, its own
+  cost cap). On native Windows it can't give a run a shell, so no arm can run anything.
 
 Prints each arm's score per run, its mean and range, the gap, whether the gap is bigger than the
 run-to-run spread, the cost and the wall time, and writes the same as report.md under --out.
 """
 
 import argparse
+import functools
 import json
 import os
 import shutil
@@ -32,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-import claude_session as cs
+import drivers
 import eval_cards
 import eval_cases
 
@@ -41,7 +45,7 @@ EVALS = REPO / "evals"
 ARMS = ("raw", "improve")
 MODEL = "claude-opus-5-5"
 EFFORT = "high"
-BACKENDS = ("driver", "plugin-eval")
+BACKENDS = ("opencode", "claude", "plugin-eval")  # the first two run each arm through a session driver
 SESSION_BUDGET_USD = 5.0   # most a driver session may spend (a plugin-eval run cost about 1.4 USD)
 JUDGE_BUDGET_USD = 0.5     # most one judge vote may spend
 VOTES = 3
@@ -103,17 +107,23 @@ How to read these numbers
 """
 
 
+DRIVER_JUDGE_NOTE = ("The judge reads what its item focuses on: the final message with the list of commands the run "
+                     "executed, a file of the final project, or the whole transcript condensed (each tool result cut "
+                     "to 600 characters).")
+
 BACKEND_NOTES = {
     "plugin-eval": ("`claude plugin eval`. The runs have no shell on this machine (native Windows has no "
                     "sandbox backend for it), so neither arm can run tests or the program. The judge reads only "
                     "what its item focuses on (the final message, a file, or the first and last 12 messages of "
                     "the transcript).",
                     "claude plugin eval's list-price estimate for the agent runs plus the judge calls."),
-    "driver": ("Claude Code sessions through tests/claude_session.py (lean settings: no MCP servers, built-in "
+    "opencode": ("OpenCode sessions on a free model through tests/opencode_session.py, each in a sandbox with this "
+                 "repo's skill and a shell (folders outside the project denied). " + DRIVER_JUDGE_NOTE,
+                 "the free model's sessions cost nothing; the cost is the Opus judge calls. The runner stops starting "
+                 "judge calls once the cap is reached, and pauses every new session while the provider rate-limits."),
+    "claude": ("Claude Code sessions through tests/claude_session.py (lean settings: no MCP servers, built-in "
                "tools only, Henry's settings not loaded), each in a sandbox with this repo's skill and a shell "
-               "(Bash: python, git, ls, cat; PowerShell: python, git). The judge reads what its item focuses on: the final message "
-               "with the list of commands the run executed, a file of the final project, or the whole "
-               "transcript condensed (each tool result cut to 600 characters).",
+               "(Bash: python, git, ls, cat; PowerShell: python, git). " + DRIVER_JUDGE_NOTE,
                "Claude Code's list-price cost of each session plus each judge call. The runner stops starting "
                "sessions and judge calls once the cap is reached; a session may still overrun its share by "
                "one model call."),
@@ -153,14 +163,25 @@ def stream_events(path):
     return events
 
 
+SHELLS = ("Bash", "PowerShell", "shell")  # Claude Code's shell tools, and OpenCode's
+
+
 def tool_uses(events):
-    return [b for e in events if e.get("type") == "assistant"
-            for b in e.get("message", {}).get("content", []) if b.get("type") == "tool_use"]
+    """{"name", "input"} of every tool call, from Claude Code stream-json or OpenCode JSON events."""
+    calls = []
+    for e in events:
+        if e.get("type") == "assistant":
+            calls += [{"name": b.get("name"), "input": b.get("input", {})}
+                      for b in e.get("message", {}).get("content", []) if b.get("type") == "tool_use"]
+        elif e.get("type") == "tool_use":
+            part = e.get("part", {})
+            calls.append({"name": part.get("tool"), "input": (part.get("state") or {}).get("input") or {}})
+    return calls
 
 
 def shell_commands(events):
     """The commands a run gave its shell tools, in order."""
-    return [b.get("input", {}).get("command", "") for b in tool_uses(events) if b.get("name") in ("Bash", "PowerShell")]
+    return [str(c["input"].get("command", "")) for c in tool_uses(events) if c["name"] in SHELLS]
 
 
 def ran(commands):
@@ -172,6 +193,15 @@ def transcript_text(events, limit=600):
     """The transcript as the judge reads it: assistant text, tool calls and tool results, each result cut."""
     out = []
     for e in events:
+        if e.get("type") in ("text", "tool_use") and "part" in e:  # OpenCode
+            part = e["part"]
+            if e["type"] == "text" and part.get("text", "").strip():
+                out.append("assistant: " + part["text"].strip())
+            elif e["type"] == "tool_use":
+                state = part.get("state") or {}
+                out.append(f"tool call {part.get('tool')}: " + json.dumps(state.get("input") or {}, ensure_ascii=False)[:limit])
+                out.append("tool result: " + str(state.get("output") or state.get("error") or "").strip()[:limit])
+            continue
         for b in e.get("message", {}).get("content", []) if e.get("type") in ("assistant", "user") else []:
             if not isinstance(b, dict):
                 continue
@@ -325,21 +355,22 @@ def judge_vote(prompt, names, ledger):
     return verdicts, cost
 
 
-def driver_run(case, arm_name, i, items, out_dir, ledger):
-    """One run of one arm through the driver: session, project copy, practice checks, judge votes. None if the cap
-    was reached before it started."""
+def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
+    """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
+    the cap was reached before it started."""
     meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
-    budget = ledger.reserve(SESSION_BUDGET_USD)
+    paid = driver.__name__ == "claude_session"
+    budget = ledger.reserve(SESSION_BUDGET_USD) if paid else 0.0
     if budget is None:
         return None
     keep = out_dir / "runs" / f"{arm_name}-{i}"
     keep.mkdir(parents=True, exist_ok=True)
-    sandbox = cs.new_sandbox(eval_cases.practice_files())
-    opts = cs.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
-                      transcript=keep / "trace.jsonl")
-    row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0}
+    sandbox = driver.new_sandbox(eval_cases.practice_files())
+    opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
+                          transcript=keep / "trace.jsonl")
+    row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model}
     try:
-        step = cs.start(message, sandbox, opts)
+        step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=gate)
         ledger.settle(budget, step.cost_usd)
         row.update(cost=step.cost_usd, seconds=step.wall_s, error="session error" if step.is_error else None)
         final = step.text
@@ -350,7 +381,7 @@ def driver_run(case, arm_name, i, items, out_dir, ledger):
     events = stream_events(keep / "trace.jsonl")
     row["commands"] = shell_commands(events)
     copy_project(sandbox, keep / "project")
-    cs.remove_sandbox(sandbox)
+    driver.remove_sandbox(sandbox)
     row["checks"] = check_project(keep / "project")
     names = list(items)
     prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
@@ -367,13 +398,16 @@ def driver_run(case, arm_name, i, items, out_dir, ledger):
     return row
 
 
-def run_driver(case, runs, cap, concurrency, out_dir):
-    """Both arms through the driver. Returns (rows, cost, partial)."""
+def run_driver(case, runs, cap, concurrency, out_dir, agent="opencode", model=None):
+    """Both arms through a session driver. Returns (rows, cost, partial)."""
+    driver = drivers.load(agent)
+    if model:
+        driver.Options = functools.partial(driver.Options, model=model)
     items = eval_cases.graders(EVALS / "quality" / case / "raw")
-    ledger = Ledger(cap)
+    ledger, gate = Ledger(cap), drivers.Gate()
     jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        done = list(pool.map(lambda job: driver_run(case, job[0], job[1], items, out_dir, ledger), jobs))
+        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out_dir, ledger, gate), jobs))
     rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
     partial = any(r is None for r in done) or ledger.refused > 0
     return rows, ledger.spent, partial
@@ -396,7 +430,9 @@ def run_plugin_eval(case, runs, cap, concurrency, out_dir):
 
 def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, items, inner_s=None):
     k = len(items)
-    out = [f"Quality case `{case}` · backend **{backend}** · model {MODEL} · effort {EFFORT} · judge {MODEL} · "
+    models = sorted({r.get("model", MODEL) for a in ARMS for r in rows[a]}) or [MODEL]
+    effort = EFFORT if backend != "opencode" else "default"
+    out = [f"Quality case `{case}` · backend **{backend}** · model {', '.join(models)} · effort {effort} · judge {MODEL} · "
            f"{runs} runs per arm", ""]
     head = ("| arm | run | score | " + " | ".join(items) +
             " | commands | ran tests | ran bench | tests | bug fixed | dedupe fast | cost $ | time s |")
@@ -429,7 +465,8 @@ def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, i
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("case", help="folder name under evals/quality/")
-    parser.add_argument("--backend", choices=BACKENDS, default="driver")
+    parser.add_argument("--backend", choices=BACKENDS, default="opencode")
+    parser.add_argument("--model", help="model for the sessions under test (driver backends; default: the driver's)")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
     parser.add_argument("-j", "--concurrency", type=int, default=6)
@@ -447,9 +484,10 @@ def main(argv=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     began = time.monotonic()
     inner = None
-    if args.backend == "driver":
-        print(f"driver · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
-        rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir)
+    if args.backend != "plugin-eval":
+        print(f"{args.backend} · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
+        rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir,
+                                         agent=args.backend, model=args.model)
     else:
         got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out_dir)
         if isinstance(got, str):
