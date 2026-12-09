@@ -18,7 +18,7 @@ Check the rows top to bottom; the first row whose signal the prompt carries wins
 | 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
 | 9 | Unattended work | "while I'm away", "keep going", "don't wait for me" | | 6 |
 | 10 | Old code to clear out | "legacy", "old", "clean up", "dead code" | | 12 |
-| 11 | Ambitious change | "rewrite", "faster", "delete", "overhaul" | | 5 |
+| 11 | Ambitious change | "rewrite", "faster", "slow", "delete", "overhaul" | | 5 |
 | 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
 | — | None of the above | | | 4 |
 
