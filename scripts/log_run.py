@@ -6,15 +6,18 @@ The staging file holds one JSON object (see SKILL.md, Learning):
   {"prompt": str, "shapes": [int], "skills": [str], "replies": [str], "ran": str or null,
    "proposal": {"kind": "default" | "inventory", "text": str, "outcome": "saved" | "declined"}}   (proposal optional)
 
-The data folder is $IMPROVE_DATA_DIR, else ~/.claude/improve-data, resolved once; the staging file must sit directly
-in it. A symlink at any folder below the home (or at the IMPROVE_DATA_DIR folder itself) is refused, and every file
-is opened relative to the folder's descriptor without following a link. Under a lock on <data folder>/.log.lock the
+The data folder is $IMPROVE_DATA_DIR, else ~/.claude/improve-data, resolved once to its physical path, so a synced or
+relocated ~/.claude or data folder that is a symlink works. The staging file must sit directly in that resolved
+folder, and below it nothing is followed: every file is opened relative to the folder's descriptor with O_NOFOLLOW,
+so a symlinked staging file, log, declined file or lock is refused. Under a lock on <data folder>/.log.lock the
 script adds the date and a run id (the staging name and a hash of its content), writes the whole log again through a
 synced temp file and an atomic rename, adds a declined proposal to declined.md, then deletes the staging file.
 
-The staging file's removal is the commit point: a retry of a run whose staging file is gone does nothing. A retry
-after an interruption finds the run id in the log, or in .committed-ids (the ids of runs trimmed out of the log,
-the last 1000), and only finishes what is missing, so it never logs a run twice. Rows are separated by "\n" only,
+The staging file's removal is the commit point. Retrying a run whose staging file is gone succeeds and does nothing
+when its run id is in the log or in .committed-ids; a staging name never logged fails with "no staging file". A
+retry after an interruption finds the run id the same way and only finishes what is missing. The guarantee is
+bounded: .committed-ids holds the ids of the last 1000 runs trimmed out of the log, so a run is never logged twice
+as long as it is retried before 1200 newer runs are logged (200 in the log plus 1000 remembered). Rows are separated by "\n" only,
 and line separators inside strings are escaped. An undecodable or malformed log line is dropped and reported. A bad
 record is refused with the reason (exit 2) and nothing is written. Python 3.8+, standard library only.
 """
@@ -302,19 +305,23 @@ def _append(folder, record, now, keep, run_id):
 
 
 def data_folder():
-    """The data folder SKILL.md names, after refusing a symlink below its root: with IMPROVE_DATA_DIR the folder
-    itself, else ~/.claude and ~/.claude/improve-data."""
+    """The data folder SKILL.md names, resolved to its physical path: IMPROVE_DATA_DIR (absolute), else
+    ~/.claude/improve-data. Links on the way to it are the user's own setup and are followed once, here."""
     env = os.environ.get("IMPROVE_DATA_DIR")
     if env:
         path = Path(env).expanduser()
         if not path.is_absolute():
             raise Refused(f"IMPROVE_DATA_DIR must be an absolute path, not {env}")
-        _no_link(path, "data folder")
-        return Path(os.path.realpath(path))
-    home = Path(os.path.realpath(Path.home()))
-    for part in (home / ".claude", home / ".claude" / "improve-data"):
-        _no_link(part, "folder")
-    return home / ".claude" / "improve-data"
+    else:
+        path = Path.home() / ".claude" / "improve-data"
+    return Path(os.path.realpath(path))
+
+
+def _known(folder, stem):
+    """Whether a run from staging name `run-<stem>.json` is in the log or among the trimmed ids."""
+    with _locked(folder):
+        ids = [i for i in _ids(_rows(folder)) if i] + _committed(folder)
+    return any(i.startswith(stem + "-") for i in ids)
 
 
 def main(argv=None):
@@ -327,12 +334,16 @@ def main(argv=None):
         if not STAGING.match(path.name):
             raise ValueError(f"the staging file must be named run-<8 letters or digits>.json, not {path.name}")
         data = data_folder()
-        if not os.path.lexists(path):
-            print(f"log_run: {path} is gone, so this run is already logged; nothing to do")
-            return 0
-        _no_link(path, "staging file")
         if Path(os.path.realpath(path.parent)) != data:
             raise Refused(f"the staging file must sit directly in the data folder {data}")
+        if not os.path.lexists(path):
+            if data.is_dir():
+                with Folder(data) as folder:
+                    if _known(folder, path.stem[4:]):
+                        print(f"log_run: {path.name} is already logged; nothing to do")
+                        return 0
+            raise ValueError("no staging file: write it first, then run this command")
+        _no_link(path, "staging file")
         with Folder(data) as folder:
             raw = folder.read_bytes(path.name)
             if not raw:

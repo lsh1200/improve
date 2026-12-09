@@ -479,7 +479,8 @@ class SkillMdCarriesTheLines(unittest.TestCase):
         for line in (ll.DEFAULT_PROPOSAL, ll.INVENTORY_PROPOSAL, ll.FOLLOWED, ll.CANCELLED, "`log.jsonl`",
                      "`defaults.md`", "`declined.md`", "its last 30 replies", "scripts/log_run.py",
                      "<data folder>/run-<8 random letters or digits>.json", "no `Proposal:` line of any kind",
-                     "evidence of the user's habits only", "a revised card shows no proposal", "Saved: <the line> (<file path>)"):
+                     "evidence of the user's habits only", "a revised card shows no proposal", "Saved: <the line> (<file path>)",
+                     "A failed log never blocks the run", "the run was not logged and why, then run the approved version"):
             self.assertIn(line, skill)
         self.assertEqual(log_run.LOG, "log.jsonl")
         self.assertEqual(log_run.DECLINED, "declined.md")

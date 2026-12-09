@@ -195,6 +195,21 @@ class Robust(Base):
         self.assertEqual(log_run.main([str(path)]), 0)
         self.assertEqual((self.data / log_run.LOG).read_bytes(), before)
 
+    def test_a_staging_file_that_was_never_written_fails_with_no_staging_file(self):
+        path = self.data / "run-neverMd1.json"
+        done = subprocess.run([sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("no staging file", done.stderr)
+        self.assertFalse((self.data / log_run.LOG).exists())
+
+    def test_a_logged_run_whose_row_left_the_log_still_counts_as_logged(self):
+        path = self.staging(record("old"))
+        self.assertEqual(log_run.main([str(path)]), 0)
+        for n in range(200):
+            log_run.append(self.data, record(n), run_id=f"later-{n}")
+        self.assertNotIn(path.stem[4:], (self.data / log_run.LOG).read_text(encoding="utf-8"))
+        self.assertEqual(log_run.main([str(path)]), 0)
+
     def test_ids_of_trimmed_rows_are_kept_beside_the_log_up_to_a_cap(self):
         for n in range(10):
             log_run.append(self.data, record(n), run_id=f"id-{n}", keep=3)
@@ -286,16 +301,17 @@ class Symlinks(Base):
         self.assert_refused(self.staging(rec))
         self.assertEqual((self.elsewhere / "target.md").read_text(encoding="utf-8"), "")
 
-    def test_a_symlinked_data_folder_setting_is_refused(self):
+    def test_a_symlinked_data_folder_setting_is_resolved_and_used(self):
         link = self.data.parent / (self.data.name + "-link")
         link.symlink_to(self.elsewhere, target_is_directory=True)
         self.addCleanup(link.unlink)
         (self.elsewhere / "run-abcd1234.json").write_text(json.dumps(record(1)), encoding="utf-8")
-        self.before = ["run-abcd1234.json"]
         with mock.patch.dict(os.environ, {"IMPROVE_DATA_DIR": str(link)}):
-            self.assert_refused(link / "run-abcd1234.json")
+            self.assertEqual(log_run.main([str(link / "run-abcd1234.json")]), 0)
+        self.assertEqual(sorted(p.name for p in self.elsewhere.iterdir() if p.name != log_run.LOCK), [log_run.LOG])
 
-    def test_a_symlinked_folder_below_home_is_refused(self):
+    def test_a_symlinked_claude_folder_below_home_is_resolved_and_used(self):
+        """A synced or relocated ~/.claude works; the run is logged in the folder it points to."""
         home = Path(tempfile.mkdtemp(prefix="improve-home-"))
         self.addCleanup(shutil.rmtree, home, True)
         (self.elsewhere / "claude" / "improve-data").mkdir(parents=True)
@@ -305,10 +321,27 @@ class Symlinks(Base):
         env = {k: v for k, v in os.environ.items() if k != "IMPROVE_DATA_DIR"}
         env["HOME"] = str(home)
         done = subprocess.run([sys.executable, str(SCRIPT), str(staging)], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        real = self.elsewhere / "claude" / "improve-data"
+        self.assertEqual(sorted(p.name for p in real.iterdir() if p.name != log_run.LOCK), [log_run.LOG])
+
+    def test_a_symlink_inside_the_resolved_folder_is_still_refused(self):
+        """Resolving the folder does not loosen what is below it: a linked log under a linked ~/.claude is refused."""
+        home = Path(tempfile.mkdtemp(prefix="improve-home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        real = self.elsewhere / "claude" / "improve-data"
+        real.mkdir(parents=True)
+        (home / ".claude").symlink_to(self.elsewhere / "claude", target_is_directory=True)
+        (self.elsewhere / "target.jsonl").write_text("", encoding="utf-8")
+        (real / log_run.LOG).symlink_to(self.elsewhere / "target.jsonl")
+        staging = real / "run-abcd1234.json"
+        staging.write_text(json.dumps(record(1)), encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "IMPROVE_DATA_DIR"}
+        env["HOME"] = str(home)
+        done = subprocess.run([sys.executable, str(SCRIPT), str(staging)], capture_output=True, text=True, env=env)
         self.assertEqual(done.returncode, 2, done.stdout)
-        self.assertIn("symlink", done.stderr)
-        self.assertEqual(sorted(p.name for p in (self.elsewhere / "claude" / "improve-data").iterdir()),
-                         ["run-abcd1234.json"])
+        self.assertEqual((self.elsewhere / "target.jsonl").read_text(encoding="utf-8"), "")
+        self.assertTrue(staging.exists())
 
     def test_a_symlinked_staging_file_is_refused(self):
         (self.elsewhere / "rec.json").write_text(json.dumps(record(1)), encoding="utf-8")

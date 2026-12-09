@@ -108,7 +108,7 @@ At step 2 read `defaults.md`, `declined.md`, `inventory.md` and enough of the en
 {"prompt": "<the text after /improve, flags included>", "shapes": [<shape number of each part>], "skills": ["<each part's skill, as the header names it>"], "replies": ["<every reply to the card, in order>"], "ran": "<the full text that runs, or null on 4>", "proposal": {"kind": "default or inventory", "text": "<the proposal line>", "outcome": "saved or declined"}}
 ```
 
-Leave out `proposal` when no card showed one. Then run `python3 <this skill's folder>/scripts/log_run.py <that staging file>` (`python` where there is no `python3`). It adds the date, keeps the last 200 runs, records a declined proposal in `declined.md` and deletes the staging file; on an error it says why and keeps the file, so fix it and run the same command again. A retry never logs the run twice, and once the staging file is gone the run is logged and a retry does nothing.
+Leave out `proposal` when no card showed one. Then run `python3 <this skill's folder>/scripts/log_run.py <that staging file>` (`python` where there is no `python3`). It adds the date, keeps the last 200 runs, records a declined proposal in `declined.md` and deletes the staging file; on an error it says why and keeps the file, so fix it and run the same command again. A failed log never blocks the run: if the command still fails, say in one line that the run was not logged and why, then run the approved version.
 
 ## The Done means check
 
