@@ -354,7 +354,7 @@ def collect_project(src, keep, case=None):
             with opencode_session.Confinement(writable=work, allow_read=[sys.base_prefix]) as confinement:
                 proc = confinement.run(argv, cwd=work, env=check_environment(work), timeout=1800)
             got = json.loads(proc.stdout.strip().splitlines()[-1])
-            links = got["links"] + unpack_project(got["archive"], keep)
+            links = got["links"] + unpack_project(got["archive"], keep, also_refuse=[src])
             checks = got["checks"]
         except (subprocess.TimeoutExpired, IndexError, KeyError, ValueError) as e:
             links, checks = [], {"error": f"collect failed: {e!r}"[:300]}
@@ -365,34 +365,76 @@ def collect_project(src, keep, case=None):
         remove_tree(staging)
 
 
-def unpack_project(packed, keep, most_bytes=256 * 2 ** 20):
-    """Write a collect archive's regular files and folders under `keep` (a folder only the host writes), as data:
-    nothing in it is imported or run. A member with an absolute path, a `..`, or any other type (link, device)
-    is left out and returned as [{"path", "target"}]."""
+MODEL_WRITABLE = ("improve-oc-", "improve-sbx-", "improve-collect-", "improve-markers")  # sandboxes, staging
+
+
+def model_writable(path, also=()):
+    """True when `path` lies in a folder a session or check could write: a sandbox, a staging folder, the markers
+    root, or one of `also` (the run's own project)."""
+    real = opencode_session.real_path(path)
+    chain = (real, *real.parents)
+    return (any(f.name.startswith(MODEL_WRITABLE) for f in chain) or
+            any(opencode_session.real_path(a) in chain for a in also))
+
+
+def unpack_project(packed, keep, most_bytes=256 * 2 ** 20, also_refuse=()):
+    """Write a collect archive's regular files and folders to `keep`, as data: nothing in it is imported or run.
+
+    `keep` must not exist yet and must not lie in a model-writable folder (model_writable). The archive goes into
+    a fresh folder the runner makes beside `keep`, every folder on a member's way is opened through its parent's
+    descriptor without following a link (so neither a planted parent nor a member can lead outside), and the
+    finished folder is renamed to `keep`. A member with an absolute path, a `..`, another type (link, device)
+    or a way that fails is left out and returned as [{"path", "target"}]."""
     import base64
     import io
     import tarfile
     from pathlib import PurePosixPath
-    skipped, total = [], 0
     keep = Path(keep)
-    keep.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed)), mode="r:gz") as tar:
-        for member in tar:
-            parts = PurePosixPath(member.name).parts
-            if not parts or member.name.startswith("/") or ".." in parts or not (member.isdir() or member.isreg()):
-                skipped.append({"path": member.name, "target": "(archive member left out)"})
-                continue
-            target = keep.joinpath(*parts)
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            total += member.size
-            if total > most_bytes:
-                raise ValueError(f"project archive over {most_bytes} bytes")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
-            with os.fdopen(fd, "wb") as f:
-                f.write(tar.extractfile(member).read())
+    if model_writable(keep, also_refuse):
+        raise ValueError(f"refusing to unpack into {keep}: it lies in a folder a run can write")
+    if os.path.lexists(keep):
+        raise ValueError(f"refusing to unpack into {keep}: it already exists")
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    fresh = Path(tempfile.mkdtemp(prefix=".unpack-", dir=keep.parent))
+    skipped, total = [], 0
+    nofollow = os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0)
+    root = os.open(fresh, os.O_RDONLY | nofollow)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed)), mode="r:gz") as tar:
+            for member in tar:
+                parts = PurePosixPath(member.name).parts
+                if (not parts or member.name.startswith("/") or ".." in parts or "." in parts
+                        or not (member.isdir() or member.isreg())):
+                    skipped.append({"path": member.name, "target": "(archive member left out)"})
+                    continue
+                folders = parts if member.isdir() else parts[:-1]
+                fds = [root]
+                try:
+                    for name in folders:
+                        try:
+                            os.mkdir(name, 0o755, dir_fd=fds[-1])
+                        except FileExistsError:
+                            pass
+                        fds.append(os.open(name, os.O_RDONLY | nofollow, dir_fd=fds[-1]))
+                    if member.isreg():
+                        total += member.size
+                        if total > most_bytes:
+                            raise ValueError(f"project archive over {most_bytes} bytes")
+                        fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
+                                     dir_fd=fds[-1])
+                        with os.fdopen(fd, "wb") as f:
+                            f.write(tar.extractfile(member).read())
+                except OSError as e:
+                    skipped.append({"path": member.name, "target": f"(left out: {e.strerror})"})
+                finally:
+                    for fd in fds[1:]:
+                        os.close(fd)
+    except BaseException:
+        os.close(root)
+        remove_tree(fresh)
+        raise
+    os.close(root)
+    os.rename(fresh, keep)
     return skipped
 
 

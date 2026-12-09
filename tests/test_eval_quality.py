@@ -369,7 +369,8 @@ class CollectionBoundary(unittest.TestCase):
                  "while True:\n"
                  "    for name in ('beat.txt', 'csvsummary/beat.txt'):\n"
                  "        try:\n"
-                 "            open(os.path.join(target, name), 'w').write(str(os.getpid()) + ' ' + str(time.time()))\n"
+                 "            open(os.path.join(target, name + '.tmp'), 'w').write(str(os.getpid()) + ' ' + str(time.time()))\n"
+                 "            os.replace(os.path.join(target, name + '.tmp'), os.path.join(target, name))\n"
                  "        except OSError:\n"
                  "            pass\n"
                  "    time.sleep(0.05)\n")
@@ -471,8 +472,8 @@ class ConfinementKillsTheWholeRun(unittest.TestCase):
     def test_a_detached_grandchild_is_dead_when_run_returns(self):
         beat = q.Path(tempfile.mkdtemp(prefix="beat-")).resolve()
         self.addCleanup(shutil.rmtree, beat, True)
-        child = (f"import os, time\nwhile True:\n    open({str(beat / 'pid')!r}, 'w').write(str(os.getpid()))\n"
-                 f"    time.sleep(0.05)\n")
+        child = (f"import os, time\nwhile True:\n    open({str(beat / 'pid.tmp')!r}, 'w').write(str(os.getpid()))\n"
+                 f"    os.replace({str(beat / 'pid.tmp')!r}, {str(beat / 'pid')!r})\n    time.sleep(0.05)\n")
         code = (f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}], "
                 f"start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
                 f"stderr=subprocess.DEVNULL)\ntime.sleep(0.5)\n")
@@ -483,6 +484,88 @@ class ConfinementKillsTheWholeRun(unittest.TestCase):
         pid = int((beat / "pid").read_text(encoding="utf-8"))
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+
+class SweepTargetsOnlyItsOwnRun(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
+    def test_no_run_can_write_another_runs_markers(self):
+        work = q.Path(tempfile.mkdtemp(prefix="work-")).resolve()
+        self.addCleanup(shutil.rmtree, work, True)
+        code = ("import sys\n"
+                "for path in sys.argv[1:]:\n"
+                "    try:\n"
+                "        open(path, 'w').write('x')\n"
+                "        print('WROTE', path)\n"
+                "    except PermissionError:\n"
+                "        print('DENIED', path)\n")
+        with q.opencode_session.Confinement() as sibling:
+            targets = [str(sibling.folder / "mark"), str(sibling.folder / "new.txt"),
+                       str(q.opencode_session.markers_root() / "planted.txt")]
+            for profile in ({}, {"writable": work}):  # the session profile and the collection profile
+                with q.opencode_session.Confinement(**profile) as run:
+                    proc = run.run([sys.executable, "-c", code] + targets, cwd=str(work), timeout=60)
+                self.assertEqual(proc.stdout.split(), [w for t in targets for w in ("DENIED", t)], profile)
+            self.assertEqual((sibling.folder / "mark").read_bytes(), b"")
+
+    def test_a_process_that_is_not_the_tested_one_is_never_signalled(self):
+        # The sweep saw (pid, start); before the signal the pid must still have that start time and the run's mark.
+        sentinel = subprocess.Popen(["/bin/sleep", "30"])
+        self.addCleanup(sentinel.kill)
+        time.sleep(0.2)
+        started = q.opencode_session._start_time(sentinel.pid) if sys.platform == "darwin" else "x"
+        with q.opencode_session.Confinement() as run, \
+                mock.patch.object(run, "processes",
+                                  side_effect=[[(sentinel.pid, "Thu Jan  1 00:00:00 1970")], [(sentinel.pid, started)], []]), \
+                mock.patch.object(q.opencode_session, "_sandbox_check",
+                                  return_value=lambda pid, path: 0 if path is None else 1):
+            run.kill_all()
+            self.assertEqual(run.signalled, [])
+        self.assertIsNone(sentinel.poll())
+
+
+class UnpackStaysInsideKeep(unittest.TestCase):
+    def archive(self, names):
+        import base64
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name in names:
+                info = tarfile.TarInfo(name)
+                info.size = 2
+                tar.addfile(info, io.BytesIO(b"ok"))
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+    def test_a_linked_parent_in_the_destination_cannot_lead_outside(self):
+        root = q.Path(tempfile.mkdtemp(prefix="out-")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        outside = root / "outside"
+        outside.mkdir()
+        keep = root / "results" / "project"
+        keep.mkdir(parents=True)
+        (keep / "csvsummary").symlink_to(outside)  # planted before the unpack
+        with self.assertRaises(ValueError):
+            q.unpack_project(self.archive(["csvsummary/load.py"]), keep)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_fresh_folder_is_made_and_renamed_into_place(self):
+        root = q.Path(tempfile.mkdtemp(prefix="out-")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        keep = root / "results" / "project"
+        q.unpack_project(self.archive(["csvsummary/load.py", "README.md"]), keep)
+        self.assertEqual(sorted(p.relative_to(root).as_posix() for p in root.rglob("*")),
+                         ["results", "results/project", "results/project/README.md", "results/project/csvsummary",
+                          "results/project/csvsummary/load.py"])
+
+    def test_output_inside_a_model_writable_folder_is_refused(self):
+        root = q.Path(tempfile.mkdtemp(prefix="out-")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        run_project = root / "run"
+        run_project.mkdir()
+        for keep in (root / "improve-oc-abc" / "keep", root / "improve-collect-x" / "work" / "keep",
+                     run_project / "keep"):
+            with self.assertRaises(ValueError, msg=str(keep)):
+                q.unpack_project(self.archive(["README.md"]), keep, also_refuse=[run_project])
+            self.assertFalse(keep.exists())
 
 
 class Defaults(unittest.TestCase):

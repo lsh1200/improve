@@ -79,8 +79,8 @@ def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None, mark=Non
     also no network at all and no writes anywhere except inside `writable` (plus /dev/null and the process's own
     descriptors), so the run's code cannot change the reference data, the checker or the run's own sandbox.
 
-    Both take a `mark` folder (Confinement): reading its `mark` file and writing anywhere in it are denied, which
-    lets the host find every process of the run later, however it detached."""
+    Both deny writing anywhere under markers_root(), and with a `mark` folder (Confinement) reading its `mark`
+    file, which lets the host find every process of the run later, however it detached."""
     home = real_path(home or Path.home())
     rules = ["(version 1)", "(allow default)"]
     if writable is not None:
@@ -88,9 +88,9 @@ def seatbelt_profile(exe=None, home=None, allow_read=(), writable=None, mark=Non
                   f'(allow file-write* (subpath "{real_path(writable)}"))',
                   '(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))']
     rules.append(f'(deny file-read* file-write* (subpath "{home}"))')
+    rules.append(f'(deny file-write* (subpath "{real_path(markers_root())}"))')  # every run's markers
     if mark is not None:
-        rules += [f'(deny file-write* (subpath "{real_path(mark)}"))',
-                  f'(deny file-read* (literal "{real_path(mark) / "mark"}"))']
+        rules.append(f'(deny file-read* (literal "{real_path(mark) / "mark"}"))')
     opened = ([real_path(exe).parent] if exe else []) + [real_path(d) for d in allow_read]
     for folder in opened:
         if folder == home or home in folder.parents:
@@ -107,24 +107,36 @@ def confine(argv, allow_read=(), writable=None, mark=None):
     return list(argv)
 
 
+def markers_root():
+    """The one folder holding every confined run's marker files. Only the host writes it: every confined profile,
+    session and collection alike, denies writing anywhere in it."""
+    return sandbox_root() / "improve-markers"
+
+
 class Confinement:
     """One confined run whose processes can all be found and killed, including any that left the process group
-    or session (setsid, double fork). The profile denies reading <folder>/mark and writing <folder>, which the
-    run cannot undo; a process belongs to the run when the kernel says it is sandboxed, may not read `mark`,
-    and may read the `control` file beside it (another app's sandbox would deny both). macOS only; elsewhere
-    only the process group is killed.
+    or session (setsid, double fork). Its marker folder, made by the host under markers_root(), holds `mark` and
+    `control`. No confined run can write under markers_root(); this run's profile also denies reading its own
+    `mark`. A process belongs to the run when the kernel says it is sandboxed, may not read this `mark` and may
+    read this `control` (another run reads this `mark`; another app's sandbox would deny both). Reading is denied
+    only for the run's own mark, since a root closed to reading would make every run look like every other; the
+    files are empty, so reading a sibling's reveals nothing. macOS only; elsewhere only the process group is
+    killed, and only after a timeout, while its leader is alive.
 
         with Confinement() as c:
             proc = c.run(argv, cwd=..., env=..., timeout=...)  # returns once nothing of the run is alive"""
 
     def __init__(self, writable=None, allow_read=()):
         self.writable, self.allow_read = writable, allow_read
-        base = sandbox_root()
-        refuse_home(base, "a confinement marker")
-        base.mkdir(parents=True, exist_ok=True)
-        self.folder = Path(tempfile.mkdtemp(prefix="improve-mark-", dir=base))
+        root = markers_root()
+        refuse_home(root, "a confinement marker")
+        root.mkdir(parents=True, exist_ok=True)
+        self.folder = Path(tempfile.mkdtemp(prefix="run-", dir=root))
         for name in ("mark", "control"):
             (self.folder / name).write_bytes(b"")
+        # Resolved once, now: the sweep never looks the paths up again.
+        self._mark, self._control = (str(real_path(self.folder / n)).encode() for n in ("mark", "control"))
+        self.signalled = []  # (pid, start time) of every process this run's sweep killed
 
     def __enter__(self):
         return self
@@ -135,42 +147,35 @@ class Confinement:
     def argv(self, argv):
         return confine(argv, allow_read=self.allow_read, writable=self.writable, mark=self.folder)
 
+    def _marked(self, check, pid):
+        return check(pid, None) == 1 and check(pid, self._mark) == 1 and check(pid, self._control) == 0
+
     def processes(self):
-        """pids of the run still alive (macOS); [] elsewhere."""
+        """[(pid, start time)] of the run's processes still alive (macOS); [] elsewhere."""
         if sys.platform != "darwin":
             return []
-        for name in ("mark", "control"):  # without both files every unsandboxed process would look marked
-            if not (self.folder / name).is_file():
-                raise RuntimeError(f"confinement marker {self.folder / name} is gone")
+        for path in (self._mark, self._control):  # without both files every unsandboxed process would look marked
+            if not os.path.isfile(path):
+                raise RuntimeError(f"confinement marker {path.decode()} is gone")
         check = _sandbox_check()
-        mark, control = (str(real_path(self.folder / n)).encode() for n in ("mark", "control"))
-        listing = subprocess.run(["/bin/ps", "-axo", "pid=,uid="], capture_output=True, text=True).stdout.split()
-        found = []
-        for pid, uid in zip(listing[::2], listing[1::2]):
-            pid = int(pid)
-            if int(uid) != os.getuid() or pid == os.getpid():
-                continue
-            if check(pid, None) == 1 and check(pid, mark) == 1 and check(pid, control) == 0:
-                found.append(pid)
-        return found
+        return [(pid, started) for pid, started in _own_processes() if pid != os.getpid() and self._marked(check, pid)]
 
-    def kill_all(self, group=None, timeout_s=30):
-        """SIGKILL the process group and every marked process until none is left; raise if some survive."""
+    def kill_all(self, timeout_s=30):
+        """SIGKILL every process of the run until none is left; raise if some survive. Just before each signal
+        the target is tested again: same pid, same start time, still marked; anything else is left alone."""
         deadline = time.monotonic() + timeout_s
         while True:
-            if group is not None and os.name != "nt":
-                try:
-                    os.killpg(group, 9)
-                except (ProcessLookupError, PermissionError):
-                    pass
             alive = self.processes()
             if not alive:
                 return
-            for pid in alive:
-                try:
-                    os.kill(pid, 9)
-                except ProcessLookupError:
-                    pass
+            check = _sandbox_check()
+            for pid, started in alive:
+                if _start_time(pid) == started and self._marked(check, pid):
+                    try:
+                        os.kill(pid, 9)
+                        self.signalled.append((pid, started))
+                    except ProcessLookupError:
+                        pass
             if time.monotonic() > deadline:
                 raise RuntimeError(f"processes of a confined run survived SIGKILL: {alive}")
             time.sleep(0.05)
@@ -196,13 +201,32 @@ class Confinement:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-        self.kill_all(group=proc.pid)
+            if sys.platform != "darwin" and os.name != "nt":  # leader alive and unreaped: its group id is ours
+                os.killpg(proc.pid, 9)
+        self.kill_all()
         proc.wait()
         for r in readers:
             r.join(timeout=10)
         if timed_out:
             raise subprocess.TimeoutExpired(argv, timeout, output="".join(chunks["out"]))
         return subprocess.CompletedProcess(argv, proc.returncode, "".join(chunks["out"]), "".join(chunks["err"]))
+
+
+def _own_processes():
+    """[(pid, start time)] of the user's processes."""
+    rows = subprocess.run(["/bin/ps", "-axo", "pid=,uid=,lstart="], capture_output=True, text=True).stdout
+    found = []
+    for line in rows.splitlines():
+        pid, uid, started = line.split(None, 2)
+        if int(uid) == os.getuid():
+            found.append((int(pid), started.strip()))
+    return found
+
+
+def _start_time(pid):
+    """The process's start time as ps prints it, or None when it is gone."""
+    out = subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return out.strip() or None
 
 
 def _sandbox_check():
