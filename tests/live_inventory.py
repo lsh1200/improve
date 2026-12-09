@@ -361,8 +361,8 @@ def case_test(c):
     head = first_line(out.text)
     c.expect("test: header names the shape", head.startswith("/improve !inv test · Look, don't touch (3) · "), head)
     c.expect("test: the entry's skill, from your inventory", "summary-detective (your inventory)" in head, head)
-    why = next((l for l in lines(out.text) if l.startswith("Why:")), "")
-    c.expect("test: says why the skill (the inventory step chose it)", "Skill:" in why and "inventory" in why.lower(), why)
+    why = next((l for l in lines(out.text) if l.startswith("Skill:")), "")
+    c.expect("test: a Skill line says why (the inventory step chose it)", "inventory" in why.lower(), why)
     c.expect("test: ends with Nothing ran.", last_line(out.text) == NOTHING_RAN, last_line(out.text))
     c.expect("test: wrote nothing", c.project() == files and c.inventory() == before and not wrote_anything([out]),
              wrote_anything([out]))

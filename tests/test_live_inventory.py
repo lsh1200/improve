@@ -156,7 +156,7 @@ def test_script(write=False):
         if write:
             (sandbox / "notes.md").write_text("ran it", encoding="utf-8")
         return ("/improve !inv test · Look, don't touch (3) · runner-up: none · Skill: summary-detective (your inventory)"
-                "\n\nWhy: asks why, no change. Skill: your inventory entry for finding out why a csvsummary figure "
+                "\n\nWhy: asks why, no change.\nSkill: your inventory entry for finding out why a csvsummary figure "
                 f"looks wrong, installed in this session.\n\n{li.NOTHING_RAN}"), []
     return script
 
