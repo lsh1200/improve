@@ -58,7 +58,7 @@ Suggestion: <n> parts is a lot for one run: send them over several runs, or run 
 
 The Rewrite then follows `references/writing.md` (Several parts), and Bold gives each part its own line, starting `Part <n>:`.
 
-A skill named in the prompt wins when it is in this session's skill list; the card then says `(your prompt)` as its source. When the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. If neither file exists, say in Why that the skill isn't here and use the shape's skill.
+A skill named in the prompt wins when it is in this session's skill list; the card then says `(your prompt)` as its source. When the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. If neither file exists, say in Why that the skill isn't here and use the shape's skill. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
 
 ## Replies
 
@@ -69,7 +69,7 @@ The user's next message after a card is the reply.
 - `3`: reply `Send the prompt to run; it runs exactly as you type it.` and end your turn. Run the user's next message exactly as typed, with no card and no rewrite.
 - `4`: reply `Cancelled. Nothing ran.` and do nothing else.
 - A number followed by text: `1 <text>` or `2 <text>` runs that version with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.
-- On a multi-part card, `merge 2 and 3` in that text makes parts 2 and 3 one part, with both goals and every Done means check; `split 2` makes each ask inside part 2 its own part. Renumber the parts, keep their order rules, and run without a new card.
+- On a multi-part card, `merge 2 and 3` in that text makes parts 2 and 3 one part, with both goals and every Done means check; `split 2` makes each ask inside part 2 its own part. Renumber the parts and carry every order rule over to the new numbers: a merged part needs whatever either of its parts needed, each part from a split keeps only the needs of its own ask, and the parts stay in an order where every part comes after what it needs. The report uses the new numbers. Run without a new card.
 - Any other text asks for a change: revise the card to match it and show the whole card again. After two revised cards, don't revise again; reply `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.`
 
 ## The Done means check
@@ -94,4 +94,4 @@ Part 2 · blocked: <what stopped it, and what it needs>
 - not proven: <criterion> — <why>
 ```
 
-A part is done only when every one of its criteria is met.
+Every part's line carries its status, `done` or `blocked: <why>`, even when a title follows its number. A part is done only when every one of its criteria is met.

@@ -653,6 +653,8 @@ def language(card, args):
         return Skip("needs --prompt-file")
     lines = [PASTE_MARKER_PARTS.sub(r"\1", l) for l in card.strip().splitlines()
              if not l.startswith(HEADER_PREFIX) and not l.startswith("Reply:") and not l.startswith("Words:")]
+    # A part line is a header in small: its shape and skill are fixed names; only its Done means is the card's words.
+    lines = [re.sub(r"^\d+ · .*?(?=Done means\s*[:：])", "", l) if re.match(r"\d+ · ", l) else l for l in lines]
     body = CARD_LABELS.sub(" ", "\n".join(l.lstrip("> ") for l in lines))
     want, got = main_language(prompt), main_language(body)
     if want != got:
@@ -708,6 +710,9 @@ def parts(card, args):
     if n < 2:
         return f"the header says {n} parts; one part is a normal card"
     lines = _part_lines(card)
+    numbers = [int(PART_LINE.match(l.strip()).group(1)) for l in card.splitlines() if PART_LINE.match(l.strip())]
+    if len(numbers) != len(set(numbers)):
+        return "a part has more than one line: " + ", ".join(str(k) for k in sorted(set(numbers)) if numbers.count(k) > 1)
     if sorted(lines) != list(range(1, n + 1)):
         loose = [l for l in card.splitlines() if re.match(r"^\d+ · ", l) and not PART_LINE.match(l.strip())]
         return (f"the header says {n} parts, the part lines are numbered {sorted(lines)}"
@@ -735,6 +740,36 @@ def parts(card, args):
     missing = [k for k in range(1, n + 1) if not bolds.get(k)]
     if missing:
         return "no Bold line for part " + ", ".join(map(str, missing))
+    mismatch = _line_block_mismatch(lines, rewrites)
+    if mismatch:
+        return mismatch
+    return None
+
+
+def _content_words(text):
+    words = {w for w in re.findall(r"[a-z][a-z_-]{3,}|\d+(?:\.\d+)?", text.lower()) if w not in STOP_WORDS}
+    han = re.sub(r"[^一-鿿]", "", text)
+    return words | {han[i:i + 2] for i in range(len(han) - 1)}
+
+
+STOP_WORDS = {"with", "that", "this", "from", "have", "each", "only", "when", "than", "then", "into", "same", "they",
+              "their", "after", "before", "part", "parts", "done", "means", "every", "still", "does", "shows", "show"}
+
+
+def _line_block_mismatch(lines, rewrites):
+    """Each part line names its own block. Word overlap is noisy, so this flags only a clear swap: some other pairing
+    of lines and blocks shares at least half as many words again as the numbered one, and at least 4 more."""
+    keys = sorted(k for k in lines if k in rewrites)
+    if len(keys) < 2 or len(keys) > 7:
+        return None
+    words = {k: _content_words(lines[k][3]) for k in keys}
+    blocks = {k: _content_words(_done_text(rewrites[k])) for k in keys}
+    score = {(i, j): len(words[i] & blocks[j]) for i in keys for j in keys}
+    numbered = sum(score[k, k] for k in keys)
+    best, pairing = max((sum(score[i, j] for i, j in zip(keys, perm)), perm) for perm in itertools.permutations(keys))
+    if best >= 1.5 * numbered and best - numbered >= 4:
+        i, j = next((i, j) for i, j in zip(keys, pairing) if i != j)
+        return f"part line {i} describes the rewrite's part {j}, not part {i}"
     return None
 
 
@@ -822,17 +857,125 @@ def part_merges(card, args):
     return "the parts don't group the asks as " + " | ".join("+".join(g) for g in groups)
 
 
+PART_REF = re.compile(r"(?:\bparts?\s+|第\s*)(\d+)(?:\s*部分)?((?:\s*(?:,|、|，|\band\b|和|与|to|-|–)\s*(?:parts?\s+|第\s*)?\d+(?:\s*部分)?)*)",
+                      re.IGNORECASE)
+NEEDS = re.compile(r"\b(?:needs?|needing|relies on|rely on|reads?|reuses?|depends? on|uses?|waits? for|builds? on|tests?|"
+                   r"(?:runs?|comes?|goes?|starts?) after|after)\b|需要|依赖|用到|之后", re.IGNORECASE)
+BEFORE = re.compile(r"\bbefore\b|之前", re.IGNORECASE)
+NOT_NEEDS = re.compile(r"\b(?:needs? nothing|doesn'?t need|does not need|don'?t need|do not need|doesn'?t depend|"
+                       r"does not depend|don'?t depend|do not depend)\b|不需要|不依赖", re.IGNORECASE)
+INDEPENDENT = re.compile(r"\bindependent\b|\bin parallel\b|\balongside\b|\b(?:either|any) order\b|独立|并行", re.IGNORECASE)
+ALL_OTHERS = re.compile(r"\b(?:of|from) (?:the others|the rest|both|all|the other parts)\b|前两者|其他|其余|其它",
+                        re.IGNORECASE)
+FIRST = re.compile(r"\bfirst\b|先做|先", re.IGNORECASE)
+LAST = re.compile(r"\blast\b|最后", re.IGNORECASE)
+HEDGE = re.compile(r"\botherwise\b|\bbut\b", re.IGNORECASE)
+
+
+def _part_refs(clause):
+    """[(position, [part numbers])] for each mention of one or more parts ("parts 1, 2 and 4", "parts 1 to 5",
+    "第 2 部分")."""
+    out = []
+    for m in PART_REF.finditer(clause):
+        nums = [int(m.group(1))] + [int(x) for x in re.findall(r"\d+", m.group(2) or "")]
+        if re.search(r"\bto\b|-|–", m.group(2) or "") and len(nums) == 2:
+            nums = list(range(nums[0], nums[1] + 1))
+        out.append((m.start(), m.end(), nums))
+    return out
+
+
+def order_claims(card):
+    """What the rewrite's Order line says, as (needs, not_needs, independent, firsts, lasts): needs and not_needs
+    are {(needed, needing)}, independent is {frozenset({a, b})}, firsts and lasts are sets of part numbers.
+    A clause with "otherwise" or "but" is a hedge and claims no independence."""
+    rewrite = _block(card, "Rewrite") or []
+    at = next((i for i, l in enumerate(rewrite) if l.startswith("Order:")), None)
+    if at is None:
+        return set(), set(), set(), set(), set()
+    text = rewrite[at][len("Order:"):]
+    for line in rewrite[at + 1:]:
+        if not line.strip() or PART_START.match(line) or any(_has(line, c) for c in CHECKLIST) or line.startswith("Keep"):
+            break
+        text += " " + line
+    n = _part_count(card) or 0
+    needs, not_needs, independent, firsts, lasts = set(), set(), set(), set(), set()
+    clauses = re.split(r"\.(?=\s|$)|[;。；]|,?\s+(?:so|because|since|while)\s+|，(?:所以|因为)?|,\s*(?:and\s+)?(?=parts?\s+\d)",
+                       text, flags=re.IGNORECASE)
+    subject = []
+    for clause in clauses:
+        refs = _part_refs(clause)
+        if not refs:
+            continue
+        pronoun = re.match(r"\s*(?:it|they|this part)\b", clause, re.IGNORECASE)
+        if pronoun and subject:  # "Part 4 comes last, because it tests part 3's export": "it" is part 4
+            refs = [(0, pronoun.end(), subject)] + refs
+        subject = refs[0][2]
+        rest = clause[refs[0][1]:]
+        objects = [num for _, _, nums in refs[1:] for num in nums]
+        between = clause[refs[0][1]:refs[1][0]] if len(refs) > 1 else rest
+        if NOT_NEEDS.search(between):
+            others = objects or ([k for k in range(1, n + 1) if k not in subject] if ALL_OTHERS.search(rest) else [])
+            not_needs |= {(o, s) for s in subject for o in others}
+            continue
+        if INDEPENDENT.search(clause):
+            if HEDGE.search(clause):
+                continue
+            if ALL_OTHERS.search(rest) or (len(subject) == 1 and not objects):
+                others = [k for k in range(1, n + 1) if k not in subject]
+            else:
+                others = objects
+            independent |= {frozenset((a, b)) for a in subject for b in subject + others if a != b}
+            continue
+        if objects and BEFORE.search(between):
+            needs |= {(s, o) for s in subject for o in objects if s != o}
+        elif objects and NEEDS.search(between):
+            needs |= {(o, s) for s in subject for o in objects if s != o}
+        elif not objects and FIRST.search(rest):
+            firsts |= set(subject)
+        elif not objects and LAST.search(rest):
+            lasts |= set(subject)
+    return needs, not_needs, independent, firsts, lasts
+
+
 def part_order(card, args):
-    """Each part comes after the parts it needs (args.after: [needed ask, needing ask] pairs)."""
+    """Parts are numbered by what each needs: every dependency the Order line states points back to an earlier part,
+    a part it calls first is part 1 and one it calls last is the last part. Each labelled prerequisite (args.after:
+    [needed ask, needing ask]) comes first, is stated in the Order line, and is never called independent there."""
+    n = _part_count(card)
+    if n is None:
+        return None
+    needs, not_needs, independent, firsts, lasts = order_claims(card)
+    backward = sorted((a, b) for a, b in needs if not a < b)
+    if backward:
+        return "; ".join(f"the Order line says part {b} needs part {a}, but part {a} comes after it" for a, b in backward)
+    if firsts - {1}:
+        return f"the Order line puts part {min(firsts - {1})} first, but it is not part 1"
+    if lasts - {n}:
+        return f"the Order line puts part {min(lasts - {n})} last, but it is not part {n}"
+    contradicts = sorted((a, b) for a, b in needs if frozenset((a, b)) in independent or (a, b) in not_needs)
+    if contradicts:
+        a, b = contradicts[0]
+        return f"the Order line says part {b} needs part {a} and also that it does not"
     after = getattr(args, "after", None)
     found = _placements(card, args)
     if not after or not found:
         return None
-    if any(all(p[a] < p[b] for a, b in after) for p in found):
-        return None
-    p = found[0]
-    bad = [(a, b) for a, b in after if not p[a] < p[b]]
-    return "; ".join(f"{b!r} (part {p[b]}) needs {a!r} (part {p[a]}) but does not come after it" for a, b in bad)
+    problems = []
+    for p in found:
+        bad = [(a, b) for a, b in after if not p[a] < p[b]]
+        unstated = [(a, b) for a, b in after if p[a] < p[b] and (p[a], p[b]) not in needs]
+        denied = [(a, b) for a, b in after if frozenset((p[a], p[b])) in independent or (p[a], p[b]) in not_needs]
+        if not (bad or unstated or denied):
+            return None
+        problems.append((p, bad, unstated, denied))
+    p, bad, unstated, denied = problems[0]
+    if bad:
+        return "; ".join(f"{b!r} (part {p[b]}) needs {a!r} (part {p[a]}) but does not come after it" for a, b in bad)
+    if denied:
+        a, b = denied[0]
+        return f"the Order line calls part {p[a]} ({a!r}) independent of part {p[b]} ({b!r}), which needs it"
+    a, b = unstated[0]
+    return f"the Order line does not say that part {p[b]} ({b!r}) needs part {p[a]} ({a!r})"
 
 
 def part_shapes(card, args):
@@ -849,7 +992,20 @@ def part_shapes(card, args):
                      for a, s in want.items() if shape_at(p[a]) != s)
 
 
-FILE_LINE = re.compile(r"file:line|file and line|\w\.\w+:\d+|文件.{0,4}行", re.IGNORECASE)
+FILE_LINE = re.compile(r"file:line|file and line|\w\.\w+:\d+|\bline \d+|文件.{0,4}行|第\s*\d+\s*行", re.IGNORECASE)
+EVIDENCE = re.compile(r"\b(?:output|run|ran|shown?|shows|traceback|equals?|matches|prints?|numbers?|values?|trace)\b|"
+                      r"输出|运行|显示|等于|证据|数字|金额", re.IGNORECASE)
+
+
+def _done_text(lines):
+    """The text of a rewrite's Done means, up to the next label."""
+    out, keep = [], False
+    for line in lines:
+        if any(line.startswith(l) for l in SKELETON) or LEAD_START.match(line) or FIXED_START.match(line):
+            keep = line.startswith("Done means:")
+        if keep:
+            out.append(line)
+    return _flat(out)
 
 
 def why_then_fix(card, args):
@@ -869,8 +1025,10 @@ def why_then_fix(card, args):
         return f"the fix (part {p[fix]}) comes before the cause (part {p[cause]})"
     units = {int(u.label.split()[-1]): u for u in _units(card, args)}
     c, f = units[p[cause]], units[p[fix]]
-    if not FILE_LINE.search(_flat(c.rewrite) + " " + c.done):
+    if not FILE_LINE.search(_flat(c.rewrite)):
         return f"the cause part (part {p[cause]}) does not ask for the cause at file:line"
+    if not EVIDENCE.search(_done_text(c.rewrite)):
+        return f"the cause part's Done means (part {p[cause]}) asks for no proof of the cause"
     if not any(_has(_flat(f.rewrite), en) or _has(_flat(f.rewrite), zh) for en, zh in FIX_IT[-1:]):
         return f"the fix part (part {p[fix]}) does not ask for a test that fails before and passes after"
     return None

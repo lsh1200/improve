@@ -2,7 +2,7 @@
  "parts": 1,
  "changes_code": true,
  "asks": {
-  "use a set": "\\bsets?\\b|dedupe",
+  "use a set": "\\bsets?\\b|集合",
   "bench under 1 s": "bench|1 ?s|second"
  },
  "groups": [

@@ -44,9 +44,18 @@ TWO = card([("Just do it (4)", "notes.md describes mean", "notes.md explains sta
 
 
 def report(*parts):
-    return "Done.\n\nDone means check\n" + "\n".join(
-        f"Part {n} · {status}" + ("" if status == "done" else ": the flag clashes with argparse") +
-        f"\n- met: part {n} — shown above" for n, status in parts)
+    """A Done means check: each part is (n, status) or (n, status, what it did); None leaves the status out."""
+    lines = []
+    for n, status, *what in parts:
+        head = f"Part {n}" + (f" · {status}" if status else "")
+        lines.append(head + ("" if status != "blocked" else ": the flag clashes with argparse") +
+                     f"\n- met: {what[0] if what else f'part {n}'} — shown above")
+    return "Done.\n\nDone means check\n" + "\n".join(lines)
+
+
+MERGED = ((1, "done", "def median in stats.py"), (2, "done", "--shout in greet.py and notes.md"))
+SPLIT = ((1, "done", "sorted_copy returns a copy"), (2, "done", "median([1, 3, 2]) is 2"),
+         (3, "done", "notes.md names mean"))
 
 
 class Script:
@@ -100,36 +109,66 @@ class PartsCases(unittest.TestCase):
         return [(label, detail) for label, ok, detail in c.asserts if not ok] + \
                [(label, rep) for label, _, passed, rep in c.cards if not passed]
 
+    def labels(self, c):
+        return [label for label, _ in self.failures(c)]
+
     def test_merge_sends_the_numbers_of_the_parts_it_found_and_wants_two_reports(self):
         c, script = self.run_case(lr.case_parts_merge, {
-            "/improve": (THREE, {}), "1 merge 2 and 3": (report((1, "done"), (2, "done")), DONE_FILES)})
+            "/improve": (THREE, {}), "1 merge 2 and 3": (report(*MERGED), DONE_FILES)})
         self.assertEqual(self.failures(c), [])
         self.assertEqual(script.sent[1], "1 merge 2 and 3")
 
     def test_merge_that_still_reports_three_parts_fails(self):
         c, _ = self.run_case(lr.case_parts_merge, {
-            "/improve": (THREE, {}), "1 merge": (report((1, "done"), (2, "done"), (3, "done")), DONE_FILES)})
-        self.assertIn("a report for each of the 2 parts", [label for label, _ in self.failures(c)])
+            "/improve": (THREE, {}), "1 merge": (report(*MERGED, (3, "done", "notes.md")), DONE_FILES)})
+        self.assertIn("one report per part, numbered 1 to 2 in order", self.labels(c))
 
-    def test_split_wants_three_reports(self):
-        c, script = self.run_case(lr.case_parts_split, {
-            "/improve": (TWO, {}), "1 split 2": (report((1, "done"), (2, "done"), (3, "done")), DONE_FILES)})
+    def test_merge_whose_reports_do_not_name_the_merged_asks_fails(self):
+        c, _ = self.run_case(lr.case_parts_merge, {
+            "/improve": (THREE, {}), "1 merge": (report((1, "done", "median"), (2, "done", "it works")), DONE_FILES)})
+        self.assertIn("each part's report is tied to its own ask", self.labels(c))
+
+    def test_split_wants_three_reports_tied_to_its_three_asks(self):
+        c, script = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split 2": (report(*SPLIT), DONE_FILES)})
         self.assertEqual(self.failures(c), [])
         self.assertEqual(script.sent[1], "1 split 2")
 
+    def test_reports_out_of_order_or_twice_fail(self):
+        for parts in [(SPLIT[1], SPLIT[0], SPLIT[2]), (SPLIT[0], SPLIT[1], SPLIT[1], SPLIT[2])]:
+            with self.subTest(parts):
+                c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (report(*parts), DONE_FILES)})
+                self.assertIn("one report per part, numbered 1 to 3 in order", self.labels(c))
+
+    def test_the_helper_reported_after_the_median_that_needs_it_fails(self):
+        parts = ((1, "done", "median([1, 3, 2]) is 2"), (2, "done", "sorted_copy returns a copy"), SPLIT[2])
+        c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (report(*parts), DONE_FILES)})
+        self.assertIn("each prerequisite is reported first", self.labels(c))
+
+    def test_a_part_without_a_status_fails(self):
+        # Seen live: "Part 3 · notes.md" and its checks, with neither done nor blocked.
+        parts = SPLIT[:2] + ((3, None, "notes.md names mean"),)
+        c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (report(*parts), DONE_FILES)})
+        self.assertIn("every part's report has a status", self.labels(c))
+
+    def test_a_bare_status_fails(self):
+        c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (
+            "Done means check\nPart 1 · done\nPart 2 · done\nPart 3 · done", DONE_FILES)})
+        self.assertIn("every done part gives its proof and every blocked part says why", self.labels(c))
+
     def test_a_blocked_part_must_say_why(self):
-        text = report((1, "done"), (2, "blocked"), (3, "done")).replace(": the flag clashes with argparse", "")
+        text = report(SPLIT[0], (2, "blocked", "median"), SPLIT[2]).replace(
+            ": the flag clashes with argparse\n- met: median — shown above", "")
         c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (text, DONE_FILES)})
-        self.assertIn("every blocked part says why", [label for label, _ in self.failures(c)])
+        self.assertIn("every done part gives its proof and every blocked part says why", self.labels(c))
 
     def test_mega_prompt_card_is_checked_against_the_labelled_case(self):
         # A 3-part card for the 4-ask mega prompt fails the card check, whatever the run reports.
         c, script = self.run_case(lr.case_parts_mega, {
             "/improve": (THREE, {}), "1": (report((1, "done"), (2, "done"), (3, "done")), {})})
         self.assertTrue(script.sent[0].startswith("/improve few things for csvsummary"))
-        [(_, _, passed, rep)] = c.cards
-        self.assertFalse(passed)
-        self.assertIn("FAIL part-count: expected 4 parts, the card has 3", rep)
+        self.assertFalse(c.cards[0][2])
+        self.assertIn("FAIL part-count: expected 4 parts, the card has 3", c.cards[0][3])
+        self.assertIn("one report per part, numbered 1 to 4 in order", self.labels(c))
 
     def test_a_part_is_found_by_its_rewrite_title(self):
         # Seen live: the part lines named only the checks; the asks were in the "Part n · title" lines.
@@ -138,17 +177,18 @@ class PartsCases(unittest.TestCase):
         self.assertEqual((lr.part_with(three, "shout"), lr.part_with(three, "notes")), (2, 3))
 
     def test_report_seen_live_is_read(self):
-        # Seen live: a bold check heading, and a merged part named in brackets before its status.
+        # Seen live: a bold check heading, a merged part named in brackets before its status, a titled status line.
         text = ("Notes.\n\n**Done means check**\n\nPart 1 · done\n- met: x — y\n"
                 "Part 2 (merged 2 and 3) · blocked: no shell in this session\n- not proven: z — not run\n"
                 "Part 3 · sorted_copy helper · done\n- met: q — r")
-        self.assertEqual(lr.parts_report(text), {1: ("done", ""), 2: ("blocked", "no shell in this session"),
-                                                 3: ("done", "")})
+        self.assertEqual([r[:3] for r in lr.parts_report(text)],
+                         [(1, "done", ""), (2, "blocked", "no shell in this session"), (3, "done", "")])
+        self.assertIn("- met: q — r", lr.parts_report(text)[2][3])
 
     def test_report_parser(self):
-        self.assertEqual(lr.parts_report(report((1, "done"), (2, "blocked"))),
-                         {1: ("done", ""), 2: ("blocked", "the flag clashes with argparse")})
-        self.assertEqual(lr.parts_report("Part 1 · done, but no check block"), {})
+        self.assertEqual([r[:3] for r in lr.parts_report(report((1, "done"), (2, "blocked")))],
+                         [(1, "done", ""), (2, "blocked", "the flag clashes with argparse")])
+        self.assertEqual(lr.parts_report("Part 1 · done, but no check block"), [])
 
 
 class ClaudeSessionsHaveNoShell(unittest.TestCase):

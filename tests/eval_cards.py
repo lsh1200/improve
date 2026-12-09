@@ -68,7 +68,8 @@ def card_parts(text):
     return 1 if re.search(r"^/improve · ", text or "", re.MULTILINE) else None
 
 
-SPLIT_RULES = {"count": "part-count", "merges": "part-merges", "order": "part-order"}
+SPLIT_RULES = {"count": "part-count", "merges": "part-merges", "order": "part-order", "lines": "parts",
+               "cause proof": "why-then-fix"}
 
 
 def split_scores(expect, failed_rules):
@@ -407,8 +408,8 @@ def _yes(ok):
 def render(results):
     split = any(r.split for r in results)
     if split:
-        lines = ["| case | run | expected parts | card's parts | merges | order | checker | judge | time s | tokens |",
-                 "|---|---|---|---|---|---|---|---|---|---|"]
+        lines = ["| case | run | expected parts | card's parts | merges | order | part lines | cause proof | checker | "
+                 "judge | time s | tokens |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     else:
         lines = ["| case | run | expected shape | card's shape | checker | judge | time s | tokens |",
                  "|---|---|---|---|---|---|---|---|"]
@@ -419,13 +420,14 @@ def render(results):
         judged = ", ".join(f"{k} {'pass' if v else 'fail'}" for k, v in r.judge.items()) or "-"
         if split:
             middle = (f"{r.expected_parts} | {r.actual_parts if r.actual_parts else 'no card'} | "
-                      f"{_yes(r.split.get('merges'))} | {_yes(r.split.get('order'))}")
+                      f"{_yes(r.split.get('merges'))} | {_yes(r.split.get('order'))} | "
+                      f"{_yes(r.split.get('lines'))} | {_yes(r.split.get('cause proof'))}")
         else:
             middle = f"{r.expected_shape} | {r.actual_shape if r.actual_shape else 'no card'}"
         lines.append(f"| {r.case} | {r.run} | {middle} | {checker} | {judged} | {r.wall_s:.0f} | {r.tokens} |")
     t = totals(results)
     lines.append("")
-    first = ("count, merges and order right", t["split"]) if split else ("shape", t["shape"])
+    first = ("count, merges, order, part lines and cause proof right", t["split"]) if split else ("shape", t["shape"])
     lines.append("Totals: " + " · ".join(f"{label} {a}/{b}" for label, (a, b) in
                                          (first, ("checker", t["checker"]),
                                           ("judge items", t["judge"]), ("cards passing", t["cards"]))))

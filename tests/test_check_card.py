@@ -1002,5 +1002,98 @@ class MultiPart(unittest.TestCase):
         self.assertEqual(set(self.failing(card, shape=4)), {"parts"})
 
 
+PARTS_FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "parts")
+PARTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "evals", "parts")
+
+
+class SplitIsCountedStrictly(unittest.TestCase):
+    """Saved Haiku cards from ticket 19's confirmation round, and mutations of good ones that an earlier checker
+    passed: the parts must be the case's parts, numbered so every prerequisite comes first, with an Order line that
+    agrees with the blocks, one line per part, and the cause part asking for its proof."""
+
+    def failing(self, card, case, **change):
+        sys.path.insert(0, os.path.dirname(CHECKER))
+        import check_card, eval_cards, eval_cases
+        c = eval_cases.load_card(os.path.join(PARTS_DIR, case))
+        args = eval_cards.checker_args(dict(c.expect, **change), c.message)
+        return {n: d for n, d in check_card.check(card, args) if d is not None and not isinstance(d, check_card.Skip)}
+
+    def card(self, name):
+        with open(os.path.join(PARTS_FIXTURES, name), encoding="utf-8") as f:
+            return f.read()
+
+    def split_rules(self, failing):
+        return set(failing) & {"parts", "part-count", "part-merges", "part-order", "part-shapes", "why-then-fix"}
+
+    def test_good_saved_cards_pass_the_split_rules(self):
+        for name, case in [("m02-why-fix-run2.txt", "m02-why-fix"), ("m05-one-is-how-run1.txt", "m05-one-is-how"),
+                           ("m01-mega-run1.txt", "m01-mega"), ("m08-needs-the-other-run2.txt", "m08-needs-the-other")]:
+            with self.subTest(name):
+                self.assertEqual(self.split_rules(self.failing(self.card(name), case)), set())
+
+    def test_saved_cards_the_checker_once_misread(self):
+        # A file name's dot ends no sentence and "the same function as part 1" is no clause; "it" after "because"
+        # is the clause's own part; "parts 1 to 5 are independent of each other" says nothing of part 6; word overlap
+        # between part lines and blocks is noisy; Chinese "第 12 行" is a line number.
+        for name, case, rules in [
+                ("r1-m08-needs-the-other-run1.txt", "m08-needs-the-other", {"part-order"}),
+                ("m01-mega-run2.txt", "m01-mega", {"part-order"}),
+                ("r1-m07-seven-asks-run3.txt", "m07-seven-asks", {"part-order"}),
+                ("r1-m01-mega-run2.txt", "m01-mega", {"parts"}),
+                ("m07-seven-asks-run1.txt", "m07-seven-asks", {"parts"}),
+                ("r1-m09-chinese-why-fix-run2.txt", "m09-chinese-why-fix", {"parts", "why-then-fix", "part-order"}),
+                ("m09-chinese-why-fix-run2.txt", "m09-chinese-why-fix", {"parts", "why-then-fix", "part-order"})]:
+            with self.subTest(name):
+                self.assertEqual(set(self.failing(self.card(name), case)) & rules, set())
+
+    def test_part_lines_keep_their_fixed_english_names_on_a_chinese_card(self):
+        failing = self.failing(self.card("r1-m09-chinese-why-fix-run2.txt"), "m09-chinese-why-fix")
+        self.assertNotIn("line 6", failing.get("language", ""))
+
+    def test_a_prerequisite_numbered_after_its_dependent_fails(self):
+        # "Part 2 goes first, because parts 1 and 3 rely on the region names it normalises."
+        self.assertIn("part-order", self.failing(self.card("m01-mega-run3.txt"), "m01-mega"))
+        # "part 7 (average) and part 4 (--top) ... go first", "part 5 finishes before part 3"
+        self.assertIn("part-order", self.failing(self.card("m07-seven-asks-run1.txt"), "m07-seven-asks"))
+
+    def test_a_prerequisite_called_independent_fails(self):
+        # "Part 2 needs the cause Part 1 finds. Parts 1 and 3 are independent of the others."
+        self.assertIn("part-order", self.failing(self.card("m09-chinese-why-fix-run3.txt"), "m09-chinese-why-fix"))
+
+    def test_reversed_order_line_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace("Part 2 needs the cause Part 1 found, so run Part 1 first.",
+                                                         "Part 1 needs the fix Part 2 makes, so run Part 2 first.")
+        self.assertIn("part-order", self.failing(card, "m02-why-fix"))
+
+    def test_order_line_that_skips_a_labelled_dependency_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace("Part 2 needs the cause Part 1 found, so run Part 1 first.",
+                                                         "the two parts are independent.")
+        self.assertIn("part-order", self.failing(card, "m02-why-fix"))
+
+    def test_reversed_blocks_fail(self):
+        card = self.card("m02-why-fix-run2.txt")
+        a, b = card.index("> Part 1 ·"), card.index("> Part 2 ·")
+        end = card.index("\nBold\n")
+        one, two = card[a:b], card[b:end]
+        swapped = card[:a] + two.replace("Part 2 ·", "Part 1 ·") + "\n" + one.replace("Part 1 ·", "Part 2 ·").rstrip("\n") + card[end:]
+        self.assertTrue(self.split_rules(self.failing(swapped, "m02-why-fix")), "reversed blocks passed")
+
+    def test_duplicated_part_line_fails(self):
+        card = self.card("m02-why-fix-run2.txt")
+        line = next(l for l in card.splitlines() if l.startswith("2 · "))
+        self.assertIn("parts", self.failing(card.replace(line, line + "\n" + line), "m02-why-fix"))
+
+    def test_cause_part_without_its_proof_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace(
+            "> Done means: before any change, the gap between Revenue and the four region lines of `python -m csvsummary data/orders.csv` equals the revenue of A1034, A1036 and A1038 (206.00 by hand), and `git status` shows no changed files.",
+            "> Done means: the cause is named.")
+        self.assertIn("why-then-fix", self.failing(card, "m02-why-fix"))
+
+    def test_a_list_in_place_of_the_set_fails(self):
+        card = self.card("m05-one-is-how-run1.txt").replace("in a set instead of a list", "in a list").replace(
+            "against a set", "against a list")
+        self.assertIn("part-merges", self.failing(card, "m05-one-is-how"))
+
+
 if __name__ == "__main__":
     unittest.main()

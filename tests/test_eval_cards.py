@@ -462,7 +462,7 @@ MULTI = "/improve · 3 parts\n\nWhy: x"
 def split_result(case, run, parts, count=True, merges=True, order=True):
     r = result(case, run, None, None)
     r.expected_parts, r.actual_parts = 3, parts
-    r.split = {"count": count, "merges": merges, "order": order}
+    r.split = {"count": count, "merges": merges, "order": order, "lines": True, "cause proof": True}
     return r
 
 
@@ -477,12 +477,13 @@ class SplitScores(unittest.TestCase):
     def test_scores_come_from_the_part_rules(self):
         expect = {"parts": 3, "asks": {"a": "a"}, "groups": [["a"]]}
         self.assertEqual(ec.split_scores(expect, ["part-order", "no-caps"]),
-                         {"count": True, "merges": True, "order": False})
+                         {"count": True, "merges": True, "order": False, "lines": True, "cause proof": True})
         self.assertEqual(ec.split_scores({"shape": 4, "parts": 1}, ["part-order"]), {})
 
     def test_no_card_scores_nothing_right(self):
         expect = {"parts": 3, "asks": {"a": "a"}, "groups": [["a"]]}
-        self.assertEqual(ec.split_scores(expect, ["session"]), {"count": False, "merges": False, "order": False})
+        self.assertEqual(ec.split_scores(expect, ["session"]), {"count": False, "merges": False, "order": False, "lines": False,
+                                                                   "cause proof": False})
 
     def test_totals_and_table(self):
         results = [split_result("card-m01", 1, 3), split_result("card-m01", 2, 2, count=False, merges=False),
@@ -492,7 +493,7 @@ class SplitScores(unittest.TestCase):
         self.assertEqual(t["shape"], (0, 0))  # split cases label no single shape
         text = ec.render(results)
         self.assertIn("| card-m01 | 2 | 3 | 2 | no | yes |", text)
-        self.assertIn("count, merges and order right 1/3", text)
+        self.assertIn("count, merges, order, part lines and cause proof right 1/3", text)
 
     def test_shape_only_tables_stay_as_they_were(self):
         self.assertNotIn("merges", ec.render([result("card-a", 1, 4, 4)]))
@@ -534,13 +535,13 @@ class RunOne(unittest.TestCase):
     def test_split_case_is_scored_from_the_card(self):
         r = ec.run_one(CardDriver(self.tc.MULTI_CARD), self.case(dict(self.tc.MULTI_EXPECT)), 1, {})
         self.assertEqual((r.expected_parts, r.actual_parts), (3, 3))
-        self.assertEqual(r.split, {"count": True, "merges": True, "order": True})
+        self.assertEqual(r.split, {"count": True, "merges": True, "order": True, "lines": True, "cause proof": True})
         self.assertTrue(r.passed, r.failed_rules)
 
     def test_wrong_order_is_scored(self):
         expect = dict(self.tc.MULTI_EXPECT, after=[["readme", "cause"]])
         r = ec.run_one(CardDriver(self.tc.MULTI_CARD), self.case(expect), 1, {})
-        self.assertEqual(r.split, {"count": True, "merges": True, "order": False})
+        self.assertEqual(r.split, {"count": True, "merges": True, "order": False, "lines": True, "cause proof": True})
 
     def test_a_skipped_rule_does_not_fail_the_card(self):
         # A case that doesn't say whether the work changes code skips the fix-it rule; that is no failure.

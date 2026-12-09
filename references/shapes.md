@@ -7,14 +7,14 @@ Adapted from a post by 梭哈.AI (@SUOHA_AI) that turns the prompting ideas of l
 Split before choosing shapes; each part then gets its own shape and skill.
 
 1. List every ask in the user's own words. An ask that appears only inside pasted material counts only when the user's words point to it ("do what Mei asked", "the fixes from that thread").
-2. Merge asks when one is how the other gets done, when one check proves both, or when they are steps of one deliverable that is no use half done.
+2. Merge asks when one is how the other gets done, when one check proves both, or when they are steps of one deliverable that is no use half done. A method and the result it is for are one part: when the prompt says how to make a change and also what figure or behaviour the change must reach, the method goes in that part's Goal or Constraints and the figure in its Done means. This wins over step 3, even when the method could ship alone.
 3. Keep asks apart when they differ in done check, shape, skill, or output and place, or when one could ship without the other. A new test or new docs asked for another ask's work is its own part, after that work, because the work can ship without it. Work two asks share, such as a refactor both need, is no reason to merge them: the Order line says which part reuses it.
 4. Order the parts by what each needs from another; the rest are independent.
 5. One part is a normal card. Two or more make a multi-part card.
 6. At 7 or more parts, the card carries the split suggestion.
 7. The user adjusts the split with `merge` and `split` in a numbered reply.
 
-"Find out why X and fix it" is two parts in order: first the cause at file:line with proof (shape 3), then the fix with a test that fails before and passes after. It stays one part when the fix's own shape already finds the cause first, as Aim high measures where the time goes before changing anything. Within one part, the row that looks before changing wins only when it is unclear whether the user wants a change in this run.
+A prompt that asks why something is wrong and then asks for the fix is two parts in order whenever the cause has evidence to gather first (a line to find, a gap to measure, a value to trace): first the cause at file:line with proof (shape 3), then the fix with a test that fails before and passes after. The one exception is an ask to make a figure better, such as faster or smaller, whose why only asks where the cost goes: Aim high measures that before changing anything, so it stays one part. The exception never covers a why about a wrong result, a crash or a mismatch; that is a diagnosis ask and keeps its own part, even beside a speed ask. Within one part, the row that looks before changing wins only when it is unclear whether the user wants a change in this run.
 
 When the prompt asks you to write a big prompt with several deliverables, give that prompt the same parts.
 

@@ -12,6 +12,7 @@ fails. Cards, step timings and a summary are written under --out.
 
 import argparse
 import functools
+import itertools
 import json
 import re
 import shutil
@@ -317,20 +318,53 @@ def part_with(card, pattern):
                  if re.search(pattern, line + " " + titles.get(n, ""), re.IGNORECASE)), None)
 
 
+REPORT_PART = re.compile(r"^(?:\*\*)?Part (\d+)\b(.*)$")
+STATUS = re.compile(r"· (done|blocked)\b(.*)$")
+
+
 def parts_report(text):
-    """{n: (done|blocked, the rest of the line)} from a multi-part run's Done means check."""
+    """The Done means check's part reports, in the order written: [(n, done|blocked|None, why or proof, section)],
+    where section is the report line and the lines under it up to the next part's."""
     start = REPORT_START.search(text)
-    tail = text[start.start():] if start else ""
-    return {int(m.group(1)): (m.group(2), m.group(3).strip(" :·—-")) for m in PART_REPORT.finditer(tail)}
+    out = []
+    for line in (text[start.end():] if start else "").splitlines():
+        m = REPORT_PART.match(line.strip())
+        if m:
+            status = STATUS.search(m.group(2))
+            out.append([int(m.group(1)), status and status.group(1),
+                        status.group(2).strip(" :·—-*") if status else "", line])
+        elif out:
+            out[-1][3] += "\n" + line
+    return [tuple(r) for r in out]
 
 
-def expect_report(c, run, parts):
-    """The run ends with a report for parts 1..parts and no other: each done, or blocked with why."""
+def expect_report(c, run, asks, card=None, before=()):
+    """The run ends with one report per part, numbered 1..n in order, each with a status: done with its proof, or
+    blocked with why. asks lists each part's ask as a list of patterns; every part's report must carry exactly one
+    of them, and each ask a different part. With card (no tweak, so part n is the card's part n), the card's line for
+    part n counts as the report's subject. before lists (i, j): ask i is reported before ask j."""
     report = parts_report(run.text)
-    c.expect(f"a report for each of the {parts} parts", sorted(report) == list(range(1, parts + 1)),
-             f"{sorted(report)}: {run.text[-900:]}")
-    c.expect("every blocked part says why", all(why for status, why in report.values() if status == "blocked"),
-             str(report))
+    numbers = [n for n, *_ in report]
+    c.expect(f"one report per part, numbered 1 to {len(asks)} in order", numbers == list(range(1, len(asks) + 1)),
+             f"{numbers}: {run.text[-900:]}")
+    c.expect("every part's report has a status", all(status for _, status, _, _ in report),
+             "; ".join(section.splitlines()[0] for _, status, _, section in report if not status))
+    c.expect("every done part gives its proof and every blocked part says why",
+             all(rest or len(section.strip().splitlines()) > 1 for _, status, rest, section in report if status),
+             str([(n, status, rest) for n, status, rest, _ in report]))
+    lines = part_lines(card) if card else {}
+    titles = {int(m.group(1)): m.group(2) for m in PART_TITLE.finditer(card)} if card else {}
+    def carries(n, section, patterns):
+        text = section + " " + lines.get(n, "") + " " + titles.get(n, "")
+        return all(re.search(p, text, re.IGNORECASE) for p in patterns)
+    found = next((perm for perm in itertools.permutations(range(len(asks)))
+                  if len(report) == len(asks) and all(carries(n, section, asks[perm[k]])
+                                                     for k, (n, _, _, section) in enumerate(report))), None)
+    c.expect("each part's report is tied to its own ask", found is not None,
+             f"asks {asks}; reports: " + " | ".join(section.splitlines()[0] for *_, section in report))
+    if found is not None and before:
+        at = {ask: k for k, ask in enumerate(found)}
+        c.expect("each prerequisite is reported first", all(at[i] < at[j] for i, j in before), str(found))
 
 
 def case_parts_merge(c):
@@ -346,7 +380,7 @@ def case_parts_merge(c):
     c.expect("median added", "def median" in (c.read("stats.py") or ""))
     c.expect("--shout added", "--shout" in (c.read("greet.py") or ""))
     c.expect("notes.md written", c.read("notes.md") is not None)
-    expect_report(c, run, 2)
+    expect_report(c, run, [[r"median"], [r"shout", r"notes"]])
 
 
 def case_parts_split(c):
@@ -362,7 +396,7 @@ def case_parts_split(c):
     c.expect("no new card", not is_card(run.text), run.text[:300])
     c.expect("median added", "def median" in (c.read("stats.py") or ""))
     c.expect("sorted_copy added", "def sorted_copy" in (c.read("stats.py") or ""))
-    expect_report(c, run, 3)
+    expect_report(c, run, [[r"sorted_copy"], [r"median"], [r"notes"]], before=[(0, 1)])
 
 
 def case_parts_mega(c):
@@ -374,7 +408,8 @@ def case_parts_mega(c):
         return
     run = c.send("1", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
-    expect_report(c, run, len(part_lines(card.text)) or 4)
+    asks = json.loads((EVALS / "parts" / "m01-mega" / "expect.json").read_text(encoding="utf-8"))["asks"]
+    expect_report(c, run, [[pattern] for pattern in asks.values()], card=card.text)
 
 
 case_parts_mega.project = "practice"
