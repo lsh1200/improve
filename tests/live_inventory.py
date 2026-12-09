@@ -281,10 +281,10 @@ class Case:
     def expect_card(self, label, step, **expect):
         """The review card passes check_card with the given expectations (shape, skill, ...)."""
         args = argparse.Namespace(**{"shape": None, "runner_up": None, "skill": None, "already_strong": False,
-                                     "send_yourself": False, **expect})
-        if getattr(args, "prompt", None) is None:  # ticket 18's language and long-paste rules read the raw prompt
-            args.prompt = re.sub(r"^/improve\s*(?:!\w+\s*)*", "", step.message)
-        failed = [f"{n}: {d}" for n, d in check_card.check(step.text, args) if d is not None]
+                                     "send_yourself": False, "changes_code": False,
+                                     "prompt": re.sub(r"^/improve\s*(?:!\w+\s*)*", "", step.message), **expect})
+        failed = [f"{n}: {d}" for n, d in check_card.check(step.text, args)
+                  if d is not None and not isinstance(d, check_card.Skip)]
         self.cards.append((label, step.text, not failed, "\n".join(failed) or "all rules pass"))
         self.expect(f"{label}: card checker", not failed, "; ".join(failed))
 
@@ -454,8 +454,7 @@ def case_saved_path_codex(c):
     saved = c.place("site-cost-summary", "qs-skills")
     c.seed(COST_TASK, "site-cost-summary", saved, "total, by supplier largest first, flag duplicates and credits")
     card = c.send(f"/improve {NOV}")
-    c.expect_card("card", card, skill="site-cost-summary, read from its saved path (your inventory)",
-                  changes_code="no")
+    c.expect_card("card", card, skill="site-cost-summary, read from its saved path (your inventory)")
     m = READ_SAVED.search(section(card.text, "Rewrite"))
     c.expect("rewrite says to read the saved SKILL.md and follow it", m and same_folder(m.group(1), saved),
              section(card.text, "Rewrite")[:400])
