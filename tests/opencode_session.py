@@ -40,6 +40,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from claude_session import REPO, SKILL_FILES, skill_digest
 
@@ -509,8 +510,73 @@ def environment(sandbox, improve_data_dir=None, allow_dirs=()):
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local" / "share"),
                XDG_STATE_HOME=str(home / ".local" / "state"), XDG_CACHE_HOME=str(home / ".cache"),
                OPENCODE_DISABLE_FILEWATCHER="1", OPENCODE_DISABLE_AUTOUPDATE="1",
-               OPENCODE_CONFIG_CONTENT=json.dumps(permissions(allow_dirs)), IMPROVE_DATA_DIR=str(improve_data_dir or Path(sandbox) / ".improve-data"))
+               OPENCODE_CONFIG_CONTENT=json.dumps({**extra_providers(), **permissions(allow_dirs)}),
+               IMPROVE_DATA_DIR=str(improve_data_dir or Path(sandbox) / ".improve-data"))
     return env
+
+
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+PLAIN = re.compile(r"[\w@./:+ ()-]{1,120}\Z")  # a package, model id or display name: no URL can hide a query here
+
+
+def extra_providers():
+    """A `provider` block for a local model, built from the OpenCode config file IMPROVE_OPENCODE_PROVIDERS names
+    (used as --model <provider>/<model>). The block travels in the session's environment, which every shell command
+    the model runs inherits, so it is rebuilt from an allowlist and nothing else of the file is passed on: per
+    provider `npm`, `name`, `options.baseURL` (http or https on this machine, no user, password, query or
+    fragment) and per model `id`, `name`, `limit.context`, `limit.output`, `tool_call`, `reasoning`. A field
+    outside the list, or a value of the wrong kind, refuses the file, so no credential and no other endpoint field
+    can ride along; the driver's permissions are applied on top."""
+    path = os.environ.get("IMPROVE_OPENCODE_PROVIDERS")
+    if not path:
+        return {}
+
+    def refuse(why):
+        raise RuntimeError(f"refusing {path}: {why}; only a credential-free provider on this machine can be used here")
+
+    def take(node, allowed, where):
+        if not isinstance(node, dict) or set(node) - set(allowed):
+            refuse(f"{where} may hold only {sorted(allowed)}")
+        return node
+
+    def plain(value, where):
+        if not isinstance(value, str) or not PLAIN.match(value) or "://" in value or "?" in value:
+            refuse(f"{where} must be a plain name")
+        return value
+
+    source = json.loads(Path(path).read_text(encoding="utf-8")).get("provider")
+    if not isinstance(source, dict) or not source:
+        refuse("it has no provider block")
+    out = {}
+    for pname, provider in source.items():
+        take(provider, ("npm", "name", "options", "models"), f"provider {pname!r}")
+        options = take(provider.get("options"), ("baseURL",), f"{pname!r} options")
+        url = urlsplit(str(options.get("baseURL", "")))
+        if (url.scheme not in ("http", "https") or url.username or url.password or url.query or url.fragment
+                or url.hostname not in LOCAL_HOSTS):
+            refuse(f"{pname!r} needs a baseURL on this machine with no user, password, query or fragment")
+        built = {"options": {"baseURL": options["baseURL"]}, "models": {}}
+        for key in ("npm", "name"):
+            if key in provider:
+                built[key] = plain(provider[key], f"{pname!r} {key}")
+        for mname, model in take(provider.get("models") or {}, provider.get("models") or {}, "models").items():
+            take(model, ("id", "name", "limit", "tool_call", "reasoning"), f"model {mname!r}")
+            m = {k: plain(model[k], f"model {mname!r} {k}") for k in ("id", "name") if k in model}
+            if "limit" in model:
+                limit = take(model["limit"], ("context", "output"), f"model {mname!r} limit")
+                if not all(type(v) is int for v in limit.values()):
+                    refuse(f"model {mname!r} limit must be whole numbers")
+                m["limit"] = dict(limit)
+            for k in ("tool_call", "reasoning"):
+                if k in model:
+                    if type(model[k]) is not bool:
+                        refuse(f"model {mname!r} {k} must be true or false")
+                    m[k] = model[k]
+            built["models"][plain(mname, "a model name")] = m
+        if not built["models"]:
+            del built["models"]
+        out[plain(pname, "a provider name")] = built
+    return {"provider": out}
 
 
 SLASH = re.compile(r"\s*/improve(?:\s+(.*))?\Z", re.DOTALL)
