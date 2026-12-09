@@ -67,28 +67,56 @@ def permissions(allow_dirs=()):
                            "bash": shell, "shell": shell}}
 
 
-def seatbelt_profile(exe, home=None):
-    """macOS sandbox profile for the whole opencode process and every command it runs: no reading or writing
-    under the user's home, except reading the folder that holds the opencode binary when it lives there."""
+def seatbelt_profile(exe=None, home=None, allow_read=()):
+    """macOS sandbox profile for a process and every command it runs: no reading or writing under the user's
+    home, except reading the folder that holds `exe` and the folders in `allow_read` when they live there."""
     home = Path(home or Path.home()).resolve()
     rules = ["(version 1)", "(allow default)", f'(deny file-read* file-write* (subpath "{home}"))']
-    exe_dir = Path(exe).resolve().parent
-    if exe_dir == home or home in exe_dir.parents:
-        rules.append(f'(allow file-read* (subpath "{exe_dir}"))')
+    opened = ([Path(exe).resolve().parent] if exe else []) + [Path(d).resolve() for d in allow_read]
+    for folder in opened:
+        if folder == home or home in folder.parents:
+            rules.append(f'(allow file-read* (subpath "{folder}"))')
     return "".join(rules)
+
+
+def confine(argv, allow_read=()):
+    """`argv` run inside Seatbelt with the user's home closed on macOS; as is elsewhere. The session and every
+    check that later runs what the session wrote go through this."""
+    if sys.platform == "darwin":
+        return ["/usr/bin/sandbox-exec", "-p", seatbelt_profile(argv[0], allow_read=allow_read)] + list(argv)
+    return list(argv)
 
 
 def launcher(exe):
     """The command line that starts opencode: inside Seatbelt on macOS, as is elsewhere."""
-    if sys.platform == "darwin":
-        return ["/usr/bin/sandbox-exec", "-p", seatbelt_profile(exe), exe]
-    return [exe]
+    return confine([exe])
 
 
-def under_home(path):
-    home = Path.home().resolve()
-    path = Path(path).resolve()
-    return path == home or home in path.parents
+def _identity(path):
+    st = os.stat(path)
+    return st.st_dev, st.st_ino
+
+
+def under_home(path, home=None):
+    """True when `path` (existing or not) lies in the user's home, whatever spelling reaches it: a symlink, a
+    different letter case on a case-insensitive disk, or a firmlink such as /System/Volumes/Data/Users/<name>.
+    Each existing folder on the way, as written and resolved, is compared with the home folder by file identity."""
+    home_id = _identity(home or Path.home())
+    written = Path(os.path.abspath(path))
+    for chain in (written, written.resolve()):
+        for folder in (chain, *chain.parents):
+            try:
+                if _identity(folder) == home_id:
+                    return True
+            except OSError:  # not created yet, or not reachable: its parents decide
+                continue
+    return False
+
+
+def refuse_home(path, what):
+    if under_home(path):
+        raise RuntimeError(f"refusing {what} at {path}: it is inside the user's home, which OpenCode searches for "
+                           f"skills and instruction files")
 
 
 class RateLimited(RuntimeError):
@@ -167,17 +195,13 @@ def new_sandbox(files=None, parent=None, scaffold=None):
     The skill goes in afterwards and is kept out of git through .git/info/exclude, so the case's history and
     `git status` show only what the case planted."""
     base = Path(parent) if parent else sandbox_root()
+    refuse_home(base, "a sandbox")  # before anything is created
+    leaks = foreign_context(base / "improve-oc-x" / "project")
+    if leaks:
+        raise RuntimeError(f"refusing a sandbox under {base}: OpenCode would also load {leaks}")
     base.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="improve-oc-", dir=base))
     sandbox = root / "project"
-    if under_home(root):
-        shutil.rmtree(root, ignore_errors=True)
-        raise RuntimeError(f"refusing a sandbox under {base}: it is inside the user's home, which OpenCode searches "
-                           f"for skills and instruction files")
-    leaks = foreign_context(sandbox)
-    if leaks:
-        shutil.rmtree(root, ignore_errors=True)
-        raise RuntimeError(f"refusing a sandbox under {base}: OpenCode would also load {leaks}")
     sandbox.mkdir()
     home_for(sandbox).mkdir()
     if scaffold:
@@ -334,9 +358,10 @@ def expand_skill(message, sandbox):
 
 def _run(message, sandbox, options, session=None):
     sandbox = Path(sandbox)
+    refuse_home(sandbox, "a turn")  # every turn, before anything is read or run
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
-    leaks = foreign_context(sandbox) + ([str(Path.home())] if under_home(sandbox) else [])
+    leaks = foreign_context(sandbox)
     if leaks:
         raise RuntimeError(f"refusing to run: OpenCode would also load {leaks}")
     sent, expanded = expand_skill(message, sandbox) if options.expand_skill else (message, False)

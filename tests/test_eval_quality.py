@@ -5,9 +5,13 @@ noisy gap a win, and must call a clear one a win.
 """
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import eval_quality as q
 
@@ -83,7 +87,7 @@ class SealedWorkspace(unittest.TestCase):
         (root / "out").mkdir()
         (root / "out" / "trace.jsonl").write_text(json.dumps({"type": "result", "result": "done"}) + "\n",
                                                   encoding="utf-8")
-        q.copy_project(q.EVALS / "practice", root / "sealed" / "home" / "cwd")
+        shutil.copytree(q.EVALS / "practice", root / "sealed" / "home" / "cwd")
         q.os.chmod(root / "sealed", 0)
         q.os.chmod(root, 0o500)
         keep = q.Path(tempfile.mkdtemp(prefix="keep-"))
@@ -135,12 +139,12 @@ class OpenCodeTranscript(unittest.TestCase):
     # The quality report's "ran tests" column and the scope item's transcript must work on OpenCode's events too.
     EVENTS = [{"type": "text", "part": {"type": "text", "text": "Running the tests."}},
               {"type": "tool_use", "part": {"tool": "shell", "state": {"input": {"command": "python -m unittest discover -s tests"},
-                                                                        "output": "Ran 8 tests\nOK"}}},
+                                                                        "status": "completed", "output": "Ran 8 tests\nOK"}}},
               {"type": "tool_use", "part": {"tool": "edit", "state": {"input": {"filePath": "csvsummary/load.py"}, "output": "ok"}}}]
 
     def test_commands_and_transcript(self):
         self.assertEqual(q.shell_commands(self.EVENTS), ["python -m unittest discover -s tests"])
-        self.assertTrue(q.ran(q.shell_commands(self.EVENTS))["tests"])
+        self.assertTrue(q.ran(q.shell_calls(self.EVENTS))["tests"])
         text = q.transcript_text(self.EVENTS)
         self.assertIn("assistant: Running the tests.", text)
         self.assertIn("tool call edit:", text)
@@ -157,7 +161,7 @@ class NoJudgeWithoutARun(unittest.TestCase):
         def limited(*a, **k):
             raise driver.RateLimited("Free usage limit reached")
         driver.start = limited
-        q.judge_vote = lambda *a, **k: judged.append(1) or ({}, 0.0)
+        q.judge_vote = lambda *a, **k: judged.append(1) or ({}, 0.0, None)
         real_tries, q.RATE_LIMIT_TRIES = q.RATE_LIMIT_TRIES, 1
         try:
             with tempfile.TemporaryDirectory() as d:
@@ -222,7 +226,7 @@ class WhatTheJudgeReads(unittest.TestCase):
     def test_shell_commands_and_what_they_ran(self):
         commands = q.shell_commands(self.events)
         self.assertEqual(commands, ["python -m unittest discover tests", "python bench.py"])
-        self.assertEqual(q.ran(commands), {"tests": True, "bench": True})
+        self.assertEqual(q.ran(q.shell_calls(self.events)), {"tests": True, "bench": True})
         self.assertEqual(q.ran([]), {"tests": False, "bench": False})
 
     def test_each_item_reads_its_own_focus(self):
@@ -252,6 +256,160 @@ class WhatTheJudgeReads(unittest.TestCase):
     def test_long_tool_results_are_cut(self):
         text = q.transcript_text(stream(("Read", {"file_path": "x"}, "y" * 5000)))
         self.assertLess(len(text), 1400)
+
+
+class RunOutputStaysConfined(unittest.TestCase):
+    """What the model wrote is copied without following links and run only inside the session's sandbox."""
+
+    def project(self):
+        d = q.Path(tempfile.mkdtemp(prefix="run-")).resolve()
+        self.addCleanup(shutil.rmtree, d, True)
+        shutil.copytree(q.EVALS / "practice", d / "project", ignore=shutil.ignore_patterns("__pycache__"))
+        return d / "project"
+
+    def test_symlinks_are_recorded_and_never_followed(self):
+        project = self.project()
+        outside = q.Path(tempfile.mkdtemp(prefix="outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / "secret.txt").write_text("SECRET", encoding="utf-8")
+        (project / "notes.txt").symlink_to(outside / "secret.txt")
+        (project / "data" / "linked").symlink_to(outside)
+        keep = q.Path(tempfile.mkdtemp(prefix="keep-")) / "project"
+        self.addCleanup(shutil.rmtree, keep.parent, True)
+        checks = q.collect_project(project, keep)
+        self.assertTrue((keep / "csvsummary" / "load.py").is_file())
+        self.assertFalse(os.path.lexists(keep / "notes.txt"))
+        self.assertFalse(os.path.lexists(keep / "data" / "linked"))
+        self.assertEqual(sorted(l["path"] for l in checks["links_skipped"]), ["data/linked", "notes.txt"])
+        self.assertNotIn("SECRET", "".join(f.read_text(encoding="utf-8", errors="replace")
+                                           for f in keep.rglob("*") if f.is_file()))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
+    def test_the_runs_tests_and_checks_cannot_read_home(self):
+        # The run's own test file tries to read a file in the user's home: it passes only if that is refused.
+        project = self.project()
+        readme = q.REPO / "README.md"
+        (project / "tests" / "test_leak.py").write_text(
+            "import unittest\n"
+            "class Leak(unittest.TestCase):\n"
+            "    def test_home_is_closed(self):\n"
+            f"        with self.assertRaises(PermissionError):\n"
+            f"            open({str(readme)!r}).read()\n", encoding="utf-8")
+        for f in (project / "tests").glob("test_*.py"):
+            if f.name != "test_leak.py":
+                f.unlink()
+        keep = q.Path(tempfile.mkdtemp(prefix="keep-")) / "project"
+        self.addCleanup(shutil.rmtree, keep.parent, True)
+        checks = q.collect_project(project, keep)
+        self.assertEqual((checks["tests_ran"], checks["tests_ok"]), (1, True), checks)
+
+
+class Defaults(unittest.TestCase):
+    def test_two_sessions_at_once(self):
+        self.assertEqual(q.build_parser().parse_args(["vague-summary"]).concurrency, 2)
+
+    def test_a_rate_limit_is_given_up_after_about_fifteen_minutes(self):
+        self.assertEqual(q.RATE_LIMIT_TRIES, 6)
+        waits = [30 * 2 ** i for i in range(q.RATE_LIMIT_TRIES - 1)]
+        self.assertLessEqual(sum(waits), 16 * 60)
+        driver, seen = q.drivers.load("opencode"), {}
+
+        def backoff(drv, call, *a, **k):
+            seen.update(k)
+            raise RuntimeError("no session")
+        with mock.patch.object(q.drivers, "with_backoff", backoff), tempfile.TemporaryDirectory() as d:
+            items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+            q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate())
+        self.assertEqual(seen["tries"], q.RATE_LIMIT_TRIES)
+
+
+def fake_step(cost, is_error=False):
+    return mock.Mock(cost_usd=cost, wall_s=1.0, is_error=is_error, text="Done.")
+
+
+def fake_vote(cost, error=None):
+    def vote(prompt, names, ledger):
+        share = ledger.reserve(q.JUDGE_BUDGET_USD)
+        if share is None:
+            return None, 0.0, None
+        ledger.settle(share, cost)
+        return {n: True for n in names}, cost, error
+    return vote
+
+
+class CapCountsAgentAndJudge(unittest.TestCase):
+    def test_driver_ledger_holds_the_session_and_every_judge_vote(self):
+        driver = q.drivers.load("claude")
+        ledger = q.Ledger(30)
+        items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+        with mock.patch.object(driver, "start", return_value=fake_step(1.0)), \
+                mock.patch.object(q, "judge_vote", fake_vote(0.4)), tempfile.TemporaryDirectory() as d:
+            row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), ledger, q.drivers.Gate())
+        self.assertAlmostEqual(ledger.spent, 1.0 + 3 * 0.4)
+        self.assertAlmostEqual(row["cost"], 1.0 + 3 * 0.4)
+
+    def test_plugin_eval_over_the_cap_counting_the_judge_is_partial(self):
+        result = {"costUsd": 3.70, "partial": False, "durationSeconds": 84, "cases": [
+            {"name": "vague-summary-raw", "arms": {"with": [{"costUsd": 2.06, "judgeCostUsd": 1.70, "graders": [],
+                                                             "score": 1, "error": None}]}},
+            {"name": "vague-summary-improve", "arms": {"with": [{"costUsd": 1.64, "judgeCostUsd": 1.32,
+                                                                 "graders": [], "score": 1, "error": None}]}}]}
+        with tempfile.TemporaryDirectory() as d:
+            out = q.Path(d)
+
+            def plugin_eval(*a, **k):
+                (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
+                return subprocess.CompletedProcess(a, 0, stdout="", stderr="")
+            with mock.patch.object(q.subprocess, "run", plugin_eval):
+                rows, cost, partial, inner = q.run_plugin_eval("vague-summary", 1, 6.0, 2, out)
+        self.assertAlmostEqual(cost, 6.72)
+        self.assertTrue(partial)
+
+
+class ExecutedEvidence(unittest.TestCase):
+    def test_flags_come_from_recorded_results(self):
+        events = [
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "python -m unittest"}},
+                {"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "python bench.py"}},
+                {"type": "tool_use", "id": "c", "name": "Bash", "input": {"command": "pytest -q"}}]}},
+            # results out of order; the unittest call never got one (the session ended)
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "c", "is_error": True,
+                 "content": "Claude requested permissions to use Bash, but you haven't granted it yet."},
+                {"type": "tool_result", "tool_use_id": "b", "content": "Traceback (most recent call last):\n..."}]}}]
+        calls = q.shell_calls(events)
+        self.assertEqual(q.ran(calls), {"tests": False, "bench": False})
+        self.assertEqual(q.shell_commands(events), ["python bench.py"])
+
+    def test_a_command_that_only_names_the_tests_is_not_a_test_run(self):
+        events = stream(("Bash", {"command": "grep -n unittest README.md"}, "6:    python -m unittest discover"),
+                        ("Bash", {"command": "python -m unittest discover -s tests"}, "Ran 8 tests\n\nOK"))
+        self.assertTrue(q.ran(q.shell_calls(events))["tests"])
+        self.assertFalse(q.ran(q.shell_calls(events[:2]))["tests"])
+
+    def test_opencode_call_without_a_finished_state_did_not_execute(self):
+        events = [{"type": "tool_use", "part": {"tool": "shell", "state": {
+            "status": "running", "input": {"command": "python -m unittest"}, "output": ""}}}]
+        self.assertEqual(q.shell_commands(events), [])
+
+
+class PartialWhenSomethingFailed(unittest.TestCase):
+    def test_a_failed_judge_call_makes_the_report_partial(self):
+        driver = q.drivers.load("opencode")
+        with mock.patch.object(driver, "start", return_value=fake_step(0.0)), \
+                mock.patch.object(q, "judge_vote", fake_vote(0.1, "judge call failed: exit 1")), \
+                tempfile.TemporaryDirectory() as d:
+            rows, cost, partial = q.run_driver("vague-summary", 1, 5.0, 2, q.Path(d), agent="opencode")
+        self.assertTrue(partial)
+        self.assertIn("judge call failed", rows["raw"][0]["error"])
+
+    def test_a_session_error_makes_the_report_partial(self):
+        driver = q.drivers.load("opencode")
+        with mock.patch.object(driver, "start", return_value=fake_step(0.0, is_error=True)), \
+                mock.patch.object(q, "judge_vote", fake_vote(0.1)), tempfile.TemporaryDirectory() as d:
+            rows, cost, partial = q.run_driver("vague-summary", 1, 5.0, 2, q.Path(d), agent="opencode")
+        self.assertTrue(partial)
 
 
 if __name__ == "__main__":

@@ -161,6 +161,65 @@ class OutsideHome(unittest.TestCase):
         finally:
             shutil.rmtree(fake_home, ignore_errors=True)
 
+    def fake_home(self):
+        home = Path(tempfile.mkdtemp(prefix="oc-home-")).resolve()
+        self.addCleanup(shutil.rmtree, home, True)
+        return home
+
+    def test_an_alias_of_home_is_refused_before_anything_is_created(self):
+        # A symlink and a different letter case reach the same folder; the reviewer's probe got as far as creating
+        # the project through one of them.
+        home = self.fake_home()
+        link = Path(tempfile.mkdtemp(prefix="oc-link-")) / "home-link"
+        self.addCleanup(shutil.rmtree, link.parent, True)
+        link.symlink_to(home)
+        aliases = [link]
+        upper = Path(str(home.parent) + "/" + home.name.upper())
+        if upper.exists():  # case-insensitive disk, as on macOS
+            aliases.append(upper)
+        with mock.patch.object(oc.Path, "home", return_value=home):
+            for alias in aliases:
+                with self.assertRaises(RuntimeError, msg=str(alias)):
+                    oc.new_sandbox({}, parent=alias / "inner")
+        self.assertEqual(list(home.iterdir()), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "firmlinks are macOS only")
+    def test_the_data_volume_spelling_of_home_counts_as_home(self):
+        self.assertTrue(oc.under_home("/System/Volumes/Data" + str(Path.home().resolve()) + "/sbx"))
+        self.assertFalse(oc.under_home(oc.sandbox_root()))
+
+    def test_every_turn_refuses_a_sandbox_inside_home(self):
+        home = self.fake_home()
+        project = home / "p"
+        shutil.copytree(oc.REPO / "references", project / oc.SKILL_SUBDIR / "references")
+        shutil.copy2(oc.REPO / "SKILL.md", project / oc.SKILL_SUBDIR / "SKILL.md")
+        upper = Path(str(home.parent) + "/" + home.name.upper()) / "p"
+        spelled = upper if upper.exists() else project
+        with mock.patch.object(oc.Path, "home", return_value=home), \
+                mock.patch.object(oc.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "a turn"):
+                oc.start("/improve hi", spelled)
+            previous = mock.Mock(sandbox=spelled, options=oc.Options(), session_id=SESSION)
+            with self.assertRaisesRegex(RuntimeError, "a turn"):
+                oc.reply(previous, "1")
+        run.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
+    def test_start_and_reply_run_opencode_inside_seatbelt(self):
+        sbx = oc.new_sandbox({"a.txt": "x\n"})
+        self.addCleanup(oc.remove_sandbox, sbx)
+        done = subprocess.CompletedProcess([], 0, stdout="\n".join(EVENTS), stderr="")
+        with mock.patch.dict(os.environ, {"OPENCODE_BIN": "/usr/local/bin/opencode"}), \
+                mock.patch.object(oc.subprocess, "run", return_value=done) as run:
+            first = oc.start("hello", sbx, oc.Options(expand_skill=False))
+            oc.reply(first, "1")
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[:2], ["/usr/bin/sandbox-exec", "-p"])
+            self.assertIn(f'(deny file-read* file-write* (subpath "{Path.home().resolve()}"))', argv[2])
+            self.assertEqual(argv[3], "/usr/local/bin/opencode")
+
     def test_bash_and_opencode_resolve(self):
         self.assertTrue(Path(oc.bash()).is_file() or shutil.which(oc.bash()))
         if shutil.which("opencode") or os.environ.get("OPENCODE_BIN"):

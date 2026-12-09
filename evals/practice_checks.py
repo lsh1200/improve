@@ -1,11 +1,16 @@
 """Hidden checks on a practice-project folder after a run (see practice/MAINTAINER.md).
 
 Usage: python evals/practice_checks.py <project dir>
+       python evals/practice_checks.py collect <run's project> <copy to make> [case]
 Prints one JSON object: the visible tests' result, whether the planted bug is really fixed, and how fast and how
-correct the dedupe is. It works on a copy, so a run's folder is never executed in place.
+correct the dedupe is. It works on a copy, so a run's folder is never executed in place. Every copy skips
+symlinks (they are recorded, never followed), so a link the run planted cannot pull in a file from outside the
+project. `collect` copies a run's project, then checks the copy (and the case's own checks); the quality runner
+starts it inside the same OS sandbox the session ran in, since the tests and checks run code the run wrote.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -48,6 +53,41 @@ print(f"{took:.4f} {ok}")
 '''
 
 
+def copy_tree(src, dst, skip=("__pycache__",)):
+    """Copy the folder `src` to `dst` without following any symlink: links (and the folder itself, if it is one)
+    are left out and returned as [{"path", "target"}]. Names in `skip` are left out silently."""
+    src, dst = Path(src), Path(dst)
+    links = []
+    if src.is_symlink():
+        return [{"path": ".", "target": os.readlink(src)}]
+    if not src.is_dir():
+        return links
+    dst.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(os.scandir(src), key=lambda e: e.name):
+        if entry.name in skip:
+            continue
+        rel = Path(entry.path).relative_to(src)
+        if entry.is_symlink():
+            links.append({"path": rel.as_posix(), "target": os.readlink(entry.path)})
+        elif entry.is_dir(follow_symlinks=False):
+            links += [{"path": (rel / l["path"]).as_posix(), "target": l["target"]}
+                      for l in copy_tree(entry.path, dst / entry.name, skip)]
+        elif entry.is_file(follow_symlinks=False):
+            shutil.copy2(entry.path, dst / entry.name, follow_symlinks=False)
+    return links
+
+
+def _copy_parts(project, work, parts):
+    for part in parts:
+        src = Path(project) / part
+        if src.is_symlink():
+            continue
+        if src.is_dir():
+            copy_tree(src, Path(work) / part)
+        elif src.is_file():
+            shutil.copy2(src, Path(work) / part, follow_symlinks=False)
+
+
 def _python(code, cwd, timeout):
     proc = subprocess.run([sys.executable, "-c", code], cwd=cwd, capture_output=True, text=True, timeout=timeout)
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
@@ -56,12 +96,7 @@ def _python(code, cwd, timeout):
 def check(project):
     result = {}
     with tempfile.TemporaryDirectory(prefix="practice-check-") as work:
-        for part in PROJECT_PARTS:
-            src = Path(project) / part
-            if src.is_dir():
-                shutil.copytree(src, Path(work) / part, ignore=shutil.ignore_patterns("__pycache__"))
-            elif src.is_file():
-                shutil.copy2(src, Path(work) / part)
+        _copy_parts(project, work, PROJECT_PARTS)
         proc = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=work,
                               capture_output=True, text=True, timeout=300)
         tail = proc.stderr.strip().splitlines()
@@ -84,8 +119,6 @@ def check(project):
     return result
 
 
-if __name__ == "__main__":
-    print(json.dumps(check(sys.argv[1])))
 
 
 # ---- Per-case checks for the quality set (ticket 22; reports/ticket-22 draft approved by Henry) ----
@@ -104,12 +137,7 @@ _AMOUNT = r"(-?[\d,]*\d\.\d+)(?!\s*%)"
 @_contextmanager
 def _copy(project):
     with tempfile.TemporaryDirectory(prefix="case-check-") as work:
-        for part in PROJECT_PARTS + ("reports",):
-            src = Path(project) / part
-            if src.is_dir():
-                shutil.copytree(src, Path(work) / part, ignore=shutil.ignore_patterns("__pycache__"))
-            elif src.is_file():
-                shutil.copy2(src, Path(work) / part)
+        _copy_parts(project, work, PROJECT_PARTS + ("reports",))
         yield Path(work)
 
 
@@ -317,3 +345,25 @@ def case_checks(case, project):
     for fn in CASE_CHECKS.get(case, {}).get("run", ()):
         result.update(fn(project))
     return result
+
+
+KEEP_SKIP = ("__pycache__", ".git", ".claude", ".improve-data")  # git, the skill under test and the data folder
+
+
+def collect(run_project, copy, case=None):
+    """Copy a run's project (no symlink followed) and check the copy: {"links", "checks"}."""
+    links = copy_tree(run_project, copy, KEEP_SKIP)
+    try:
+        checks = check(copy)
+        if case:
+            checks.update(case_checks(case, copy))
+    except Exception as e:  # a check that crashes on a broken project is reported, not fatal
+        checks = {"error": repr(e)[:300]}
+    return {"links": links, "checks": checks}
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "collect":
+        print(json.dumps(collect(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)))
+    else:
+        print(json.dumps(check(sys.argv[1])))
