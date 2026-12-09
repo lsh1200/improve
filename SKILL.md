@@ -11,19 +11,19 @@ The text after `/improve` is the user's raw prompt, with optional flags in front
 
 Flags count only at the start, before the first word that isn't a flag; a flag later on is part of the prompt.
 
-- `!go`: skip the card. Do steps 2 to 4, write the rewrite with `references/writing.md`, run it at once (step 7) and end with the Done means check.
+- `!go`: skip the card. Do steps 2 to 4, write the rewrite with `references/writing.md`, run it at once (step 7, logged with the reply `!go`) and end with the Done means check.
 - `!inventory` or `!inv`: the inventory command (see The inventory command) instead of the one pass.
 - No prompt left (nothing after `/improve`, or only `!go`): reply with exactly `Usage: /improve [!go] <prompt>` and stop.
 
 ## The one pass
 
 1. Read the flags.
-2. Pick the shape with `references/shapes.md`.
+2. Read the learning files (see Learning), then pick the shape with `references/shapes.md`.
 3. Look up the files, folders and names the prompt mentions, so the rewrite uses real names and paths. Read files only: run no commands, tests or benchmarks before the reply, because the run does that once the user approves. The one exception is finding the data folder (see Picking the skill).
 4. Pick the skill (see Picking the skill).
-5. Write the rewrite with `references/writing.md`, show the card, and end your turn without starting the work.
+5. Write the rewrite with `references/writing.md`, following your saved defaults, add a proposal when one is due (see Learning), show the card, and end your turn without starting the work.
 6. Read the reply (see Replies).
-7. Run the chosen version as if the user had typed it as their message.
+7. Log the run (see Learning), then run the chosen version as if the user had typed it as their message.
 8. End with the Done means check.
 
 ## The card
@@ -45,6 +45,8 @@ Bold
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 ```
+
+When the card shows a proposal, the proposal line sits just above the reply line, which then reads `Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change`.
 
 For an already strong prompt, the header reads `/improve · Just do it (4) · already strong · runner-up: …`.
 
@@ -74,9 +76,37 @@ The user's next message after a card is the reply.
 - `1`: run the rewrite.
 - `2`: run the rewrite with the Bold sentences added.
 - `3`: reply `Send the prompt to run; it runs exactly as you type it.` and end your turn. Run the user's next message exactly as typed, with no card and no rewrite.
-- `4`: reply `Cancelled. Nothing ran.` and do nothing else.
+- `4`: log the run, then reply `Cancelled. Nothing ran.` and do nothing else.
 - A number followed by text: `1 <text>` or `2 <text>` runs that version with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.
+- `5`, when the card shows a proposal: see Learning.
 - Any other text asks for a change: revise the card to match it and show the whole card again. After two revised cards, don't revise again; reply `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.`
+
+## Learning
+
+The data folder (see Picking the skill) holds the learning files; a missing file means nothing saved yet:
+
+- `log.jsonl`: one JSON line per run, newest last. Only `scripts/log_run.py` writes it.
+- `defaults.md`: the user's saved defaults, one `- ` line each. The user edits it by hand, so read it on every run and follow it as it is now.
+- `declined.md`: proposals the user skipped, one `- ` line each.
+
+At step 2 read `defaults.md`, `declined.md`, `inventory.md` and the last 30 lines of `log.jsonl`.
+
+**Defaults.** The rewrite and Bold follow every line of `defaults.md`. When it has lines, Why ends with `Followed your defaults: <each default the card follows, in a few words>`.
+
+**Proposals.** At most one per card, as one line just above the reply line. Never propose what a line of `defaults.md`, `declined.md` or `inventory.md`, or a logged proposal, already covers.
+
+- A default: when two logged replies among the last 30 make the same kind of change (the same tweak, the same section removed, the same choice for a shape), in any words, write `Proposal: save as a default: <the change, as one line that holds for future rewrites>`. One such reply is not a pattern.
+- An inventory entry: when the prompt names a skill that a logged prompt for a similar ask also named, write `Proposal: save an inventory entry: <the entry line in the format of Picking the skill, without the leading "- ">`, with the skill's folder as the saved path when you know it.
+
+**Reply `5`** appends the proposed line (as `- <line>`) to `defaults.md`, or the entry to `inventory.md`, creating the file if needed, and replies `Saved: <the line> (<file path>)`. Then show the card again, following the saved line and without the proposal; it doesn't count as a revision. Any reply other than `5` to a card with a proposal declines it.
+
+**Logging a run.** When the reply settles what happens (before running the chosen version, or on `4`), write `<data folder>/run.json` with your file tool:
+
+```
+{"prompt": "<the text after /improve, flags included>", "shapes": [<shape number of each part>], "skills": ["<each part's skill, as the header names it>"], "replies": ["<every reply to the card, in order>"], "ran": "<the full text that runs, or null on 4>", "proposal": {"kind": "default or inventory", "text": "<the proposal line>", "outcome": "saved or declined"}}
+```
+
+Leave out `proposal` when no card showed one. Then run `python3 <this skill's folder>/scripts/log_run.py <data folder>/run.json` (`python` where there is no `python3`). It adds the date, keeps the last 200 runs, records a declined proposal in `declined.md` and deletes `run.json`; on an error it says why and keeps `run.json`, so fix the file and run it again.
 
 ## The Done means check
 

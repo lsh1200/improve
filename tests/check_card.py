@@ -219,6 +219,26 @@ def send_yourself(card, args):
     return None
 
 
+PROPOSAL = "Proposal:"
+PROPOSAL_REPLY = "5 Save the proposal"
+
+
+def proposal(card, args):
+    """At most one learning proposal, just above the reply line, and `5` offered only with one."""
+    lines = [l for l in card.strip().splitlines() if l.strip()]
+    shown = [i for i, l in enumerate(lines) if l.startswith(PROPOSAL)]
+    offers_5 = bool(lines) and PROPOSAL_REPLY in lines[-1]
+    if len(shown) > 1:
+        return f"{len(shown)} proposals; a card shows at most one"
+    if shown and shown[0] != len(lines) - 2:
+        return "the proposal is not the line just above the reply line"
+    if shown and not offers_5:
+        return f"a proposal is shown but the reply line lacks {PROPOSAL_REPLY!r}"
+    if not shown and offers_5:
+        return "the reply line offers 5 with no proposal on the card"
+    return None
+
+
 RULES = [
     ("section-order", section_order),
     ("reply-line", reply_line),
@@ -231,6 +251,7 @@ RULES = [
     ("runner-up", runner_up),
     ("skill", skill),
     ("send-yourself", send_yourself),
+    ("proposal", proposal),
 ]
 
 

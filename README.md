@@ -41,6 +41,7 @@ Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 | `2` | Runs the rewrite with the Bold sentences added. |
 | `3` | Asks for your prompt; your next message runs exactly as you type it, with no card and no rewrite. |
 | `4` | Cancels. Nothing runs. |
+| `5` | Saves the proposal the card shows (see Learning from your replies) and shows the card again. |
 | `1 <change>`, `2 <change>` | Runs that version with your change folded in, without another card. |
 | any other text | Revises the card. After two revised cards it asks for a number instead. |
 
@@ -61,18 +62,30 @@ improve picks a skill for each rewrite in this order: a skill you name in the pr
 
 `!inventory` is the long form of `!inv`. Entries live in `~/.claude/improve-data/inventory.md` (or `$IMPROVE_DATA_DIR/inventory.md`), outside the skill folder, so reinstalling or updating improve leaves them alone, and Claude Code and Codex share them. Each line is `- <kind of task> → <skill> · saved path: <folder>` with an optional `· fallback: <line>`. An entry counts when its skill is installed in the session; otherwise, when `<folder>/SKILL.md` exists (Codex, for a Claude Code skill), the rewrite says to read that file and follow it; otherwise it is skipped and the card says so.
 
+## Learning from your replies
+
+improve keeps three plain files in its data folder (`~/.claude/improve-data/`, or `$IMPROVE_DATA_DIR`), shared by Claude Code and Codex and never part of the skill folder:
+
+| File | What it holds |
+|---|---|
+| `log.jsonl` | One JSON line per run: the date, the raw prompt, the shape(s) and skill(s), your replies and the text that ran. Only the last 200 runs are kept. `scripts/log_run.py` is its one writer: the agent writes the run to `run.json` and runs the script, which appends the line, trims the log and replaces the file in one atomic rename, so it is always valid. |
+| `defaults.md` | Your saved defaults, one `- ` line each. Every card follows them; edit or delete lines by hand whenever you like. |
+| `declined.md` | Proposals you skipped. They are never offered again; delete a line to allow it again. |
+
+When two of your last 30 replies make the same kind of change (the same tweak in different words, the same section removed, the same choice for a shape), the next card ends with one `Proposal: save as a default: …` line and the reply line offers `5 Save the proposal`. When you name the same skill for a similar ask a second time, the proposal is an inventory entry in the `!inv add` format instead. `5` saves it and shows the card again following it; any other reply declines it. A prompt that repeats a complaint about the agent already in the log is treated as shape 7, *Make the mistake impossible*.
+
 ## Install
 
-Copy `SKILL.md` and `references/` into a folder named `improve` in your skills directory.
+Copy `SKILL.md`, `references/` and `scripts/` into a folder named `improve` in your skills directory.
 
 ```bash
 mkdir -p ~/.claude/skills/improve
-cp -r SKILL.md references ~/.claude/skills/improve/
+cp -r SKILL.md references scripts ~/.claude/skills/improve/
 ```
 
 ```powershell
 New-Item -ItemType Directory -Force ~\.claude\skills\improve | Out-Null
-Copy-Item -Recurse SKILL.md, references ~\.claude\skills\improve\
+Copy-Item -Recurse SKILL.md, references, scripts ~\.claude\skills\improve\
 ```
 
 Restart Claude Code and run `/improve say hello in French`; you should see a card.
@@ -91,7 +104,12 @@ tests/
 ├── test_claude_session.py
 ├── live_replies.py       # live check of the card and every reply (real sessions, costs money)
 ├── live_inventory.py     # live inventory cases: add, list, remove, test, precedence, saved path (Codex), skipped entry
-└── test_live_inventory.py
+├── test_live_inventory.py
+├── live_learning.py      # live learning cases: proposals, 5, a skipped proposal, defaults and a hand edit, shape 7
+├── test_live_learning.py
+└── test_log_run.py       # the run log, including 1,000 runs through the command
+scripts/log_run.py        # the run log's one writer: append one run, keep the last 200
+evals/learning_seed.py    # the seeded run logs the learning cases start from
 evals/skills/             # invented skills the inventory cases install or save (never real ones)
 evals/inventory_seed.py   # writes and reads inventory entries for the cases
 .github/workflows/offline-tests.yml   # runs the offline tests on pushes and pull requests
@@ -116,6 +134,7 @@ Live check of the replies (each step prints time and tokens):
 ```bash
 python tests/live_replies.py --runs 3
 python tests/live_inventory.py            # 7 sessions on OpenCode (9 turns) and 1 Codex session
+python tests/live_learning.py --runs 3    # 8 sessions (13 turns) per run on OpenCode
 ```
 
 Live sessions run on OpenCode with a free model by default (`tests/opencode_session.py`, model `opencode/seaglass-alpha-free`); `--agent claude` and `--agent codex` pick the other drivers, which have the same interface. Each session runs in a temp folder outside your home holding this repo's copy of the skill as a project skill, so an installed copy is never the one tested, and `IMPROVE_DATA_DIR` points at a temp folder. OpenCode loads skills and instruction files from every folder above the project, so the driver refuses a sandbox inside your home (`IMPROVE_SANDBOX_ROOT` moves the root) and points HOME at an empty folder; on macOS it also runs opencode under Seatbelt (`sandbox-exec`) with your home closed to reading and writing. Claude Code runs with `--setting-sources project,local`; Codex runs `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`.

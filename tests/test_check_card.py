@@ -109,6 +109,42 @@ class GoodCardPasses(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
 
+PROPOSAL_CARD = GOOD_CARD.replace(
+    "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change",
+    "Proposal: save as a default: leave every change uncommitted for me to review.\n\n"
+    "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change")
+
+
+class Proposal(unittest.TestCase):
+    def assert_proposal_fails(self, card):
+        code, verdicts, out = run_checker(card, "--shape", "4")
+        self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"proposal"}, out)
+
+    def test_a_card_with_one_proposal_passes(self):
+        code, _, out = run_checker(PROPOSAL_CARD, "--shape", "4")
+        self.assertEqual(code, 0, out)
+
+    def test_two_proposals_fail(self):
+        self.assert_proposal_fails(PROPOSAL_CARD.replace(
+            "Proposal:", "Proposal: save an inventory entry: x → y · found in session list\nProposal:"))
+
+    def test_a_proposal_away_from_the_reply_line_fails(self):
+        line = "Proposal: save as a default: leave every change uncommitted for me to review.\n\n"
+        self.assert_proposal_fails(PROPOSAL_CARD.replace(line, "").replace("Bold\n", line + "Bold\n"))
+
+    def test_a_proposal_without_5_fails(self):
+        self.assert_proposal_fails(PROPOSAL_CARD.replace(" · 5 Save the proposal", ""))
+
+    def test_5_without_a_proposal_fails(self):
+        self.assert_proposal_fails(GOOD_CARD.replace("4 Cancel ·", "4 Cancel · 5 Save the proposal ·"))
+
+    def test_skill_md_gives_the_same_lines(self):
+        skill = open(os.path.join(os.path.dirname(CHECKER), "..", "SKILL.md"), encoding="utf-8").read()
+        self.assertIn("Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change", skill)
+        self.assertIn("`Proposal: save as a default: ", skill)
+        self.assertIn("`Proposal: save an inventory entry: ", skill)
+
+
 class OneFailingCardPerRule(unittest.TestCase):
     def assert_only_rule_fails(self, card, rule, shape="4"):
         code, verdicts, out = run_checker(card, "--shape", shape)

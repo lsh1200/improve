@@ -163,7 +163,7 @@ class Case:
         skill_dir = self.sandbox / self.driver.SKILL_SUBDIR
         shutil.rmtree(skill_dir)
         skill_dir.mkdir(parents=True)
-        for name in ("SKILL.md", "references"):
+        for name in drivers.SKILL_FILES:
             src = REPO / name
             (shutil.copytree if src.is_dir() else shutil.copy2)(src, skill_dir / name)
 
@@ -362,10 +362,10 @@ CASES = {
 }
 
 
-def run_case(name, driver, options):
+def run_case(name, driver, options, cases=None):
     c = Case(name, driver, options)
     try:
-        CASES[name][0](c)
+        (cases or CASES)[name][0](c)
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
         c.expect("case completed", False, repr(e))
     finally:
@@ -385,27 +385,28 @@ def report(cases):
     return "\n".join(out)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--only", nargs="*", choices=sorted(CASES))
+def cli(doc, cases, default_out, argv=None):
+    """The command line shared by the live case runners: `cases` is {name: (function(case), agent or None)}."""
+    parser = argparse.ArgumentParser(description=doc.splitlines()[0])
+    parser.add_argument("--only", nargs="*", choices=sorted(cases))
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--agent", choices=["opencode", "claude"], default=drivers.DEFAULT,
-                        help="driver for every case but saved-path-codex")
+                        help="driver for every case that does not name its own")
     parser.add_argument("--model", help="model for --agent (default: the driver's own)")
-    parser.add_argument("--codex-model", help="model for saved-path-codex (default: the Codex driver's own)")
+    parser.add_argument("--codex-model", help="model for a case that runs on Codex (default: the Codex driver's own)")
     parser.add_argument("-j", "--concurrency", type=int, default=2)
-    parser.add_argument("--out", default=str(REPO / "evals" / "results" / "inventory"),
-                        help="report folder inside your home folder (default: evals/results/inventory)")
+    parser.add_argument("--out", default=str(REPO / "evals" / "results" / default_out),
+                        help=f"report folder inside your home folder (default: evals/results/{default_out})")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     out, refused = output_root.verified(args.out)
     if refused:  # checked before any session starts
         print(refused)
         return 2
-    names = args.only or list(CASES)
+    names = args.only or list(cases)
     plan = {}
     for name in names:
-        agent = CASES[name][1] or args.agent
+        agent = cases[name][1] or args.agent
         driver = drivers.load(agent)
         model = args.codex_model if agent == "codex" else args.model
         plan[name] = (driver, driver.Options(model=model) if model else driver.Options())
@@ -416,24 +417,28 @@ def main(argv=None):
         rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         began = time.monotonic()
         with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            cases = list(pool.map(lambda n: run_case(n, *plan[n]), names))
+            done = list(pool.map(lambda n: run_case(n, *plan[n], cases=cases), names))
         wall = time.monotonic() - began
-        for c in cases:
+        for c in done:
             for i, (label, text, _, check) in enumerate(c.cards, 1):
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.txt", text)
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.check.txt", check + "\n")
             out.write(f"{rel}/{c.name}/steps.json", json.dumps([
                 {"message": s.message, "text": s.text, "wall_s": round(s.wall_s, 1), "usage": s.usage,
                  "cost_usd": s.cost_usd, "tool_calls": getattr(s, "tool_calls", [])} for s in c.steps], indent=2))
-        text = report(cases)
-        tokens = sum(s.tokens for c in cases for s in c.steps)
-        summary = (f"=== run {run}: {sum(c.passed for c in cases)}/{len(cases)} cases pass · "
-                   f"{sum(len(c.steps) for c in cases)} turns · {tokens} tokens · wall {wall:.0f}s")
+        text = report(done)
+        tokens = sum(s.tokens for c in done for s in c.steps)
+        summary = (f"=== run {run}: {sum(c.passed for c in done)}/{len(done)} cases pass · "
+                   f"{sum(len(c.steps) for c in done)} turns · {tokens} tokens · wall {wall:.0f}s")
         out.write(f"{rel}/report.md", text + "\n\n" + summary + "\n")
         print(text + "\n" + summary)
-        all_ok &= all(c.passed for c in cases)
+        all_ok &= all(c.passed for c in done)
     print(f"\nCards and reports: {out.path}")
     return 0 if all_ok else 1
+
+
+def main(argv=None):
+    return cli(__doc__, CASES, "inventory", argv)
 
 
 if __name__ == "__main__":

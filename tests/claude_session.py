@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SKILL_FILES = ["SKILL.md", "references"]
+from drivers import SKILL_FILES
 SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
 
 DEFAULT_MODEL = "claude-opus-5-5"
