@@ -49,9 +49,10 @@ def _fold(path):
 
 def resolve(path, cwd, home):
     p = str(path)
-    if p == "~" or p.startswith("~/"):
-        p = home + p[1:]
-    p = p.replace("${HOME}", home).replace("$HOME", home)
+    for short in ("~", "$HOME", "${HOME}"):  # a home shorthand counts only as the path's leading segment
+        if p == short or p.startswith(short + "/"):
+            p = home + p[len(short):]
+            break
     if not os.path.isabs(p):
         p = os.path.join(cwd, p)
     return os.path.realpath("/" + p.lstrip("/"))
@@ -75,6 +76,18 @@ def glob_root(pattern, base):
     return os.path.join(base, prefix) if prefix else base
 
 
+def _strings(value):
+    """Every string inside a tool's input, however nested."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
+
+
 def decide(event, cfg):
     """(decision, reason, resolved paths) for one PreToolUse event."""
     tool = event.get("tool_name", "")
@@ -87,6 +100,16 @@ def decide(event, cfg):
 
     def protected(path):
         return next((p for p in protect if under(path, p)), None)
+
+    if not skill_shell and cfg.get("tools") is not None and tool not in cfg["tools"]:
+        return "deny", f"refused: {tool} is not one of this session's tools", []
+
+    # Every string argument of every tool, read as a path: none may lead inside a protected folder.
+    for value in _strings(inp):
+        path = resolve(value, cwd, home)
+        hit = protected(path)
+        if hit:
+            return "deny", f"refused: an argument leads to {path}, inside {hit}", [path]
 
     if tool in SHELL_TOOLS or skill_shell:
         cmd = str(inp.get("command", ""))
@@ -102,9 +125,6 @@ def decide(event, cfg):
             allowed + (["python3 <the skill's log_run.py> <data folder>/run-<8>.json"] if cfg.get("log_command")
                        else [])), []
 
-    if cfg.get("tools") is not None and tool not in cfg["tools"]:
-        return "deny", f"refused: {tool} is not one of this session's tools", []
-
     if tool == "Read":
         path = resolve(inp.get("file_path", ""), cwd, home)
         hit = protected(path)
@@ -115,7 +135,7 @@ def decide(event, cfg):
         roots = [root]
         if tool == "Glob" and inp.get("pattern"):
             pat = str(inp["pattern"])
-            if pat == "~" or pat.startswith(("~/", "$HOME", "${HOME}")):
+            if pat in ("~", "$HOME", "${HOME}") or pat.startswith(("~/", "$HOME/", "${HOME}/")):
                 pat = resolve(glob_root(pat, ""), cwd, home)
             roots.append(resolve(glob_root(pat, root), cwd, home))
         for r in roots:
