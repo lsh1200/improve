@@ -4,6 +4,7 @@ Each rule gets one card that breaks only that rule, so a rule that stops catchin
 fault (or starts flagging a good card) fails here before a real card slips past it.
 """
 
+import argparse
 import os
 import subprocess
 import sys
@@ -403,6 +404,28 @@ class WritingRules(unittest.TestCase):
     def test_chinese_card_passes_language(self):
         verdicts = self.assert_passes(ZH_CARD, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
         self.assertEqual(verdicts["language"], "PASS")
+
+
+class InProcessExpectations(unittest.TestCase):
+    """The card-set runner calls check() with expect.json's keys as attributes: JSON booleans,
+    the prompt as text, and a missing key meaning "not expected"."""
+
+    def verdicts(self, card, **expect):
+        sys.path.insert(0, os.path.dirname(CHECKER))
+        import check_card
+        return {name: detail for name, detail in check_card.check(card, argparse.Namespace(**expect))}
+
+    def test_booleans_and_prompt_text(self):
+        v = self.verdicts(ZH_CARD, shape=4, changes_code=True, lead=True, prompt=ZH_PROMPT)
+        self.assertEqual([n for n, d in v.items() if d is not None], [], v)
+        v = self.verdicts(GOOD_CARD, shape=4, changes_code=False, prompt=ZH_PROMPT)
+        self.assertIsNotNone(v["fix-it-lines"])
+        self.assertIsNotNone(v["language"])
+
+    def test_missing_keys_skip(self):
+        v = self.verdicts(GOOD_CARD, shape=4)
+        self.assertEqual(type(v["fix-it-lines"]).__name__, "Skip")
+        self.assertEqual(type(v["language"]).__name__, "Skip")
 
 
 if __name__ == "__main__":

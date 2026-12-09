@@ -39,6 +39,8 @@ You want: <the user's goal restated in plain words, in one or two sentences>
 Rewrite
 > <the rewrite, every line starting with "> ">
 
+Words: <only when references/writing.md calls for it>
+
 Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
 ```
 

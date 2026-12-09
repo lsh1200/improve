@@ -196,9 +196,17 @@ def no_how_steps(card, args):
 LEAD = ["Possible lead, check after you've traced it yourself:", "可能的线索，请先自己追查后再核对："]
 
 
+def _yes_no(args, key):
+    """An expectation as "yes", "no" or None: the CLI gives strings, expect.json gives booleans."""
+    value = getattr(args, key, None)
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return value or None
+
+
 def cause_last(card, args):
     """A guessed cause appears only as the fixed unverified-lead line, after every skeleton part."""
-    want = getattr(args, "lead", None)
+    want = _yes_no(args, "lead")
     for header in ("Rewrite", "Bold"):
         block = _block(card, header)
         if not block:
@@ -227,7 +235,7 @@ READ_ONLY_SHAPES = {3, 8, 9, 11}
 
 
 def _changes_code(args):
-    given = getattr(args, "changes_code", None)
+    given = _yes_no(args, "changes_code")
     if given:
         return given == "yes"
     return False if args.shape in READ_ONLY_SHAPES else None
@@ -294,6 +302,8 @@ def words(card, args):
 
 
 def _prompt(args):
+    if getattr(args, "prompt", None) is not None:
+        return args.prompt
     path = getattr(args, "prompt_file", None)
     if not path:
         return None
