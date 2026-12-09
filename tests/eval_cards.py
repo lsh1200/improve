@@ -124,6 +124,20 @@ class CardResult:
         return not self.error and not self.failed_rules and all(self.judge.values())
 
 
+CARD_TOOLS = ("Read", "Glob", "Grep", "Skill")  # a card turn only reads; with nothing else it can write nowhere
+
+
+def card_options(driver, model):
+    """The driver's options for a card-only session: read tools only and no kept session where the driver has
+    those options (Claude Code); other drivers keep their own."""
+    fields = getattr(driver.Options, "__dataclass_fields__", {})
+    extra = {"tools": list(CARD_TOOLS), "allowed_tools": list(CARD_TOOLS), "persist": False}
+    kwargs = {k: v for k, v in extra.items() if k in fields}
+    if model:
+        kwargs["model"] = model
+    return driver.Options(**kwargs)
+
+
 def run_one(driver, case, run, practice, options=None):
     sandbox = driver.new_sandbox(practice)
     try:
@@ -218,7 +232,7 @@ def main(argv=None):
         return 2
     cases = [eval_cases.load_card(p) for p in folders]
     practice = eval_cases.practice_files()
-    opts = driver.Options(model=args.model) if args.model else driver.Options()
+    opts = card_options(driver, args.model)
     print(f"{args.agent} · model {opts.model} · effort {opts.effort or 'default'} · judge {JUDGE_MODEL} (one call per card) · "
           f"{len(cases)} cases x {args.runs} runs", flush=True)
     began = time.monotonic()

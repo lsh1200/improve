@@ -296,6 +296,20 @@ def run_case(name, out, run_rel):
     return c
 
 
+# A Claude Code session that runs work gets no shell: Edit and Write under acceptEdits are approved only inside the
+# sandbox, and in -p mode anything else is denied, so the session cannot write into the home folder.
+NO_SHELL_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
+
+
+def case_options(driver, model=None):
+    """The driver's Options, with `model` and, where the driver has those options, the tools above."""
+    fields = getattr(driver.Options, "__dataclass_fields__", {})
+    kwargs = {k: list(NO_SHELL_TOOLS) for k in ("tools", "allowed_tools") if k in fields}
+    if model:
+        kwargs["model"] = model
+    return functools.partial(driver.Options, **kwargs)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)
@@ -313,8 +327,7 @@ def main(argv=None):
         return 2
     global cs
     cs = drivers.load(args.agent)
-    if args.model:  # every Options() the driver makes for a case gets this model
-        cs.Options = functools.partial(cs.Options, model=args.model)
+    cs.Options = case_options(cs, args.model)
     names = args.only or list(CASES)
     opts = cs.Options()
     print(f"{args.agent} · model {opts.model} · effort {opts.effort} · cap ${opts.max_budget_usd}/step · cases {', '.join(names)}")

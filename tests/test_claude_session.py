@@ -6,6 +6,8 @@ that a session ran this repo's skill rests on new_sandbox and skill_digest.
 
 import json
 import shutil
+import tempfile
+from pathlib import Path
 import unittest
 
 import claude_session as cs
@@ -62,6 +64,37 @@ class Command(unittest.TestCase):
         self.assertEqual(cmd[:1], ["-p"])
         self.assertNotIn("/improve", " ".join(cmd))
         self.assertIn("--resume", cs.command(cs.Options(), resume="s-1"))
+
+    def test_a_card_only_session_has_read_tools_only_and_leaves_no_session_behind(self):
+        cmd = cs.command(cs.Options(tools=["Read", "Glob", "Grep", "Skill"], allowed_tools=["Read", "Glob", "Grep",
+                                                                                              "Skill"], persist=False))
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Glob,Grep,Skill")
+        self.assertEqual(cmd.count("--tools"), 1)
+        self.assertNotIn("Bash(python *)", cmd)
+        self.assertIn("--no-session-persistence", cmd)
+
+    def test_removing_a_sandbox_removes_the_empty_project_folder_claude_made_for_it(self):
+        home = Path(tempfile.mkdtemp(prefix="home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        sbx = cs.new_sandbox({"stats.py": "x = 1\n"})
+        project = cs.project_folder(sbx, home)
+        (project / "memory").mkdir(parents=True)
+        kept = home / ".claude" / "projects" / "-other"
+        (kept / "memory").mkdir(parents=True)
+        cs.remove_sandbox(sbx, home)
+        self.assertFalse(sbx.exists())
+        self.assertFalse(project.exists())
+        self.assertTrue(kept.exists())
+
+    def test_a_project_folder_with_a_session_in_it_is_kept(self):
+        home = Path(tempfile.mkdtemp(prefix="home-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        sbx = cs.new_sandbox({"stats.py": "x = 1\n"})
+        project = cs.project_folder(sbx, home)
+        project.mkdir(parents=True)
+        (project / "s-1.jsonl").write_text("{}", encoding="utf-8")
+        cs.remove_sandbox(sbx, home)
+        self.assertTrue((project / "s-1.jsonl").exists())
 
     def test_lean_by_default_and_real_settings_on_request(self):
         # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the

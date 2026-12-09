@@ -129,6 +129,19 @@ CASES = ["s06-bed", "s12-dead-code"]
 CASE_WORDS = {"s06-bed": "going to bed", "s12-dead-code": "dead code"}
 
 
+class CardOnly(unittest.TestCase):
+    def test_a_claude_card_session_can_read_but_not_write_or_run(self):
+        import claude_session
+        opts = ec.card_options(claude_session, "claude-haiku-5-5")
+        self.assertEqual(opts.model, "claude-haiku-5-5")
+        self.assertEqual(opts.tools, list(ec.CARD_TOOLS))
+        self.assertEqual(opts.allowed_tools, list(ec.CARD_TOOLS))
+        self.assertFalse(opts.persist)
+
+    def test_a_driver_without_those_options_keeps_its_own(self):
+        self.assertEqual(ec.card_options(FakeDriver(), None).model, "fake")
+
+
 class SavedAsItGoes(unittest.TestCase):
     """A stop or a rate limit mid-set must not lose the cards that already came back, and a rerun with the same
     --out runs only what is missing."""
