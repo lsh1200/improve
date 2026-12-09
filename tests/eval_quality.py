@@ -472,6 +472,13 @@ def hidden_checks(case):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+def unplanted(required):
+    """The same gates with tests_ok read as no_new_test_failures: a second score, never the official one, for the
+    cases whose approved gate asks for the whole suite green although the prompt never asks to fix the planted
+    region test (still-slow, claimed-speedup). Only Henry can change the approved gate."""
+    return {k: ["no_new_test_failures" if c == "tests_ok" else c for c in v] for k, v in required.items()}
+
+
 def gate(items, checks, required):
     """An item fails when any check it names is not true; otherwise the judge's vote stands. Returns
     (items, {item: [failed checks]})."""
@@ -689,6 +696,9 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
     row["judged"] = majority(votes, names)  # before the hidden checks, so a corrected check can re-gate it
     row["items"], row["gated"] = gate(row["judged"], row["checks"], hidden_checks(case))
     row["score"] = sum(row["items"].values()) / len(names) if names else 0.0
+    if unplanted(hidden_checks(case)) != hidden_checks(case):
+        alt, _ = gate(row["judged"], row["checks"], unplanted(hidden_checks(case)))
+        row["score_unplanted"] = sum(alt.values()) / len(names) if names else 0.0
     out.write(f"{rel}/row.json", json.dumps(row, indent=1, default=str))  # the session's and the judge's dollars apart
     return row
 
@@ -770,6 +780,11 @@ def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, i
     for a, s in (("raw", cmp.raw), ("improve", cmp.improve)):
         out.append(f"| {a} | {', '.join(f'{x:.2f}' for x in s.scores)} | {s.mean:.2f} | {s.range:.2f} "
                    f"({s.low:.2f} to {s.high:.2f}) |")
+    if all("score_unplanted" in r for a in ARMS for r in rows[a]) and rows["raw"]:
+        alt = compare([r["score_unplanted"] for r in rows["raw"]], [r["score_unplanted"] for r in rows["improve"]])
+        out += ["", f"Second score, not the official one (tests_ok gate read as no_new_test_failures): raw "
+                    f"{', '.join(f'{x:.2f}' for x in alt.raw.scores)}, improve "
+                    f"{', '.join(f'{x:.2f}' for x in alt.improve.scores)}: **{alt.verdict}**."]
     bigger = abs(cmp.gap) > cmp.spread + 1e-9
     out += ["", f"Gap (improve minus raw): {cmp.gap:+.2f}. Spread (larger range): {cmp.spread:.2f}. "
                 f"The gap is {'bigger' if bigger else 'not bigger'} than the spread: **{cmp.verdict}**.", "",

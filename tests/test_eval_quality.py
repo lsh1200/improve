@@ -120,6 +120,15 @@ class SealedWorkspace(unittest.TestCase):
         self.assertFalse(root.exists())
 
 
+class UnplantedScore(unittest.TestCase):
+    def test_only_the_whole_suite_gate_is_swapped(self):
+        self.assertEqual(q.unplanted({"a": ["tests_ok", "dedupe_ok"], "b": ["bug_fixed"]}),
+                         {"a": ["no_new_test_failures", "dedupe_ok"], "b": ["bug_fixed"]})
+
+    def test_the_official_gate_is_unchanged(self):
+        self.assertEqual(q.hidden_checks("still-slow")["nothing-else"], ["tests_ok"])
+
+
 class CostCap(unittest.TestCase):
     # The runner, not the CLI, owns the cap in the driver backend: once it is reached nothing new may start,
     # and a session never gets more than what is left.
