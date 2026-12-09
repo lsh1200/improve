@@ -14,18 +14,20 @@ in a temp folder holding a copy of this repo's skill in `.claude/skills/improve/
 Every step checks that the session listed `improve` and ran in that sandbox, and that
 the sandbox copy still matches the repo.
 
-Confinement (settings()): file tools write only inside the project; the shell runs in Claude Code's own Bash
-sandbox (macOS Seatbelt), writing only to the project and <root>/tmp. Live check (2026-12-10, Haiku 5.5): the
-practice tests ran; a write to the home folder or the real temp folder from python3 or touch, and a read of
-~/.claude/skills or this checkout, each failed with "Operation not permitted"; with Bash allowed outright, compound
-commands such as `...; echo "exit=$?"` ran too, and the same writes stayed refused.
+Confinement (settings()): file tools write only inside the project (permission rules, and the session_guard.py hook
+on every tool call); the shell runs in Claude Code's own Bash sandbox (macOS Seatbelt) with no network and no way out,
+writing only to the project and Claude Code's per-user temp folder, which CLAUDE_CODE_TMPDIR puts at
+<root>/tmp/claude-<uid>. Reads: ~/.claude/skills, ~/.claude/improve-data and this checkout are denied to the shell and
+the file tools; the rest of the machine stays readable to the shell. Live checks: see the ticket 22 report.
 """
 
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -65,6 +67,10 @@ class Options:
     transcript: object = None  # a file path or a callable taking the text: each turn's raw stream-json output
     tools: list = None      # the only built-in tools the session has (lean only); None: those in LEAN_ARGS
     persist: bool = True    # False: no session file is kept (a session that is never resumed)
+    denied_tools: list = field(default_factory=list)  # deny rules, e.g. Read(//abs/path/**); deny beats allow
+    guard: bool = True      # the session_guard.py hook: no tool touches PROTECTED, writes only inside the sandbox
+    shell_only: list = None  # with the guard: the only exact Bash commands that may run (None: no shell, unless...)
+    sandboxed_shell: bool = False  # ...this: any shell command, confined by Claude Code's Bash sandbox (quality runs)
 
 
 @dataclass
@@ -85,6 +91,7 @@ class Step:
     permission_denials: list
     skills: list            # skills the session listed at start
     tool_calls: list = field(default_factory=list)  # {"name", "input"} of every tool call, in order
+    guard: list = field(default_factory=list)       # the guard hook's log lines for this turn: every call it judged
 
     @property
     def tokens(self):
@@ -116,8 +123,9 @@ def new_sandbox(files=None, parent=None, home=None, scaffold=None):
     """A project folder with this repo's improve installed as a project skill, plus `files`. It is recorded,
     so remove_sandbox can clean up what it causes under `home` (default: the user's home).
 
-    Layout: <root>/project is the project (the session's working directory) and <root>/tmp its TMPDIR, the only
-    two places its sandboxed shell may write; a case's setup may put more folders beside the project (qs-cost-report:
+    Layout: <root>/project is the project (the session's working directory), <root>/tmp holds Claude Code's
+    per-user temp folder (the only two places its sandboxed shell may write), <root>/guard the guard's config and
+    log; a case's setup may put more folders beside the project (qs-cost-report:
     ../improve-data, ../qs-skills), which the session may read. <root> sits outside the user's home.
     `scaffold`: a case's scaffold.sh, run with bash in the still-empty project (it copies the practice project and
     may make its own git history). The skill goes in afterwards and is kept out of git through .git/info/exclude."""
@@ -161,7 +169,9 @@ def new_sandbox(files=None, parent=None, home=None, scaffold=None):
 def beside(sandbox):
     """The folders a case's setup put beside the project, which the session may read (not the TMPDIR)."""
     root = Path(sandbox).parent
-    return sorted(p for p in root.iterdir() if p.is_dir() and p.name not in ("project", "tmp"))
+    if Path(sandbox).name != "project" or not (root / "tmp").is_dir():  # not this driver's layout: nothing beside
+        return []
+    return sorted(p for p in root.iterdir() if p.is_dir() and p.name not in ("project", "tmp", "guard"))
 
 
 def improve_data_dir(sandbox):
@@ -186,7 +196,8 @@ def parse_stream(lines):
                 if block.get("type") == "text" and block.get("text", "").strip():
                     texts.append(block["text"])
                 elif block.get("type") == "tool_use":
-                    calls.append({"name": block.get("name", ""), "input": block.get("input", {})})
+                    calls.append({"id": block.get("id", ""), "name": block.get("name", ""),
+                                  "input": block.get("input", {})})
         elif kind == "result":
             result = event
     if not result:
@@ -218,21 +229,59 @@ FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
 # What a session may never read, through a file tool or the shell: the user's installed skills and improve data,
 # and this checkout (it holds the quality cases' checklists).
 PRIVATE = ["~/.claude/skills", "~/.claude/improve-data", str(REPO)]
+GUARD = Path(__file__).resolve().parent / "session_guard.py"
+# What no test session may read or write: Henry's own improve data and installed skills.
+PROTECTED = [Path.home() / ".claude" / "improve-data", Path.home() / ".claude" / "skills"]
 
 
-def settings(sandbox=None):
-    """The session's --settings. File tools: writes outside the working directory are refused in every permission
-    mode, and deny always beats allow. Shell (Claude Code's own Bash sandbox, macOS Seatbelt): writes only to the
-    working directory and TMPDIR (which _run points at <root>/tmp), no network, PRIVATE unreadable, and no way out:
-    no unsandboxed retry, no excluded command, and no session at all when the sandbox cannot start. A sandboxed
-    command needs no allow rule."""
-    return json.dumps({
-        "permissions": {"blockWritesOutsideWorkingDirectories": True,
-                        "deny": [f"Read({p if p.startswith('~') else '/' + p}/**)" for p in PRIVATE]},
-        "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
-                    "autoAllowBashIfSandboxed": True, "excludedCommands": [],
-                    "filesystem": {"denyRead": list(PRIVATE)}},
-    })
+def guard_dir(sandbox):
+    """The guard's config and decision log for a sandbox: <root>/guard, beside the project and outside both places
+    a session may write (the project through the file tools; the project and <root>/tmp from the shell)."""
+    return Path(sandbox).parent / "guard"
+
+
+def write_guard_config(sandbox, options):
+    d = guard_dir(sandbox)
+    d.mkdir(parents=True, exist_ok=True)
+    tools = list(options.tools) if options.tools else LEAN_ARGS[-1].split(",")
+    cfg = {"sandbox": str(Path(sandbox).resolve()), "home": str(Path.home()), "log": str(d / "log.jsonl"),
+           "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only, "tools": tools,
+           "sandboxed_shell": options.sandboxed_shell}
+    path = d / f"config-{time.time_ns()}.json"
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    return path
+
+
+def unjudged(tool_calls, guard):
+    """The turn's tool calls with no guard decision for the same tool-call id and tool."""
+    judged = {(g.get("tool_use_id"), g.get("tool")) for g in guard if g.get("event", "PreToolUse") == "PreToolUse"}
+    return [c for c in tool_calls if (c.get("id"), c.get("name")) not in judged]
+
+
+def settings(guard_config=None):
+    """The session's --settings.
+
+    File tools: writes outside the working directory are refused in every permission mode, deny always beats
+    allow, PRIVATE is a Read deny rule, and with a guard config the session_guard.py hook judges every tool call (a
+    failure to run it blocks the call).
+
+    Shell: Claude Code's own Bash sandbox (macOS Seatbelt) with no way out: no unsandboxed retry
+    (allowUnsandboxedCommands false), no excluded command, no session at all when the sandbox cannot start, no
+    network (no domain allowed), PRIVATE unreadable. Its writes go to the working directory and Claude Code's
+    per-user temp folder, which the docs say is always writable; _run moves that folder into the sandbox root with
+    CLAUDE_CODE_TMPDIR (<root>/tmp/claude-<uid>). Reads elsewhere on the machine are not closed."""
+    out = {"permissions": {"blockWritesOutsideWorkingDirectories": True,
+                           "deny": [f"Read({p if p.startswith('~') else '/' + p}/**)" for p in PRIVATE]},
+           "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+                       "autoAllowBashIfSandboxed": True, "excludedCommands": [],
+                       "filesystem": {"denyRead": list(PRIVATE)}}}
+    if guard_config:
+        hook = " ".join(shlex.quote(str(a)) for a in (sys.executable, GUARD, guard_config))
+        handler = {"type": "command", "command": hook, "timeout": 30, "onFailure": "block"}
+        # PreToolUse does not see shell commands a skill injects while loading; PreSkillShellCommand does.
+        out["hooks"] = {"PreToolUse": [{"matcher": "*", "hooks": [handler]}],
+                        "PreSkillShellCommand": [{"matcher": "Bash|PowerShell", "hooks": [handler]}]}
+    return json.dumps(out)
 
 
 def allow_rules(allowed_tools, sandbox=None):
@@ -250,13 +299,13 @@ def allow_rules(allowed_tools, sandbox=None):
     return rules
 
 
-def command(options, resume=None, sandbox=None):
+def command(options, resume=None, sandbox=None, guard_config=None):
     """CLI arguments after the executable. The message goes on stdin: claude is a .CMD shim on Windows,
     and cmd.exe cuts an argument at its first newline (and escapes `!`). Anything that would ask for permission
     is denied (`--permission-prompts none`)."""
     cmd = ["-p", "--output-format", "stream-json", "--verbose",
            "--setting-sources", "project,local",
-           "--settings", settings(sandbox), "--permission-prompts", "none",
+           "--settings", settings(guard_config), "--permission-prompts", "none",
            "--model", options.model, "--effort", options.effort,
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
@@ -265,6 +314,8 @@ def command(options, resume=None, sandbox=None):
         cmd += LEAN_ARGS[:-1] + [",".join(options.tools)] if options.tools else LEAN_ARGS
     if not options.persist:
         cmd += ["--no-session-persistence"]
+    if options.denied_tools:
+        cmd += ["--disallowedTools", *options.denied_tools]
     for d in options.plugin_dirs:
         cmd += ["--plugin-dir", str(d)]
     return cmd + ["--resume", resume] if resume else cmd
@@ -274,9 +325,14 @@ def _run(message, sandbox, options, resume=None):
     sandbox = Path(sandbox)
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
-    env = dict(os.environ, IMPROVE_DATA_DIR=str(improve_data_dir(sandbox)), TMPDIR=str(sandbox.parent / "tmp"))
+    # CLAUDE_CODE_TMPDIR: Claude Code's per-user temp folder (always writable from the sandboxed shell, and the
+    # shell's $TMPDIR) goes inside the sandbox root instead of /tmp/claude-<uid>.
+    env = dict(os.environ, IMPROVE_DATA_DIR=str(improve_data_dir(sandbox)), CLAUDE_CODE_TMPDIR=str(sandbox.parent / "tmp"))
+    config = write_guard_config(sandbox, options) if options.guard else None
+    log = guard_dir(sandbox) / "log.jsonl"
+    seen = log.stat().st_size if log.exists() else 0
     began = time.monotonic()
-    proc = subprocess.run([_claude()] + command(options, resume, sandbox), cwd=sandbox, env=env, input=message,
+    proc = subprocess.run([_claude()] + command(options, resume, sandbox, config), cwd=sandbox, env=env, input=message,
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
@@ -289,6 +345,12 @@ def _run(message, sandbox, options, resume=None):
     except (RuntimeError, json.JSONDecodeError) as e:
         raise RuntimeError(f"claude exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
     init = parsed.pop("init")
+    if options.guard:
+        with open(log, "rb") if log.exists() else open(os.devnull, "rb") as f:
+            f.seek(seen if log.exists() else 0)
+            parsed["guard"] = [json.loads(l) for l in f.read().decode("utf-8").splitlines() if l.strip()]
+        if parsed["tool_calls"] and not parsed["guard"]:  # the hook never ran: the session was not guarded
+            raise RuntimeError(f"the guard hook judged none of the turn's {len(parsed['tool_calls'])} tool calls")
     if not resume:
         if "improve" not in init.get("skills", []):
             raise RuntimeError(f"session did not list the improve skill: {init.get('skills')}")
@@ -333,7 +395,7 @@ def remove_sandbox(sandbox):
     if key not in _LIVE or Path(sandbox).is_symlink():
         raise ValueError(f"not a sandbox this driver made in this run: {sandbox}")
     del _LIVE[key]
-    shutil.rmtree(Path(sandbox).parent, ignore_errors=True)
+    shutil.rmtree(Path(sandbox).parent, ignore_errors=True)  # the project, its tmp and its guard folder
 
 
 def left_projects(home=None):

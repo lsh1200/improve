@@ -654,7 +654,8 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
         rel = f"runs/{arm_name}-{i}"
         keep = out.mkdir(rel)
         scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
-        sandbox, extra = driver.new_sandbox(scaffold=scaffold), {}
+        sandbox = driver.new_sandbox(scaffold=scaffold)
+        extra = {"sandboxed_shell": True} if driver.__name__ == "claude_session" else {}
         if driver.__name__ == "opencode_session":
             beside = [p for p in sandbox.parent.iterdir() if p.name not in ("project", "home")]
             extra = {"allow_dirs": beside}

@@ -325,6 +325,7 @@ class Step:
     tool_calls: list = field(default_factory=list)  # {"name", "input"} of every tool call, in order
     num_turns: int = 0      # model requests (OpenCode steps) in the turn
     errors: list = field(default_factory=list)      # error events, as text
+    guard: list = field(default_factory=list)       # the Claude driver's guard log; this driver has no guard hook
 
     @property
     def tokens(self):

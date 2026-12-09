@@ -106,6 +106,13 @@ class Command(unittest.TestCase):
             self.assertNotIn("network", box)  # no domain allowed
             self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "project,local")
 
+    def test_the_guard_hook_and_the_bash_sandbox_go_together(self):
+        box = json.loads(cs.settings(guard_config="/x/config.json"))
+        self.assertIs(box["sandbox"]["enabled"], True)
+        self.assertIs(box["sandbox"]["allowUnsandboxedCommands"], False)
+        self.assertIn("session_guard.py", box["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.assertEqual(box["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block")
+
     def test_the_users_skills_and_improve_data_and_this_checkout_are_unreadable(self):
         settings = json.loads(cs.command(cs.Options())[cs.command(cs.Options()).index("--settings") + 1])
         for private in ("~/.claude/skills", "~/.claude/improve-data", str(cs.REPO)):
@@ -154,6 +161,27 @@ class Sandbox(unittest.TestCase):
     def test_the_session_temp_folder_and_data_folder_are_inside_the_sandbox(self):
         self.assertEqual(cs.improve_data_dir(self.sandbox), self.sandbox / ".improve-data")
         self.assertEqual(cs.beside(self.sandbox), [])
+
+    def test_claude_codes_temp_folder_moves_into_the_sandbox_root(self):
+        # Seen 2026-12-10 (claimed-speedup improve-2): the sandboxed shell wrote in /tmp/claude-<uid>/..., Claude Code's
+        # per-user temp folder, which its sandbox always leaves writable. CLAUDE_CODE_TMPDIR moves it.
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen.update(kw["env"])
+            out = "\n".join([json.dumps({"type": "system", "subtype": "init", "cwd": str(self.sandbox),
+                                         "skills": ["improve"]}), STREAM[-1]])
+            return mock.Mock(stdout=out, stderr="", returncode=0)
+        with mock.patch.object(cs.subprocess, "run", fake_run), mock.patch.object(cs, "_claude", lambda: "claude"):
+            cs.start("hi", self.sandbox, cs.Options(guard=False))
+        self.assertEqual(seen["CLAUDE_CODE_TMPDIR"], str(self.sandbox.parent / "tmp"))
+        self.assertNotIn(Path.home().resolve(), Path(seen["CLAUDE_CODE_TMPDIR"]).resolve().parents)
+
+    def test_each_sandbox_has_its_own_guard_folder_outside_the_project(self):
+        other = cs.new_sandbox()
+        self.addCleanup(shutil.rmtree, other.parent, True)
+        self.assertNotEqual(cs.guard_dir(self.sandbox), cs.guard_dir(other))
+        self.assertNotIn(self.sandbox.resolve(), cs.guard_dir(self.sandbox).resolve().parents)
 
     def test_a_case_scaffold_runs_first_and_its_folders_beside_the_project_are_readable(self):
         # qs-cost-report seeds ../improve-data and ../qs-skills; still-slow and claimed-speedup make git history.
