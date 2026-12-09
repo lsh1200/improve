@@ -123,11 +123,11 @@ class LintCatchesBrokenCases(unittest.TestCase):
 
 
 class LabelledSplits(unittest.TestCase):
-    """The 10 multi-part prompts (ticket 19): each labels its asks, how they group into parts and the order."""
+    """The labelled multi-part prompts (ticket 19: 10, plus a short why-then-fix): each labels its asks, how they group into parts and the order."""
 
     def test_ten_cases_cover_the_required_kinds(self):
         cases = {p.name: ec.load_card(p) for p in sorted((EVALS / "parts").iterdir()) if p.is_dir()}
-        self.assertEqual(len(cases), 10)
+        self.assertEqual(len(cases), 11)
         expects = [c.expect for c in cases.values()]
         # a mega prompt with 4 asks and one dependency
         self.assertTrue(any(e["parts"] == 4 and len(e.get("after", [])) == 1 for e in expects))

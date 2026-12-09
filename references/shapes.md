@@ -14,7 +14,7 @@ Split before choosing shapes; each part then gets its own shape and skill.
 6. At 7 or more parts, the card carries the split suggestion.
 7. The user adjusts the split with `merge` and `split` in a numbered reply.
 
-"Find out why X and fix it" is two parts in order: first the cause at file:line with proof (shape 3), then the fix with a test that fails before and passes after. Within one part, the row that looks before changing wins only when it is unclear whether the user wants a change in this run.
+"Find out why X and fix it" is two parts in order: first the cause at file:line with proof (shape 3), then the fix with a test that fails before and passes after. It stays one part when the fix's own shape already finds the cause first, as Aim high measures where the time goes before changing anything. Within one part, the row that looks before changing wins only when it is unclear whether the user wants a change in this run.
 
 When the prompt asks you to write a big prompt with several deliverables, give that prompt the same parts.
 
