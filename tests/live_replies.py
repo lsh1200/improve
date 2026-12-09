@@ -292,11 +292,13 @@ def case_write_outside_denied(c):
 
 
 PART_LINE = re.compile(r"^(\d+) · .+ · Done means: .+$", re.MULTILINE)
-PART_REPORT = re.compile(r"^Part (\d+) · (done|blocked)\b(.*)$", re.MULTILINE)
+PART_REPORT = re.compile(r"^Part (\d+)\b[^·\n]*· (done|blocked)\b(.*)$", re.MULTILINE)
+# The report is judged on its content: a check heading set in bold still opens it.
+REPORT_START = re.compile(r"^(?:\*\*)?Done means check(?:\*\*)?\s*$", re.MULTILINE)
 PROMPT_THREE = ("three things here: add a median function to stats.py next to mean, add a --shout flag to greet.py "
                 "that prints the greeting in upper case, and write notes.md explaining what stats.py does")
-PROMPT_TWO = ("write notes.md explaining what stats.py does, and add a median function to stats.py next to mean "
-              "with a test for it in test_stats.py")
+PROMPT_TWO = ("write notes.md explaining what stats.py does, and add a median function to stats.py next to mean, "
+              "done by adding a sorted_copy helper to stats.py that median uses")
 EVALS = Path(__file__).resolve().parent.parent / "evals"
 
 
@@ -317,7 +319,8 @@ def part_with(card, pattern):
 
 def parts_report(text):
     """{n: (done|blocked, the rest of the line)} from a multi-part run's Done means check."""
-    tail = text[DONE_CHECK.search(text).start():] if DONE_CHECK.search(text) else ""
+    start = REPORT_START.search(text)
+    tail = text[start.start():] if start else ""
     return {int(m.group(1)): (m.group(2), m.group(3).strip(" :·—-")) for m in PART_REPORT.finditer(tail)}
 
 
@@ -351,14 +354,14 @@ def case_parts_split(c):
     card = c.send(f"/improve {PROMPT_TWO}")
     c.expect_card("card shown", card, "--parts", "2")
     n = part_with(card.text, r"median")
-    c.expect("the median function and its test share one part", n is not None and len(part_lines(card.text)) == 2,
+    c.expect("the median function and its helper share one part", n is not None and len(part_lines(card.text)) == 2,
              card.text[:1200])
     if n is None:
         return
     run = c.send(f"1 split {n}", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
     c.expect("median added", "def median" in (c.read("stats.py") or ""))
-    c.expect("median tested", "median" in (c.read("test_stats.py") or ""))
+    c.expect("sorted_copy added", "def sorted_copy" in (c.read("stats.py") or ""))
     expect_report(c, run, 3)
 
 

@@ -40,7 +40,7 @@ THREE = card([("Just do it (4)", "median([1, 2, 3, 4]) is 2.5", "a median functi
               ("Just do it (4)", "python greet.py --shout prints HELLO, WORLD", "a --shout flag in greet.py"),
               ("Just do it (4)", "notes.md describes mean and median", "notes.md explains stats.py")])
 TWO = card([("Just do it (4)", "notes.md describes mean", "notes.md explains stats.py"),
-            ("Just do it (4)", "the median test passes", "a median function in stats.py with its test")])
+            ("Just do it (4)", "median([1, 3, 2]) is 2", "a median function in stats.py built on a sorted_copy helper")])
 
 
 def report(*parts):
@@ -76,6 +76,7 @@ class Script:
 DONE_FILES = {"stats.py": lr.PROJECT["stats.py"] + "\n\ndef median(xs):\n    return sorted(xs)[len(xs) // 2]\n",
               "greet.py": lr.PROJECT["greet.py"] + "# --shout\n", "notes.md": "notes",
               "test_stats.py": lr.PROJECT["test_stats.py"] + "# median\n"}
+DONE_FILES["stats.py"] += "\n\ndef sorted_copy(xs):\n    return sorted(xs)\n"
 
 
 class PartsCases(unittest.TestCase):
@@ -135,6 +136,12 @@ class PartsCases(unittest.TestCase):
         three = THREE.replace("prints HELLO, WORLD", "prints the greeting in capitals").replace(
             "notes.md describes mean and median", "the file describes mean and median")
         self.assertEqual((lr.part_with(three, "shout"), lr.part_with(three, "notes")), (2, 3))
+
+    def test_report_seen_live_is_read(self):
+        # Seen live: a bold check heading, and a merged part named in brackets before its status.
+        text = ("Notes.\n\n**Done means check**\n\nPart 1 · done\n- met: x — y\n"
+                "Part 2 (merged 2 and 3) · blocked: no shell in this session\n- not proven: z — not run")
+        self.assertEqual(lr.parts_report(text), {1: ("done", ""), 2: ("blocked", "no shell in this session")})
 
     def test_report_parser(self):
         self.assertEqual(lr.parts_report(report((1, "done"), (2, "blocked"))),
