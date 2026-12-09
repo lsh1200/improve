@@ -26,6 +26,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from drivers import output_lines
+
 from claude_session import REPO, SKILL_FILES, skill_digest
 
 SKILL_SUBDIR = Path(".agents") / "skills" / "improve"
@@ -161,7 +163,7 @@ def _run(message, sandbox, options, resume=False):
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
     try:
-        parsed = parse_jsonl(proc.stdout.splitlines())
+        parsed = parse_jsonl(output_lines(proc.stdout))
     except (RuntimeError, json.JSONDecodeError) as e:
         raise RuntimeError(f"codex exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
     commands = [c["input"]["command"].replace("\\", "/") for c in parsed["tool_calls"]]

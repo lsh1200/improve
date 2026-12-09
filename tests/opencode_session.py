@@ -40,6 +40,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from drivers import output_lines
 from urllib.parse import urlsplit
 
 from claude_session import REPO, SKILL_FILES, skill_digest
@@ -618,7 +620,7 @@ def _run(message, sandbox, options, session=None):
     elif options.transcript:
         Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
     try:
-        parsed = parse_events(proc.stdout.splitlines())
+        parsed = parse_events(output_lines(proc.stdout))
     except (RuntimeError, json.JSONDecodeError) as e:
         if is_rate_limited([str(e)], proc.stderr):
             raise RateLimited(f"opencode exited {proc.returncode}: {e}\nstderr: {proc.stderr[-1000:]}") from e

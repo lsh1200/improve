@@ -90,5 +90,15 @@ class SandboxMode(unittest.TestCase):
             self.assertIn("sandbox_workspace_write.network_access=false", cmd)
 
 
+
+class OutputLines(unittest.TestCase):
+    def test_a_message_with_a_unicode_line_separator_stays_one_event(self):
+        # JSON may carry U+2028 unescaped inside a string; str.splitlines() would cut the event there.
+        event = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "a\u2028b\x85c"}},
+                           ensure_ascii=False)
+        out = "\n".join([EVENTS[1], event, EVENTS[-1]]) + "\n"
+        self.assertEqual(cx.parse_jsonl(cx.output_lines(out))["text"], "a\u2028b\x85c")
+
+
 if __name__ == "__main__":
     unittest.main()
