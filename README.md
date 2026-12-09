@@ -100,7 +100,17 @@ Live check in real Claude Code sessions (each step capped at $2; prints time, to
 python tests/live_replies.py --runs 3
 ```
 
-The driver runs each session in a temp folder holding this repo's copy of the skill as a project skill, with `--setting-sources project,local`, so a copy installed under `~/.claude/skills` is never the one tested. Sessions use `claude-opus-5-5` at high effort and set `IMPROVE_DATA_DIR` to a temp folder.
+The driver runs each session in a temp folder holding this repo's copy of the skill as a project skill, with `--setting-sources project,local`, so a copy installed under `~/.claude/skills` is never the one tested. Sessions use `claude-opus-5-5` at high effort and set `IMPROVE_DATA_DIR` to a temp folder. The same cases run in Codex with `--agent codex` (`tests/codex_session.py`: `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`).
+
+### Evals (cost money; reports stay local under `evals/results/`)
+
+`evals/` holds a small practice project (`csvsummary`, with a planted bug and a slow function) and the cases, one folder each. Card cases (`evals/cards/`) carry their expectations in `expect.json`; quality cases (`evals/quality/<case>/raw` and `/improve`) are one prompt sent raw and as `/improve !go`, scored against the same judge checklist.
+
+```bash
+python tests/eval_quality.py vague-summary   # both arms x 3 runs via claude plugin eval, Opus judge, gap vs spread
+python tests/eval_cards.py --runs 3          # every card case x 3: expected vs actual shape, checker, judge
+python tests/eval_latency.py --runs 10       # median and worst time and tokens from /improve to the card
+```
 
 ## History
 

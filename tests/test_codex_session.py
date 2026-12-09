@@ -1,0 +1,83 @@
+"""Offline tests for the Codex driver: no model is called.
+
+A behaviour case written for the Claude Code driver must run unchanged on Codex, so the Codex
+Step must carry the same fields from Codex's own JSONL, and a reply must go to the same thread.
+"""
+
+import json
+import shutil
+import unittest
+from pathlib import Path
+
+import claude_session
+import codex_session as cx
+
+EVENTS = [
+    "Reading additional input from stdin...",
+    json.dumps({"type": "thread.started", "thread_id": "01a2-thread"}),
+    json.dumps({"type": "turn.started"}),
+    json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "error",
+                                                   "message": "Ignoring malformed agent role definition"}}),
+    json.dumps({"type": "item.completed", "item": {"id": "item_1", "type": "agent_message",
+                                                   "text": "I'll use the project's improve skill."}}),
+    json.dumps({"type": "item.completed", "item": {"id": "item_2", "type": "command_execution",
+                                                   "command": "pwsh -Command 'Get-Content .agents/skills/improve/SKILL.md'",
+                                                   "aggregated_output": "---\nname: improve", "exit_code": 0}}),
+    json.dumps({"type": "item.completed", "item": {"id": "item_3", "type": "agent_message",
+                                                   "text": "/improve · Just do it (4)"}}),
+    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 59653, "cached_input_tokens": 37120,
+                                                    "output_tokens": 79, "reasoning_output_tokens": 12}}),
+]
+
+
+class ParseJsonl(unittest.TestCase):
+    def test_final_text_thread_commands_and_tokens(self):
+        p = cx.parse_jsonl(EVENTS)
+        self.assertEqual(p["text"], "/improve · Just do it (4)")
+        self.assertEqual(p["all_text"], "I'll use the project's improve skill.\n\n/improve · Just do it (4)")
+        self.assertEqual(p["session_id"], "01a2-thread")
+        self.assertEqual(p["tool_calls"], [{"name": "shell", "input": {
+            "command": "pwsh -Command 'Get-Content .agents/skills/improve/SKILL.md'"}}])
+        self.assertEqual(p["usage"]["input_tokens"], 59653)
+        self.assertEqual(p["usage"]["cached_input_tokens"], 37120)
+        self.assertFalse(p["is_error"])
+
+    def test_failed_turn_is_an_error(self):
+        p = cx.parse_jsonl(EVENTS[:3] + [json.dumps({"type": "turn.failed", "error": {"message": "boom"}})])
+        self.assertTrue(p["is_error"])
+
+    def test_no_thread_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            cx.parse_jsonl(EVENTS[2:])
+
+
+class SameInterfaceAsClaude(unittest.TestCase):
+    def test_step_has_every_field_a_behaviour_case_reads(self):
+        claude_fields = set(claude_session.Step.__dataclass_fields__) - {"duration_api_ms", "num_turns",
+                                                                         "permission_denials", "skills"}
+        self.assertLessEqual(claude_fields, set(cx.Step.__dataclass_fields__))
+        for name in ("new_sandbox", "start", "reply", "remove_sandbox", "Options"):
+            self.assertTrue(callable(getattr(cx, name)), name)
+
+    def test_reply_resumes_the_last_session_in_the_same_sandbox(self):
+        cmd = cx.command("1", cx.Options(), resume=True)
+        self.assertEqual(cmd[:4], ["exec", "resume", "--last", "--json"])
+        self.assertEqual(cmd[-1], "-")  # the message goes on stdin, never through cmd.exe quoting
+
+
+class Sandbox(unittest.TestCase):
+    def test_skill_installed_where_codex_finds_project_skills(self):
+        sbx = cx.new_sandbox({"stats.py": "x = 1\n"})
+        try:
+            self.assertTrue((sbx / ".agents" / "skills" / "improve" / "SKILL.md").exists())
+            self.assertEqual(claude_session.skill_digest(sbx / cx.SKILL_SUBDIR), claude_session.skill_digest(cx.REPO))
+            self.assertTrue((sbx / "stats.py").exists())
+            home = cx.home_for(sbx)  # Henry's ~/.agents/skills/improve must be out of reach
+            self.assertNotEqual(home.resolve(), Path.home().resolve())
+            self.assertFalse((home / ".agents").exists())
+        finally:
+            shutil.rmtree(sbx.parent, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

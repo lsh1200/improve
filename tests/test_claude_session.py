@@ -6,8 +6,6 @@ that a session ran this repo's skill rests on new_sandbox and skill_digest.
 
 import json
 import shutil
-import tempfile
-from pathlib import Path
 import unittest
 
 import claude_session as cs
@@ -39,6 +37,16 @@ class ParseStream(unittest.TestCase):
                                            "cache_read_input_tokens": 50000, "cache_creation_input_tokens": 8000})
         self.assertEqual(parsed["init"]["skills"], ["improve", "debug"])
 
+    def test_tool_calls_in_order(self):
+        # The latency report splits skill loading from project look-ups by these calls.
+        stream = list(STREAM)
+        stream[1] = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"file_path": "C:\sbx\.claude\skills\improve\references\shapes.md"}},
+            {"type": "tool_use", "name": "Grep", "input": {"pattern": "median", "path": "stats.py"}}]}})
+        calls = cs.parse_stream(stream)["tool_calls"]
+        self.assertEqual([c["name"] for c in calls], ["Read", "Grep"])
+        self.assertEqual(calls[1]["input"], {"pattern": "median", "path": "stats.py"})
+
     def test_missing_result_is_an_error(self):
         # A run cut off before its result event has no time or token numbers to report.
         with self.assertRaises(RuntimeError):
@@ -46,44 +54,33 @@ class ParseStream(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
+    def test_message_goes_on_stdin_not_in_the_arguments(self):
+        # claude is a .CMD shim on Windows: cmd.exe cuts an argument at its first newline, so a pasted
+        # multi-line prompt arrived as its first line only (seen 2026-12-09: a 3-line message ending in
+        # PELICAN, asking for its last word, was answered "message", the last word of line 1).
+        cmd = cs.command(cs.Options())
+        self.assertEqual(cmd[:1], ["-p"])
+        self.assertNotIn("/improve", " ".join(cmd))
+        self.assertIn("--resume", cs.command(cs.Options(), resume="s-1"))
+
+    def test_lean_by_default_and_real_settings_on_request(self):
+        # Henry's token budget (2026-12-09): test sessions start lean; only the latency measurement and the
+        # ship check use the full configuration, because their numbers must describe real use.
+        lean = cs.command(cs.Options())
+        for flag in cs.LEAN_ARGS:
+            self.assertIn(flag, lean)
+        full = cs.command(cs.Options(lean=False))
+        for flag in cs.LEAN_ARGS:
+            self.assertNotIn(flag, full)
+
     def test_no_plugins_by_default(self):
         # A "pstack absent" session must really lack pstack: no plugin is passed unless asked for.
-        cmd = cs.build_command("/improve hi", cs.Options())
-        self.assertNotIn("--plugin-dir", cmd)
-        self.assertIn("project,local", cmd)
+        self.assertNotIn("--plugin-dir", cs.command(cs.Options()))
 
     def test_plugin_dirs_are_passed(self):
-        cmd = cs.build_command("/improve hi", cs.Options(plugin_dirs=["C:/p/pstack"]), resume="s-1")
-        i = cmd.index("--plugin-dir")
-        self.assertEqual(cmd[i + 1], "C:/p/pstack")
+        cmd = cs.command(cs.Options(plugin_dirs=["C:/p/pstack"]), resume="s-1")
+        self.assertEqual(cmd[cmd.index("--plugin-dir") + 1], "C:/p/pstack")
         self.assertEqual(cmd[cmd.index("--resume") + 1], "s-1")
-
-
-class FindClaude(unittest.TestCase):
-    # cmd.exe cuts a .cmd shim's arguments at the first newline, so a multi-line prompt lost
-    # every flag after it (seen live: plain-text output, wrong model). The driver calls the exe.
-    def test_cmd_shim_resolves_to_the_exe(self):
-        root = Path(tempfile.mkdtemp())
-        try:
-            (root / "claude.cmd").write_text("@echo off")
-            exe = root / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
-            exe.parent.mkdir(parents=True)
-            exe.write_bytes(b"")
-            self.assertEqual(cs.resolve_claude(str(root / "claude.cmd")), str(exe))
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
-
-    def test_shim_without_exe_is_an_error(self):
-        root = Path(tempfile.mkdtemp())
-        try:
-            (root / "claude.cmd").write_text("@echo off")
-            with self.assertRaises(RuntimeError):
-                cs.resolve_claude(str(root / "claude.cmd"))
-        finally:
-            shutil.rmtree(root, ignore_errors=True)
-
-    def test_a_real_executable_is_kept(self):
-        self.assertEqual(cs.resolve_claude("/usr/local/bin/claude"), "/usr/local/bin/claude")
 
 
 class Sandbox(unittest.TestCase):

@@ -38,6 +38,13 @@ DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep",
                          "PowerShell(python *)", "PowerShell(git *)"]
 
 
+# Lean session flags (measured in C:/tmp/improve-v1/notes/loading-the-skill-under-test.md): per-machine text
+# moves out of the system prompt so fresh sessions share a cached prefix, no MCP servers, and only the built-in
+# tools a card or a practice run uses.
+LEAN_ARGS = ["--exclude-dynamic-system-prompt-sections", "--strict-mcp-config",
+             "--tools", "Read,Edit,Write,Glob,Grep,Bash,PowerShell,Skill"]
+
+
 @dataclass
 class Options:
     model: str = DEFAULT_MODEL
@@ -45,6 +52,7 @@ class Options:
     max_budget_usd: float = DEFAULT_BUDGET_USD
     timeout_s: int = DEFAULT_TIMEOUT_S
     allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
+    lean: bool = True       # False: the full configuration, for numbers that must describe real use
     plugin_dirs: list = field(default_factory=list)   # e.g. pstack's folder; user plugins are off otherwise
 
 
@@ -65,6 +73,7 @@ class Step:
     is_error: bool
     permission_denials: list
     skills: list            # skills the session listed at start
+    tool_calls: list = field(default_factory=list)  # {"name", "input"} of every tool call, in order
 
     @property
     def tokens(self):
@@ -109,7 +118,7 @@ def new_sandbox(files=None, parent=None):
         target.write_text(content, encoding="utf-8", newline="\n")
     (sandbox / ".improve-data").mkdir()
     # Commit the starting files so a run can show its diff as proof.
-    git = ["git", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
+    git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
     subprocess.run(["git", "init", "-q"], cwd=sandbox, check=True)
     (sandbox / ".gitignore").write_text(".claude/\n.improve-data/\n", encoding="utf-8")
     subprocess.run(git + ["add", "-A"], cwd=sandbox, check=True)
@@ -119,7 +128,7 @@ def new_sandbox(files=None, parent=None):
 
 def parse_stream(lines):
     """Fold Claude Code's stream-json lines into the fields a Step needs."""
-    init, result, texts = {}, {}, []
+    init, result, texts, calls = {}, {}, [], []
     for line in lines:
         line = line.strip()
         if not line.startswith("{"):
@@ -132,6 +141,8 @@ def parse_stream(lines):
             for block in event.get("message", {}).get("content", []):
                 if block.get("type") == "text" and block.get("text", "").strip():
                     texts.append(block["text"])
+                elif block.get("type") == "tool_use":
+                    calls.append({"name": block.get("name", ""), "input": block.get("input", {})})
         elif kind == "result":
             result = event
     if not result:
@@ -148,53 +159,42 @@ def parse_stream(lines):
         "num_turns": result.get("num_turns", 0),
         "is_error": bool(result.get("is_error")),
         "permission_denials": result.get("permission_denials", []),
+        "tool_calls": calls,
     }
 
 
-def resolve_claude(found):
-    """The executable to call for `found` (what PATH gave). A Windows .cmd shim runs through
-    cmd.exe, which cuts the arguments at the first newline of a multi-line prompt, so call the
-    claude.exe the shim wraps instead."""
-    if not found.lower().endswith((".cmd", ".bat")):
-        return found
-    exe = Path(found).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
-    if not exe.is_file():
-        raise RuntimeError(f"{found} is a cmd shim and {exe} does not exist; multi-line prompts would be cut")
-    return str(exe)
-
-
 def _claude():
-    found = shutil.which("claude")
-    if not found:
+    exe = shutil.which("claude")
+    if not exe:
         raise RuntimeError("claude CLI not found on PATH")
-    return resolve_claude(found)
+    return exe
 
 
-def build_command(message, options, resume=None):
-    """The claude CLI arguments for one step."""
-    cmd = [_claude(), "-p", message,
-           "--output-format", "stream-json", "--verbose",
+def command(options, resume=None):
+    """CLI arguments after the executable. The message goes on stdin: claude is a .CMD shim on Windows,
+    and cmd.exe cuts an argument at its first newline (and escapes `!`)."""
+    cmd = ["-p", "--output-format", "stream-json", "--verbose",
            "--setting-sources", "project,local",
            "--model", options.model, "--effort", options.effort,
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
            "--allowedTools", *options.allowed_tools]
+    if options.lean:
+        cmd += LEAN_ARGS
     for d in options.plugin_dirs:
         cmd += ["--plugin-dir", str(d)]
-    if resume:
-        cmd += ["--resume", resume]
-    return cmd
+    return cmd + ["--resume", resume] if resume else cmd
 
 
 def _run(message, sandbox, options, resume=None):
     sandbox = Path(sandbox)
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
-    cmd = build_command(message, options, resume)
     env = dict(os.environ, IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
     began = time.monotonic()
-    proc = subprocess.run(cmd, cwd=sandbox, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=options.timeout_s)
+    proc = subprocess.run([_claude()] + command(options, resume), cwd=sandbox, env=env, input=message,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=options.timeout_s)
     wall = time.monotonic() - began
     try:
         parsed = parse_stream(proc.stdout.splitlines())
@@ -218,3 +218,8 @@ def start(message, sandbox, options=None):
 def reply(previous, message):
     """Continue the session of the `previous` Step with `message`; return the turn as a Step."""
     return _run(message, previous.sandbox, previous.options, resume=previous.session_id)
+
+
+def remove_sandbox(sandbox):
+    """Delete a sandbox made by new_sandbox."""
+    shutil.rmtree(sandbox, ignore_errors=True)
