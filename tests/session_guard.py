@@ -9,6 +9,8 @@ Claude Code sends the tool call as JSON on stdin. The config, written by the dri
               with exactly one operand: a literal absolute path (so never an option) to an existing directory inside
               the sandbox that is neither inside nor a parent of a protected folder. It lists a skills folder's own
               entries, symlinked folders included, which the file tools do not follow.
+  sandboxed_shell  true: any Bash tool call runs (Claude Code's Bash sandbox confines it); skill-injected commands and
+              PowerShell still follow shell_only
   tools       the tools the session was given; any other tool is refused (null: no such limit)
   home        the home folder `~` and $HOME mean
   log         a JSONL file: one line per call with the tool, the decision, the reason, the resolved paths, the command
@@ -113,6 +115,10 @@ def decide(event, cfg):
         hit = protected(path)
         if hit:
             return "deny", f"refused: an argument leads to {path}, inside {hit}", [path]
+
+    if tool == "Bash" and not skill_shell and cfg.get("sandboxed_shell"):
+        # A quality run's shell: Claude Code's Bash sandbox (Seatbelt) confines what it writes and reads.
+        return "allow", "a command for Claude Code's Bash sandbox", []
 
     if tool in SHELL_TOOLS or skill_shell:
         cmd = str(inp.get("command", ""))
