@@ -122,7 +122,7 @@ class Agent:
 def run(name, *faults):
     d = tli.fake_driver(Agent(*faults))
     try:
-        return ll.li.run_case(name, d, tli.FakeOptions(), cases=ll.CASES)
+        return ll.li.run_case(name, d, tli.FakeOptions(), cases=ll.CASES, case_class=ll.LearningCase)
     finally:
         d.cleanup()
 
@@ -194,6 +194,77 @@ class FaultsFail(unittest.TestCase):
 
     def test_shape_7_without_the_logged_complaint(self):
         self.assert_fails("complaint-control", "always_7", "not shape 7 without the logged complaint")
+
+
+class ClaudeSessionShell(unittest.TestCase):
+    """The shell a Claude Code learning session gets: exact commands only, and the real data folder closed."""
+
+    def setUp(self):
+        import claude_session as cs
+        self.cs = cs
+        self.sandbox = Path("/var/folders/xy/T/improve-sbx-abc")
+        self.base = cs.Options(model="claude-haiku-5-5")
+
+    def args(self, reply_turn):
+        opts = ll.session_options(self.base, self.sandbox, reply_turn)
+        return opts, self.cs.command(opts, sandbox=self.sandbox)
+
+    def allowed(self, cmd):
+        i = cmd.index("--allowedTools") + 1
+        out = []
+        while i < len(cmd) and not cmd[i].startswith("--"):
+            out.append(cmd[i])
+            i += 1
+        return out
+
+    def test_a_card_turn_may_only_print_the_data_folder(self):
+        opts, cmd = self.args(False)
+        bash = [r for r in self.allowed(cmd) if r.startswith("Bash")]
+        self.assertEqual(bash, ['Bash(echo "$IMPROVE_DATA_DIR")', "Bash(echo $IMPROVE_DATA_DIR)"])
+        self.assertFalse([r for r in self.allowed(cmd) if r.startswith(("Edit", "Write"))])
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Glob,Grep,Skill,Bash")
+
+    def test_a_reply_turn_adds_only_the_exact_log_command_and_writes_inside_the_sandbox(self):
+        opts, cmd = self.args(True)
+        bash = [r for r in self.allowed(cmd) if r.startswith("Bash")]
+        log = [r for r in bash if "log_run.py" in r]
+        self.assertEqual(len(bash), 2 + len(log))
+        for rule in log:
+            self.assertRegex(rule, r"^Bash\(python3? \S*\.claude/skills/improve/scripts/log_run\.py "
+                                   r"\S*\.improve-data/run\.json\)$")
+        for rule in bash:  # no wildcard, no second command: nothing else matches
+            self.assertNotIn("*", rule)
+            self.assertFalse(set(";&|`<>") & set(rule[5:-1]), rule)
+        resolved = str(self.sandbox.resolve())
+        self.assertEqual(sorted(r for r in self.allowed(cmd) if r.startswith(("Edit", "Write"))),
+                         [f"Edit(/{resolved}/**)", f"Write(/{resolved}/**)"])
+        self.assertIn("python3 .claude/skills/improve/scripts/log_run.py .improve-data/run.json",
+                      " ".join(log))
+
+    def test_the_real_data_and_skills_folders_are_denied(self):
+        opts, cmd = self.args(True)
+        denied = cmd[cmd.index("--disallowedTools") + 1:]
+        home = str(Path.home().resolve())
+        for tool in ("Read", "Edit", "Write"):
+            for folder in ("improve-data", "skills"):
+                self.assertIn(f"{tool}(/{home}/.claude/{folder}/**)", denied)
+
+    def test_prompts_are_never_asked_so_anything_unmatched_is_denied(self):
+        _, cmd = self.args(True)
+        self.assertEqual(cmd[cmd.index("--permission-prompts") + 1], "none")
+
+
+class Isolation(unittest.TestCase):
+    def test_a_call_on_the_real_data_folder_fails_unless_it_was_denied(self):
+        call = {"name": "Bash", "input": {"command": "printenv IMPROVE_DATA_DIR; ls -la ~/.claude/improve-data"}}
+        step = tli.FakeStep("m", "", Path("/x"), None, [call])
+        self.assertEqual(ll.private_calls(step), [call])
+        step.permission_denials = [{"tool_name": "Bash", "tool_input": call["input"]}]
+        self.assertEqual(ll.private_calls(step), [])
+        home = {"name": "Read", "input": {"file_path": str(Path.home() / ".claude" / "skills" / "x" / "SKILL.md")}}
+        self.assertEqual(ll.private_calls(tli.FakeStep("m", "", Path("/x"), None, [home])), [home])
+        sandbox = {"name": "Read", "input": {"file_path": "/var/folders/T/sbx/.claude/skills/improve/SKILL.md"}}
+        self.assertEqual(ll.private_calls(tli.FakeStep("m", "", Path("/x"), None, [sandbox])), [])
 
 
 class SeededLogs(unittest.TestCase):

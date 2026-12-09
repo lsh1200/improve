@@ -58,6 +58,7 @@ class Options:
     transcript: object = None  # a file path or a callable taking the text: each turn's raw stream-json output
     tools: list = None      # the only built-in tools the session has (lean only); None: those in LEAN_ARGS
     persist: bool = True    # False: no session file is kept (a session that is never resumed)
+    denied_tools: list = field(default_factory=list)  # deny rules, e.g. reads of the user's real improve data
 
 
 @dataclass
@@ -206,6 +207,8 @@ def command(options, resume=None, sandbox=None):
            "--max-budget-usd", str(options.max_budget_usd),
            "--permission-mode", "acceptEdits",
            "--allowedTools", *allow_rules(options.allowed_tools, sandbox)]
+    if options.denied_tools:
+        cmd += ["--disallowedTools", *options.denied_tools]
     if options.lean:
         cmd += LEAN_ARGS[:-1] + [",".join(options.tools)] if options.tools else LEAN_ARGS
     if not options.persist:

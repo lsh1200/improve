@@ -362,8 +362,8 @@ CASES = {
 }
 
 
-def run_case(name, driver, options, cases=None):
-    c = Case(name, driver, options)
+def run_case(name, driver, options, cases=None, case_class=None):
+    c = (case_class or Case)(name, driver, options)
     try:
         (cases or CASES)[name][0](c)
     except Exception as e:  # a crashed case is a failed case; report it and keep the others
@@ -385,7 +385,7 @@ def report(cases):
     return "\n".join(out)
 
 
-def cli(doc, cases, default_out, argv=None):
+def cli(doc, cases, default_out, argv=None, case_class=None):
     """The command line shared by the live case runners: `cases` is {name: (function(case), agent or None)}."""
     parser = argparse.ArgumentParser(description=doc.splitlines()[0])
     parser.add_argument("--only", nargs="*", choices=sorted(cases))
@@ -417,7 +417,7 @@ def cli(doc, cases, default_out, argv=None):
         rel = time.strftime(f"run-%Y%m%d-%H%M%S-{run}")
         began = time.monotonic()
         with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            done = list(pool.map(lambda n: run_case(n, *plan[n], cases=cases), names))
+            done = list(pool.map(lambda n: run_case(n, *plan[n], cases=cases, case_class=case_class), names))
         wall = time.monotonic() - began
         for c in done:
             for i, (label, text, _, check) in enumerate(c.cards, 1):
@@ -425,11 +425,13 @@ def cli(doc, cases, default_out, argv=None):
                 out.write(f"{rel}/{c.name}/{i}-{label.replace(' ', '-')}.check.txt", check + "\n")
             out.write(f"{rel}/{c.name}/steps.json", json.dumps([
                 {"message": s.message, "text": s.text, "wall_s": round(s.wall_s, 1), "usage": s.usage,
-                 "cost_usd": s.cost_usd, "tool_calls": getattr(s, "tool_calls", [])} for s in c.steps], indent=2))
+                 "cost_usd": s.cost_usd, "tool_calls": getattr(s, "tool_calls", []),
+                 "permission_denials": getattr(s, "permission_denials", [])} for s in c.steps], indent=2))
         text = report(done)
         tokens = sum(s.tokens for c in done for s in c.steps)
         summary = (f"=== run {run}: {sum(c.passed for c in done)}/{len(done)} cases pass · "
-                   f"{sum(len(c.steps) for c in done)} turns · {tokens} tokens · wall {wall:.0f}s")
+                   f"{sum(len(c.steps) for c in done)} turns · {tokens} tokens · "
+                   f"${sum(s.cost_usd or 0 for c in done for s in c.steps):.3f} sessions · wall {wall:.0f}s")
         out.write(f"{rel}/report.md", text + "\n\n" + summary + "\n")
         print(text + "\n" + summary)
         all_ok &= all(c.passed for c in done)

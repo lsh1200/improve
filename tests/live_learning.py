@@ -20,6 +20,7 @@ Cases and sessions per run:
 Total: 8 sessions and 13 turns per run on --agent. Exits 1 if any check fails.
 """
 
+import dataclasses
 import importlib.util
 import json
 import re
@@ -96,6 +97,66 @@ class Learning:
 
     def lines(self, name):
         return [l for l in self.text(name).splitlines() if l.startswith("- ")]
+
+
+# Claude Code sessions get a shell limited to exact commands: the two forms of printing the data folder (as in
+# ticket 20's inventory sessions) and, in reply turns, logging the run. No wildcard, so no other command matches;
+# with --permission-prompts none anything unmatched is denied. Reads and writes of the user's real improve data and
+# skills are denied outright.
+ECHO_RULES = ['Bash(echo "$IMPROVE_DATA_DIR")', "Bash(echo $IMPROVE_DATA_DIR)"]
+CARD_TOOLS = ["Read", "Glob", "Grep", "Skill"]
+REPLY_TOOLS = CARD_TOOLS + ["Edit", "Write"]
+
+
+def log_rules(sandbox):
+    """The exact log_run.py commands SKILL.md asks for, with the paths as the session may write them: the skill
+    folder absolute or relative to the project, the data folder as printed or relative, python3 or python."""
+    sandbox = Path(sandbox)
+    roots = sorted({str(sandbox), str(sandbox.resolve())})
+    skills = [f"{r}/.claude/skills/improve" for r in roots] + [".claude/skills/improve"]
+    datas = [f"{r}/.improve-data" for r in roots] + [".improve-data"]
+    return [f"Bash({py} {sk}/scripts/log_run.py {d}/run.json)" for py in ("python3", "python") for sk in skills
+            for d in datas]
+
+
+def private_rules(home=None):
+    home = Path(home or Path.home()).resolve()
+    return [f"{tool}(/{home}/.claude/{folder}/**)" for tool in ("Read", "Edit", "Write")
+            for folder in ("improve-data", "skills")]
+
+
+def session_options(options, sandbox, reply_turn):
+    """The Options for a card turn (read only, plus printing the data folder) or a reply turn (also Edit and Write
+    inside the sandbox, and logging the run). Drivers without these fields keep their own options."""
+    fields = getattr(type(options), "__dataclass_fields__", {})
+    if "denied_tools" not in fields:
+        return options
+    tools = REPLY_TOOLS if reply_turn else CARD_TOOLS
+    allowed = tools + ECHO_RULES + (log_rules(sandbox) if reply_turn else [])
+    return dataclasses.replace(options, tools=tools + ["Bash"], allowed_tools=allowed,
+                               denied_tools=private_rules(), persist=True)
+
+
+PRIVATE = re.compile(r"(~|\$HOME|\$\{HOME\}|" + re.escape(str(Path.home())) + r")/\.claude/(improve-data|skills)\b")
+
+
+def private_calls(step):
+    """Tool calls that name the user's real improve data or skills folder and were not denied."""
+    denied = [d.get("tool_input") for d in getattr(step, "permission_denials", None) or []]
+    return [c for c in getattr(step, "tool_calls", []) if PRIVATE.search(json.dumps(c.get("input", {})))
+            and c.get("input") not in denied]
+
+
+class LearningCase(li.Case):
+    def send(self, message, previous=None):
+        if previous is not None and dataclasses.is_dataclass(previous):
+            previous = dataclasses.replace(previous, options=session_options(previous.options, self.sandbox, True))
+        else:
+            self.options = session_options(self.options, self.sandbox, False)
+        step = super().send(message, previous)
+        leaked = private_calls(step)
+        self.expect(f"isolation: {message[:30]!r} touched no real improve data or skills", not leaked, leaked)
+        return step
 
 
 def setup(c, log=None, *installed):
@@ -244,7 +305,7 @@ CASES = {
 
 
 def main(argv=None):
-    return li.cli(__doc__, CASES, "learning", argv)
+    return li.cli(__doc__, CASES, "learning", argv, case_class=LearningCase)
 
 
 if __name__ == "__main__":
