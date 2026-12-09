@@ -112,6 +112,88 @@ class Command(unittest.TestCase):
         self.assertNotIn("OPENCODE_SERVER_PASSWORD", env)
 
 
+class ProviderFile(unittest.TestCase):
+    def test_only_the_provider_block_of_the_named_file_is_used(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "opencode.json"
+            cfg.write_text(json.dumps({"model": "x/y", "permission": {"bash": "allow", "external_directory": "allow"},
+                                       "provider": {"local": {"options": {"baseURL": "http://127.0.0.1:1/v1"}}}}),
+                           encoding="utf-8")
+            with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                sent = json.loads(oc.environment(Path(d) / "project")["OPENCODE_CONFIG_CONTENT"])
+        self.assertEqual(sent["provider"], {"local": {"options": {"baseURL": "http://127.0.0.1:1/v1"}}})
+        self.assertEqual(sent["permission"], oc.permissions()["permission"])
+        self.assertNotIn("model", sent)
+
+    def test_a_provider_block_holding_a_credential_is_refused(self):
+        import tempfile
+        from unittest import mock
+        for extra in ({"apiKey": "sk-x"}, {"headers": {"X": "y"}}, {"nested": [{"access_token": "t"}]}):
+            with tempfile.TemporaryDirectory() as d:
+                cfg = Path(d) / "opencode.json"
+                cfg.write_text(json.dumps({"provider": {"p": {"options": {"baseURL": "http://127.0.0.1:1/v1", **extra}}}}),
+                               encoding="utf-8")
+                with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                    with self.assertRaises(RuntimeError):
+                        oc.environment(Path(d) / "project")
+
+    def test_only_a_plain_endpoint_on_this_machine_is_accepted(self):
+        import tempfile
+        from unittest import mock
+        bad = ["http://127.0.0.1:1/v1?subscription-key=abc", "http://user:pw@127.0.0.1:1/v1", "https://example.com/v1",
+               "http://127.0.0.1:1/v1#abc", "file:///etc/passwd", ""]
+        for url in bad + ["http://localhost:8089/v1"]:
+            with tempfile.TemporaryDirectory() as d:
+                cfg = Path(d) / "opencode.json"
+                cfg.write_text(json.dumps({"provider": {"p": {"options": {"baseURL": url}}}}), encoding="utf-8")
+                with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                    if url in bad:
+                        with self.assertRaises(RuntimeError, msg=url):
+                            oc.environment(Path(d) / "project")
+                    else:
+                        self.assertIn("localhost:8089", oc.environment(Path(d) / "project")["OPENCODE_CONFIG_CONTENT"])
+        with tempfile.TemporaryDirectory() as d:  # an option beside baseURL is refused too
+            cfg = Path(d) / "opencode.json"
+            cfg.write_text(json.dumps({"provider": {"p": {"options": {"baseURL": "http://127.0.0.1:1/v1", "extra": "abc"}}}}),
+                           encoding="utf-8")
+            with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                with self.assertRaises(RuntimeError):
+                    oc.environment(Path(d) / "project")
+
+    def test_no_field_outside_the_allowlist_reaches_the_session(self):
+        import tempfile
+        from unittest import mock
+        good = {"npm": "@ai-sdk/openai-compatible", "name": "Local", "options": {"baseURL": "http://127.0.0.1:1/v1"},
+                "models": {"m": {"id": "org/Model:Q4", "name": "M (local)", "limit": {"context": 8, "output": 4},
+                                 "tool_call": True, "reasoning": True}}}
+        bad = [{**good, "api": "https://gw.example/v1?subscription-key=SECRETVALUE"},
+               {**good, "env": ["SECRETVALUE"]},
+               {**good, "name": "https://x.example/?k=SECRETVALUE"},
+               {**good, "models": {"m": {"id": "x", "api": {"url": "http://h/?k=SECRETVALUE"}}}},
+               {**good, "models": {"m": {"id": "http://h/?k=SECRETVALUE"}}},
+               {**good, "models": {"m": {"limit": {"context": "SECRETVALUE"}}}}]
+        for provider in bad + [good]:
+            with tempfile.TemporaryDirectory() as d:
+                cfg = Path(d) / "opencode.json"
+                cfg.write_text(json.dumps({"provider": {"p": provider}}), encoding="utf-8")
+                with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                    if provider is good:
+                        sent = json.loads(oc.environment(Path(d) / "project")["OPENCODE_CONFIG_CONTENT"])
+                        self.assertEqual(sent["provider"], {"p": good})
+                    else:
+                        with self.assertRaises(RuntimeError, msg=str(provider)):
+                            oc.environment(Path(d) / "project")
+
+    def test_without_the_variable_no_provider_is_added(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ):
+            os.environ.pop("IMPROVE_OPENCODE_PROVIDERS", None)
+            sent = json.loads(oc.environment(Path("/nonexistent/project"))["OPENCODE_CONFIG_CONTENT"])
+        self.assertNotIn("provider", sent)
+
+
 class Sandbox(unittest.TestCase):
     def test_skill_installed_and_no_foreign_context_above(self):
         root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))

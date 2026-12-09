@@ -27,7 +27,7 @@ Flags count only at the start, before the first word that isn't a flag; a flag l
 
 ## The card
 
-The card is the only text you write in that turn. Write it as plain text, not inside a code block, laid out exactly like this:
+The card is the only text you write in that turn, and its `/improve ·` header line is the first thing in it: what you read or ran goes under Looked up, never in a sentence before the header. Write it as plain text, not inside a code block, laid out exactly like this:
 
 ```
 /improve · <shape name> (<shape number>) · runner-up: <shape name (number), or none> · Skill: <skill> (<where it came from>)
