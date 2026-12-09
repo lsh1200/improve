@@ -1,0 +1,199 @@
+"""Drive a real Claude Code session against this repo's copy of improve.
+
+    sandbox = new_sandbox({"stats.py": "..."})
+    card = start("/improve add a median function", sandbox)
+    run = reply(card, "1")
+
+`start` runs the message in a fresh `claude -p` session; `reply` continues that same
+session with `--resume`. Each returns a Step with the final text, the wall time, the
+token usage and cost from Claude Code's JSON output, and the session id.
+
+Why a sandbox: a user skill beats a project skill of the same name, so the session runs
+in a temp folder holding a copy of this repo's skill in `.claude/skills/improve/`, with
+`--setting-sources project,local` so the installed copy under ~/.claude is never loaded.
+Every step checks that the session listed `improve` and ran in that sandbox, and that
+the sandbox copy still matches the repo.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SKILL_FILES = ["SKILL.md", "references"]
+SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
+
+DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_EFFORT = "high"
+DEFAULT_BUDGET_USD = 2.0
+DEFAULT_TIMEOUT_S = 1200
+DEFAULT_ALLOWED_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep",
+                         "Bash(python *)", "Bash(git *)", "Bash(ls *)", "Bash(cat *)",
+                         "PowerShell(python *)", "PowerShell(git *)"]
+
+
+@dataclass
+class Options:
+    model: str = DEFAULT_MODEL
+    effort: str = DEFAULT_EFFORT
+    max_budget_usd: float = DEFAULT_BUDGET_USD
+    timeout_s: int = DEFAULT_TIMEOUT_S
+    allowed_tools: list = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
+
+
+@dataclass
+class Step:
+    message: str            # what was sent
+    text: str               # the final assistant text of the turn (the card, or the run's last message)
+    all_text: str           # every assistant text block of the turn, in order
+    session_id: str
+    sandbox: Path
+    options: Options
+    wall_s: float           # measured around the CLI call, startup included
+    duration_ms: int        # Claude Code's own turn time
+    duration_api_ms: int
+    cost_usd: float
+    usage: dict             # input, output, cache read and cache creation tokens
+    num_turns: int
+    is_error: bool
+    permission_denials: list
+    skills: list            # skills the session listed at start
+
+    @property
+    def tokens(self):
+        u = self.usage
+        return sum(u.get(k, 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+    def summary(self):
+        u = self.usage
+        return (f"{self.wall_s:6.1f}s wall · {self.duration_ms / 1000:6.1f}s CC · in {u.get('input_tokens', 0)} "
+                f"out {u.get('output_tokens', 0)} cache-read {u.get('cache_read_input_tokens', 0)} "
+                f"cache-write {u.get('cache_creation_input_tokens', 0)} · ${self.cost_usd:.3f}")
+
+
+def skill_digest(root):
+    """Hash of the skill files under root, to prove the sandbox copy is this repo's."""
+    h = hashlib.sha256()
+    root = Path(root)
+    for name in SKILL_FILES:
+        p = root / name
+        paths = sorted(p.rglob("*")) if p.is_dir() else [p]
+        for f in paths:
+            if f.is_file():
+                h.update(f.relative_to(root).as_posix().encode())
+                h.update(f.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()
+
+
+def new_sandbox(files=None, parent=None):
+    """A temp project folder with this repo's improve installed as a project skill, plus `files`."""
+    sandbox = Path(tempfile.mkdtemp(prefix="improve-sbx-", dir=parent))
+    skill_dir = sandbox / SKILL_SUBDIR
+    skill_dir.mkdir(parents=True)
+    for name in SKILL_FILES:
+        src = REPO / name
+        if src.is_dir():
+            shutil.copytree(src, skill_dir / name)
+        else:
+            shutil.copy2(src, skill_dir / name)
+    for rel, content in (files or {}).items():
+        target = sandbox / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8", newline="\n")
+    (sandbox / ".improve-data").mkdir()
+    # Commit the starting files so a run can show its diff as proof.
+    git = ["git", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
+    subprocess.run(["git", "init", "-q"], cwd=sandbox, check=True)
+    (sandbox / ".gitignore").write_text(".claude/\n.improve-data/\n", encoding="utf-8")
+    subprocess.run(git + ["add", "-A"], cwd=sandbox, check=True)
+    subprocess.run(git + ["commit", "-qm", "start"], cwd=sandbox, check=True)
+    return sandbox
+
+
+def parse_stream(lines):
+    """Fold Claude Code's stream-json lines into the fields a Step needs."""
+    init, result, texts = {}, {}, []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        event = json.loads(line)
+        kind = event.get("type")
+        if kind == "system" and event.get("subtype") == "init":
+            init = event
+        elif kind == "assistant":
+            for block in event.get("message", {}).get("content", []):
+                if block.get("type") == "text" and block.get("text", "").strip():
+                    texts.append(block["text"])
+        elif kind == "result":
+            result = event
+    if not result:
+        raise RuntimeError("no result event in Claude Code output")
+    return {
+        "init": init,
+        "text": result.get("result") or (texts[-1] if texts else ""),
+        "all_text": "\n\n".join(texts),
+        "session_id": result.get("session_id", ""),
+        "duration_ms": result.get("duration_ms", 0),
+        "duration_api_ms": result.get("duration_api_ms", 0),
+        "cost_usd": result.get("total_cost_usd", 0.0),
+        "usage": {k: v for k, v in result.get("usage", {}).items() if isinstance(v, int)},
+        "num_turns": result.get("num_turns", 0),
+        "is_error": bool(result.get("is_error")),
+        "permission_denials": result.get("permission_denials", []),
+    }
+
+
+def _claude():
+    exe = shutil.which("claude")
+    if not exe:
+        raise RuntimeError("claude CLI not found on PATH")
+    return exe
+
+
+def _run(message, sandbox, options, resume=None):
+    sandbox = Path(sandbox)
+    if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
+        raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
+    cmd = [_claude(), "-p", message,
+           "--output-format", "stream-json", "--verbose",
+           "--setting-sources", "project,local",
+           "--model", options.model, "--effort", options.effort,
+           "--max-budget-usd", str(options.max_budget_usd),
+           "--permission-mode", "acceptEdits",
+           "--allowedTools", *options.allowed_tools]
+    if resume:
+        cmd += ["--resume", resume]
+    env = dict(os.environ, IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
+    began = time.monotonic()
+    proc = subprocess.run(cmd, cwd=sandbox, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=options.timeout_s)
+    wall = time.monotonic() - began
+    try:
+        parsed = parse_stream(proc.stdout.splitlines())
+    except (RuntimeError, json.JSONDecodeError) as e:
+        raise RuntimeError(f"claude exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
+    init = parsed.pop("init")
+    if not resume:
+        if "improve" not in init.get("skills", []):
+            raise RuntimeError(f"session did not list the improve skill: {init.get('skills')}")
+        if Path(init.get("cwd", "")).resolve() != sandbox.resolve():
+            raise RuntimeError(f"session ran in {init.get('cwd')}, not the sandbox {sandbox}")
+    return Step(message=message, sandbox=sandbox, options=options, wall_s=wall,
+                skills=init.get("skills", []), **parsed)
+
+
+def start(message, sandbox, options=None):
+    """Run `message` in a fresh session in `sandbox`; return the turn as a Step."""
+    return _run(message, sandbox, options or Options())
+
+
+def reply(previous, message):
+    """Continue the session of the `previous` Step with `message`; return the turn as a Step."""
+    return _run(message, previous.sandbox, previous.options, resume=previous.session_id)

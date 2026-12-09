@@ -1,1 +1,0 @@
-!verbose review my python code for bugs
