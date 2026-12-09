@@ -162,6 +162,30 @@ class ProviderFile(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     oc.environment(Path(d) / "project")
 
+    def test_no_field_outside_the_allowlist_reaches_the_session(self):
+        import tempfile
+        from unittest import mock
+        good = {"npm": "@ai-sdk/openai-compatible", "name": "Local", "options": {"baseURL": "http://127.0.0.1:1/v1"},
+                "models": {"m": {"id": "org/Model:Q4", "name": "M (local)", "limit": {"context": 8, "output": 4},
+                                 "tool_call": True, "reasoning": True}}}
+        bad = [{**good, "api": "https://gw.example/v1?subscription-key=SECRETVALUE"},
+               {**good, "env": ["SECRETVALUE"]},
+               {**good, "name": "https://x.example/?k=SECRETVALUE"},
+               {**good, "models": {"m": {"id": "x", "api": {"url": "http://h/?k=SECRETVALUE"}}}},
+               {**good, "models": {"m": {"id": "http://h/?k=SECRETVALUE"}}},
+               {**good, "models": {"m": {"limit": {"context": "SECRETVALUE"}}}}]
+        for provider in bad + [good]:
+            with tempfile.TemporaryDirectory() as d:
+                cfg = Path(d) / "opencode.json"
+                cfg.write_text(json.dumps({"provider": {"p": provider}}), encoding="utf-8")
+                with mock.patch.dict(os.environ, {"IMPROVE_OPENCODE_PROVIDERS": str(cfg)}):
+                    if provider is good:
+                        sent = json.loads(oc.environment(Path(d) / "project")["OPENCODE_CONFIG_CONTENT"])
+                        self.assertEqual(sent["provider"], {"p": good})
+                    else:
+                        with self.assertRaises(RuntimeError, msg=str(provider)):
+                            oc.environment(Path(d) / "project")
+
     def test_without_the_variable_no_provider_is_added(self):
         from unittest import mock
         with mock.patch.dict(os.environ):
