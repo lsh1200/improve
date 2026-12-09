@@ -22,7 +22,7 @@ Check the rows top to bottom; the first row whose signal the prompt carries wins
 | 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
 | — | None of the above | | | 4 |
 
-Runner-up: the next row down whose signal the prompt also carries, or none. When it is unclear whether the user wants a change in this run, the row that looks before changing wins and the other is the runner-up.
+Runner-up: the next row down whose signal the prompt also carries, even a row its Not this column keeps from winning, or none. When it is unclear whether the user wants a change in this run, the row that looks before changing wins and the other is the runner-up.
 
 Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording.
 

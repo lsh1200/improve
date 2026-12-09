@@ -253,6 +253,10 @@ class LegitimateTextIsNotFlagged(unittest.TestCase):
         # Field acronyms and constants in code spans are names, not shouting.
         self.assert_passes(GOOD_CARD.replace("Be empirical:", "Keep `MAX_ROWS` and the CSV/API names. Be empirical:"))
 
+    def test_adjacent_acronyms(self):
+        # Seen in a live card (s09, ticket 17): "an HTTP API" is two names side by side, not shouting.
+        self.assert_passes(GOOD_CARD.replace("Be empirical:", "Upload through the finance share's HTTP API. Be empirical:"))
+
     def test_code_braces_and_links(self):
         self.assert_passes(GOOD_CARD.replace(
             "Be empirical:",

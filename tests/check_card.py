@@ -133,7 +133,9 @@ SHOUTING = re.compile(r"\b[A-Z]{2,}[A-Z']*(?:\s+[A-Z]{2,}[A-Z']*)+\b")
 
 def no_caps(card, args):
     prose = _prose(card)
-    hits = EMPHASIS_WORDS.findall(prose) + SHOUTING.findall(prose)
+    # Two short acronyms side by side ("HTTP API") are names; a run of caps with a long word or 3+ words shouts.
+    shouts = [h for h in SHOUTING.findall(prose) if len(h.split()) >= 3 or any(len(w) >= 5 for w in h.split())]
+    hits = EMPHASIS_WORDS.findall(prose) + shouts
     return ("caps " + ", ".join(sorted(set(repr(h) for h in hits)))) if hits else None
 
 

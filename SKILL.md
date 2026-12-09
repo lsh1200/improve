@@ -18,7 +18,7 @@ Flags count only at the start, before the first word that isn't a flag; a flag l
 
 1. Read the flags.
 2. Pick the shape with `references/shapes.md`.
-3. Look up the files, folders and names the prompt mentions, reading only, so the rewrite uses real names and paths.
+3. Look up the files, folders and names the prompt mentions, so the rewrite uses real names and paths. Read files only: run no commands, tests or benchmarks before the reply, because the run does that once the user approves.
 4. Pick the skill for the shape with `references/shapes.md`.
 5. Write the rewrite with `references/writing.md`, show the card, and end your turn without starting the work.
 6. Read the reply (see Replies).
@@ -27,7 +27,7 @@ Flags count only at the start, before the first word that isn't a flag; a flag l
 
 ## The card
 
-The card is the only text you write in that turn. Write it as plain text, not inside a code block, laid out exactly like this:
+The card is the only text you write in that turn: nothing before its header or after its reply line. Write it as plain text, not inside a code block, laid out exactly like this:
 
 ```
 /improve · <shape name> (<shape number>) · runner-up: <shape name (number), or none> · Skill: <skill> (<where it came from: built-in, your inventory or your prompt>)
