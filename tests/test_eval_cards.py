@@ -57,6 +57,28 @@ class JudgeVerdict(unittest.TestCase):
         self.assertIn("--strict-mcp-config", cmd)
 
 
+class ReviewFixes(unittest.TestCase):
+    def test_conflicting_verdicts_for_one_item_fail_it(self):
+        self.assertEqual(ec.parse_items("done: PASS - ok\ndone: FAIL - no", ["done"]), {"done": False})
+        self.assertEqual(ec.parse_items("done: FAIL - no\ndone: PASS - ok", ["done"]), {"done": False})
+
+    def test_a_judge_that_exits_non_zero_fails_every_item(self):
+        proc = mock.Mock(returncode=1, stderr="error", stdout=json.dumps({"result": "a: PASS - ok", "total_cost_usd": 0.01}))
+        with mock.patch.object(ec.subprocess, "run", return_value=proc):
+            verdicts, cost, answer = ec.judge({"a": "criteria"}, "card")
+        self.assertEqual(verdicts, {"a": False})
+        self.assertIn("exited 1", answer)
+
+    def test_a_skipped_rule_makes_the_card_incomplete_never_a_pass(self):
+        case = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / "w-strong")
+        case = dataclasses.replace(case, expect={"shape": 4}, judge_items={})  # no changes_code: fix-it is skipped
+        row = ec.CardResult(case.name, 1, 4, 4, [], {}, 1.0, 10, 0.0, "/improve · Just do it (4)\n\nWhy: x")
+        done = ec.finish(case, row)
+        self.assertIn("fix-it-lines", done.skipped_rules)
+        self.assertFalse(done.passed)
+        self.assertIn("INCOMPLETE", ec.render([done]))
+
+
 def result(case, run, expected, actual, failed_rules=(), judge=None):
     return ec.CardResult(case=case, run=run, expected_shape=expected, actual_shape=actual,
                          failed_rules=list(failed_rules), judge=judge or {}, wall_s=20.0, tokens=100000,
@@ -95,6 +117,20 @@ class Expectations(unittest.TestCase):
     def test_expect_json_becomes_checker_args(self):
         args = ec.checker_args({"shape": 4, "runner_up": None, "parts": 2})
         self.assertEqual((args.shape, args.runner_up, args.parts), (4, None, 2))
+
+    def test_the_raw_prompt_reaches_the_checker(self):
+        # The language and long-paste rules judge the card against the prompt Henry typed,
+        # without `/improve` and its flags; without it they silently check nothing.
+        args = ec.checker_args({"shape": 4}, "/improve !go 帮我修好\nsecond line")
+        self.assertEqual(args.prompt, "帮我修好\nsecond line")
+
+    def test_finish_checks_the_card_against_the_prompt_and_keeps_the_judges_answer(self):
+        case = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / "w-chinese")
+        row = ec.CardResult(case.name, 1, 4, 4, [], {}, 1.0, 10, 0.0, "/improve · Just do it (4)\n\nWhy: an English card.")
+        with mock.patch.object(ec, "judge", return_value=({"keep-a-sentence": True}, 0.01, "keep-a-sentence: PASS - ok")):
+            done = ec.finish(case, row)
+        self.assertIn("language", done.failed_rules)  # a Chinese prompt with an English card
+        self.assertEqual(done.judge_text, "keep-a-sentence: PASS - ok")
 
 
 class FakeDriver:
@@ -267,7 +303,7 @@ class SavedAsItGoes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.out, True)
 
     def run_main(self, driver, runs=1, judge_patch=True):
-        judged = mock.patch.object(ec, "judge", return_value=({}, 0.0)) if judge_patch else mock.MagicMock()
+        judged = mock.patch.object(ec, "judge", return_value=({}, 0.0, "")) if judge_patch else mock.MagicMock()
         with mock.patch.object(ec.drivers, "load", return_value=driver), \
              mock.patch.object(ec.drivers, "with_backoff",
                                side_effect=lambda d, call, *a, sleep=None, **k: call(*a, **k)), \
@@ -374,7 +410,7 @@ class SavedAsItGoes(unittest.TestCase):
         stop = lambda: (self.out / "STOP").write_text("", encoding="utf-8")
         driver = FakeDriver(on_start=stop, limited=True)
         with mock.patch.object(ec.drivers, "load", return_value=driver), \
-             mock.patch.object(ec, "judge", return_value=({}, 0.0)), \
+             mock.patch.object(ec, "judge", return_value=({}, 0.0, "")), \
              mock.patch("sys.stdout", new_callable=lambda: io.TextIOWrapper(io.BytesIO())):
             code = ec.main(["--only", *CASES, "--runs", "1", "-j", "1", "--out", str(self.out)])
         self.assertEqual((code, len(driver.started)), (1, 1))
@@ -385,7 +421,7 @@ class SavedAsItGoes(unittest.TestCase):
         stop = lambda: (self.out / "STOP").write_text("", encoding="utf-8")
         load = ec.eval_cases.load_card
         with_items = lambda d: dataclasses.replace(load(d), judge_items={"item": "criteria"})
-        judge = mock.Mock(return_value=({"item": True}, 0.01))
+        judge = mock.Mock(return_value=({"item": True}, 0.01, "item: PASS - ok"))
         with mock.patch.object(ec.eval_cases, "load_card", side_effect=with_items), \
              mock.patch.object(ec, "judge", judge):
             self.run_main(FakeDriver(on_start=stop), judge_patch=False)

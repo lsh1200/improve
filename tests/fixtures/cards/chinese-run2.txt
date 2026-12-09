@@ -1,0 +1,21 @@
+/improve · Just do it (4) · runner-up: none · Skill: none, improve writes the prompt (built-in)
+
+Why: 这是一个要修的具体计算错误，外加补测试；没有解释类或测量类的信号，所以是 Just do it（4）。Assumed: 「总收入」指输出里的 `Revenue:` 行。Looked up: README.md、csvsummary/cli.py、load.py、report.py、stats.py、tests/test_load.py、tests/test_report.py、data/orders.csv（只读，没有运行任何命令或测试）。
+
+You want: 让 `python -m csvsummary data/orders.csv` 的地区合计重新等于总收入，并补一个测试锁住这一点；你怀疑的去重也一并查清。
+
+Rewrite
+> Goal: `python -m csvsummary data/orders.csv` 输出的四个地区合计之和等于 `Revenue:` 行。
+> Known: data/orders.csv 的 A1034、A1036、A1038 三行地区写成 `North `（末尾有空格）。csvsummary/load.py:12 的 `parse_row` 去掉了 order_id、date、product 的空格，却没有去掉 region，所以这三单在 csvsummary/stats.py:12 的 `totals_by` 里自成一个 `North ` 键；csvsummary/report.py:17 的 `REGIONS` 循环只读 `North`，这三单共 206.00（49.00 + 122.00 + 35.00）不出现在地区行里，而 `Revenue:` 仍然计入。tests/test_report.py:18 已有的 test_region_totals_add_up_to_revenue 检查的正是这个和。
+> Constraints: `Revenue:` 行继续用全部订单计算，它是地区合计要对上的基准，只改地区的分组。
+> 要以实证为据：每个结论都要基于你运行或读到的东西，并展示出来。
+> 先复现问题，再在它最初出错的地方修复，而不是在它表现出来的地方。不要用守卫、重试或 catch 掩盖它，除非那种状态确实可能合法出现。修复所有存在同一错误的地方，按正确修复的需要进行重构，超出部分列为后续事项。添加一个修复前失败、修复后通过的测试。
+> Done means: `python -m unittest discover -s tests -t .` 全部通过；`python -m csvsummary data/orders.csv` 的四个地区行之和与 `Revenue:` 行相等（两位小数）。
+> Proof to show: 修复前后的 `python -m csvsummary data/orders.csv` 输出、测试运行结果，以及完整 diff。
+> 可能的线索，请先自己追查后再核对：`dedupe_orders`（csvsummary/load.py:19）可能把真实订单删掉了。
+
+Bold
+> 另外，地区名不在 `REGIONS` 里的订单收入也不能静默消失：让它在输出里以单独一行出现，并为此加一个测试。
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

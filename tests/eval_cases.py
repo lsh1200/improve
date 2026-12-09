@@ -122,6 +122,8 @@ def lint_card(case_dir):
         expect = json.loads(read(case_dir / "expect.json"))
         if not isinstance(expect.get("shape"), int) or not 1 <= expect["shape"] <= 12:
             problems.append(f"{case_dir.name}: expect.json needs a shape from 1 to 12")
+        if not isinstance(expect.get("changes_code"), bool):
+            problems.append(f"{case_dir.name}: expect.json needs changes_code true or false (the fix-it rule reads it)")
     except (OSError, ValueError) as e:
         problems.append(f"{case_dir.name}: expect.json unreadable: {e}")
     shown = graders(case_dir).get("card-shown")
