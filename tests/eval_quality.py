@@ -625,12 +625,12 @@ def judge_vote(prompt, names, ledger):
     return verdicts, cost, error
 
 
-def driver_run(driver, case, arm_name, i, items, out, ledger, pause):
+def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_budget=SESSION_BUDGET_USD):
     """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
     the cap was reached before it started."""
     meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
     paid = driver.__name__ == "claude_session"
-    budget = ledger.reserve(SESSION_BUDGET_USD) if paid else 0.0
+    budget = ledger.reserve(session_budget) if paid else 0.0
     if budget is None:
         return None
     out = as_root(out)
@@ -680,7 +680,7 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause):
     return row
 
 
-def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None):
+def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None, session_budget=SESSION_BUDGET_USD):
     """Both arms through a session driver. Returns (rows, cost, partial)."""
     out = as_root(out)
     driver = drivers.load(agent)
@@ -690,7 +690,8 @@ def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None):
     ledger, pause = Ledger(cap), drivers.Gate()
     jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out, ledger, pause), jobs))
+        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out, ledger, pause,
+                                                      session_budget), jobs))
     rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
     partial = any(r is None or r["error"] for r in done) or ledger.refused > 0
     return rows, ledger.spent, partial
@@ -775,6 +776,9 @@ def build_parser():
     parser.add_argument("--model", help="model for the sessions under test (driver backends; default: the driver's)")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
+    parser.add_argument("--session-budget-usd", type=float, default=SESSION_BUDGET_USD,
+                        help="most one paid session may spend, reserved from the cap while it runs (default "
+                             f"{SESSION_BUDGET_USD}; a Haiku 5.5 run costs cents)")
     parser.add_argument("-j", "--concurrency", type=int, default=2,
                         help="runs at once (default 2: other workers share the free tier)")
     parser.add_argument("--out", help="report folder inside your home folder (default: "
@@ -803,7 +807,8 @@ def main(argv=None):
     if args.backend != "plugin-eval":
         print(f"{args.backend} · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
         rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out,
-                                         agent=args.backend, model=args.model)
+                                         agent=args.backend, model=args.model,
+                                         session_budget=args.session_budget_usd)
     else:
         got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out)
         if isinstance(got, str):

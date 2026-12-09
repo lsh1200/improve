@@ -128,6 +128,15 @@ class CostCap(unittest.TestCase):
         self.assertEqual(ledger.reserve(5.0), 1.0)
         self.assertIsNone(ledger.reserve(5.0))
 
+    def test_a_smaller_session_share_lets_both_arms_start_under_a_small_cap(self):
+        # Seen 2026-12-10: with a 5 USD cap each Haiku session reserved 5 USD, so the improve arm never started.
+        driver = q.drivers.load("claude")
+        with mock.patch.object(driver, "start", return_value=fake_step(0.02)), \
+                mock.patch.object(q, "judge_vote", fake_vote(0.1)), home_tmp() as d:
+            rows, cost, partial = q.run_driver("vague-summary", 1, 5.0, 2, q.Path(d), agent="claude",
+                                               session_budget=0.5)
+        self.assertEqual([len(rows["raw"]), len(rows["improve"])], [1, 1])
+
     def test_money_not_spent_comes_back(self):
         ledger = q.Ledger(6.0)
         share = ledger.reserve(5.0)
