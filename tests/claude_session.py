@@ -73,6 +73,7 @@ class Options:
     sandboxed_shell: bool = False  # ...this: any shell command, confined by Claude Code's Bash sandbox (quality runs)
     log_command: dict = None  # with the guard: {"script", "data"}, the improve log command it also allows (see the hook)
     read_only: list = None   # with the guard: folders inside the sandbox no tool may write to
+    list_dirs: bool = False  # with the guard: also `ls -1A -- "<one folder inside the sandbox>"` (session_guard.LISTING)
 
 
 @dataclass
@@ -258,8 +259,8 @@ def write_guard_config(sandbox, options):
     tools = list(options.tools) if options.tools else LEAN_ARGS[-1].split(",")
     cfg = {"sandbox": str(Path(sandbox).resolve()), "home": str(Path.home()), "log": str(d / "log.jsonl"),
            "protect": [str(p) for p in PROTECTED], "shell_only": options.shell_only, "tools": tools,
-           "sandboxed_shell": options.sandboxed_shell, "log_command": options.log_command,
-           "read_only": options.read_only}
+           "sandboxed_shell": options.sandboxed_shell, "list_dirs": options.list_dirs,
+           "log_command": options.log_command, "read_only": options.read_only}
     path = d / f"config-{time.time_ns()}.json"
     path.write_text(json.dumps(cfg), encoding="utf-8")
     return path

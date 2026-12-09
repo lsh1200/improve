@@ -5,6 +5,10 @@ Claude Code sends the tool call as JSON on stdin. The config, written by the dri
   sandbox     the project folder; Write, Edit, MultiEdit and NotebookEdit may touch only paths inside it
   protect     folders no tool may touch (the real ~/.claude/improve-data and ~/.claude/skills)
   shell_only  a list of exact shell commands, the only ones that may run; null or missing: no shell at all
+  list_dirs   true: also allow `ls -1A -- "<folder>"` (double, single or no quotes, nothing the shell would expand)
+              with exactly one operand: a literal absolute path (so never an option) to an existing directory inside
+              the sandbox that is neither inside nor a parent of a protected folder. It lists a skills folder's own
+              entries, symlinked folders included, which the file tools do not follow.
   sandboxed_shell  true: any Bash tool call runs (Claude Code's Bash sandbox confines it); skill-injected commands and
               PowerShell still follow shell_only
   tools       the tools the session was given; any other tool is refused (null: no such limit)
@@ -43,6 +47,12 @@ PATH_KEYS = ("file_path", "path", "notebook_path", "filePath")
 GLOB_CHARS = re.compile(r"[*?\[{]")
 LOG_REASON = "the improve log command"
 STAGING = re.compile(r"run-[A-Za-z0-9]{8}\.json")
+
+
+# `ls -1A --` and one operand: bare with only plain path characters, or quoted with nothing the shell would expand.
+# decide() also requires the operand to be an absolute path (it starts with `/`, never `-`) to an existing directory.
+LISTING = re.compile(r"""ls -1A -- (?:([A-Za-z0-9_./@+,:=-]+)|'([^'\\]+)'|"([^"$`\\!]+)")""" + r"\Z")
+LISTING_ALLOWED = "lists one folder inside the sandbox"  # the reason logged for an allowed listing
 
 
 def _fold(path):
@@ -120,6 +130,20 @@ def decide(event, cfg):
     if tool in SHELL_TOOLS or skill_shell:
         cmd = str(inp.get("command", ""))
         allowed = cfg.get("shell_only") or []
+        listing = LISTING.match(cmd) if cfg.get("list_dirs") else None
+        if listing:
+            operand = next(g for g in listing.groups() if g is not None)
+            if not operand.startswith("/"):
+                return "deny", f"refused: the folder to list must be a literal absolute path, not {operand!r}", []
+            folder = resolve(operand, cwd, home)
+            hit = protected(folder) or next((p for p in protect if under(p, folder)), None)
+            if hit:
+                return "deny", f"refused: listing {folder} reaches {hit}", [folder]
+            if not under(folder, sandbox):
+                return "deny", f"refused: {folder} is outside the sandbox {sandbox}", [folder]
+            if not os.path.isdir(folder):
+                return "deny", f"refused: {folder} is not an existing folder", [folder]
+            return "allow", LISTING_ALLOWED, [folder]
         if cmd.strip() in allowed:
             return "allow", "an allowed command", []
         paths = log_command(cmd, cfg.get("log_command"), cwd, home)
