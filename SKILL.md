@@ -116,7 +116,7 @@ Left out: <skills read but not asked for, or none>
 Reply: 1 Save all · 3 Edit · 4 Cancel · or a number and your change
 ```
 
-Leave out a Clash or Overrides built-in line that would say none. While two drafted entries clash, the reply line is `Reply: 3 Edit · 4 Cancel · or a number and your change`. Replies: `1` saves the card's entries (adds them and removes the saved entries their Clash lines name, creating the folder and file if needed) and replies `Saved <number> entries to <file path>.`; a number with a change, or any other text, saves nothing and shows the add card again with the change applied; `3` replies `Send the entries as you want them, one per line.` and shows the next message's lines on a new add card; `4` replies `Cancelled. Nothing saved.`
+Leave out a Clash or Overrides built-in line that would say none. While two drafted entries clash, the reply line is `Reply: 3 Edit · 4 Cancel · or a number and your change`. Replies: only a `1` with nothing after it saves: it saves the card's entries (adds them and removes the saved entries their Clash lines name, creating the folder and file if needed) and replies `Saved <number> entries to <file path>.` A number followed by a change (such as `1 leave out <skill>`), or any other text, is not a save: write nothing, show the add card again with the change applied, and end your turn, so the user sees exactly what a `1` will save; `3` replies `Send the entries as you want them, one per line.` and shows the next message's lines on a new add card; `4` replies `Cancelled. Nothing saved.`
 
 **list:** reply with this, and change nothing:
 
