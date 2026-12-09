@@ -338,30 +338,48 @@ def parts_report(text):
     return [tuple(r) for r in out]
 
 
+def _carries(text, patterns):
+    return all(re.search(p, text, re.IGNORECASE) for p in patterns)
+
+
 def expect_report(c, run, asks, card=None, before=()):
-    """The run ends with one report per part, numbered 1..n in order, each with a status: done with its proof, or
-    blocked with why. asks lists each part's ask as a list of patterns; every part's report must carry exactly one
-    of them, and each ask a different part. With card (no tweak, so part n is the card's part n), the card's line for
-    part n counts as the report's subject. before lists (i, j): ask i is reported before ask j."""
+    """The run ends with one report per part, numbered 1..n in order, each with a status: done with evidence (a
+    `met` line and no `not proven` one, since a part is done only when every criterion is met), or blocked with why.
+    Each report is tied to its ask by its own text, never the card's. asks lists each part's ask as a list of
+    patterns. With card (no tweak), part n must report the ask the card put in part n; after a merge or split the
+    parts are renumbered, so the reports must carry the asks one each, and before lists (i, j): ask i is reported
+    before ask j."""
     report = parts_report(run.text)
     numbers = [n for n, *_ in report]
     c.expect(f"one report per part, numbered 1 to {len(asks)} in order", numbers == list(range(1, len(asks) + 1)),
              f"{numbers}: {run.text[-900:]}")
     c.expect("every part's report has a status", all(status for _, status, _, _ in report),
              "; ".join(section.splitlines()[0] for _, status, _, section in report if not status))
-    c.expect("every done part gives its proof and every blocked part says why",
-             all(rest or len(section.strip().splitlines()) > 1 for _, status, rest, section in report if status),
+    def backed(status, rest, section):
+        body = section.splitlines()[1:]
+        if status == "blocked":
+            return bool(rest) or bool(body)
+        met = [l for l in body if re.match(r"\s*-\s*met\b", l)]
+        unproven = [l for l in body if re.match(r"\s*-\s*not proven\b", l)]
+        return bool(met) and not unproven
+    c.expect("every done part gives its evidence and every blocked part says why",
+             all(backed(status, rest, section) for _, status, rest, section in report if status),
              str([(n, status, rest) for n, status, rest, _ in report]))
-    lines = part_lines(card) if card else {}
-    titles = {int(m.group(1)): m.group(2) for m in PART_TITLE.finditer(card)} if card else {}
-    def carries(n, section, patterns):
-        text = section + " " + lines.get(n, "") + " " + titles.get(n, "")
-        return all(re.search(p, text, re.IGNORECASE) for p in patterns)
-    found = next((perm for perm in itertools.permutations(range(len(asks)))
-                  if len(report) == len(asks) and all(carries(n, section, asks[perm[k]])
-                                                     for k, (n, _, _, section) in enumerate(report))), None)
+    sections = [section for *_, section in report]
+    if card is not None:
+        lines = part_lines(card)
+        titles = {int(m.group(1)): m.group(2) for m in PART_TITLE.finditer(card)}
+        on_card = [perm for perm in itertools.permutations(range(len(asks)))
+                   if all(_carries(lines.get(n, "") + " " + titles.get(n, ""), asks[perm[n - 1]])
+                          for n in range(1, len(asks) + 1))]
+        found = next((perm for perm in on_card if len(sections) == len(asks) and all(
+            _carries(section, asks[perm[k]]) for k, section in enumerate(sections))), None)
+    else:
+        found = next((perm for perm in itertools.permutations(range(len(asks)))
+                      if len(sections) == len(asks) and all(_carries(section, asks[perm[k]])
+                                                           for k, section in enumerate(sections))), None)
     c.expect("each part's report is tied to its own ask", found is not None,
-             f"asks {asks}; reports: " + " | ".join(section.splitlines()[0] for *_, section in report))
+             f"asks {asks}; reports: " + " | ".join(section.splitlines()[0] for section in sections))
     if found is not None and before:
         at = {ask: k for k, ask in enumerate(found)}
         c.expect("each prerequisite is reported first", all(at[i] < at[j] for i, j in before), str(found))
@@ -399,6 +417,10 @@ def case_parts_split(c):
     expect_report(c, run, [[r"sorted_copy"], [r"median"], [r"notes"]], before=[(0, 1)])
 
 
+# The mega prompt's four asks as a report names them: the region option, the totals fix, the CSV export, its test.
+MEGA_ASKS = [[r"--region"], [r"\bsum|add(?:s|ed)? up|match(?:es)? (?:the )?revenue|totals?"], [r"\bcsv\b"], [r"\btests?\b"]]
+
+
 def case_parts_mega(c):
     """The approved mega prompt on the practice project: a 4-part card, then `1` ends with a report per part."""
     _, prompt = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / "mega-prompt" / "raw" / "prompt.md"))
@@ -408,8 +430,7 @@ def case_parts_mega(c):
         return
     run = c.send("1", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
-    asks = json.loads((EVALS / "parts" / "m01-mega" / "expect.json").read_text(encoding="utf-8"))["asks"]
-    expect_report(c, run, [[pattern] for pattern in asks.values()], card=card.text)
+    expect_report(c, run, MEGA_ASKS, card=card.text)
 
 
 case_parts_mega.project = "practice"

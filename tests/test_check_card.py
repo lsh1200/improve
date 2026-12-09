@@ -1108,5 +1108,41 @@ class SplitIsCountedStrictly(unittest.TestCase):
         self.assertIn("part-merges", self.failing(card, "m05-one-is-how"))
 
 
+    def test_a_user_only_skill_on_one_part_of_a_multi_part_card_passes(self):
+        # SKILL.md: the part line names the skill, "Send this yourself (part <n>):" follows You want, and the card
+        # ends with the user-only reply line.
+        card = self.card("m02-why-fix-run2.txt")
+        part2 = next(l for l in card.splitlines() if l.startswith("2 · "))
+        card = card.replace(part2, part2.replace("Skill: none, improve writes the prompt (built-in)",
+                                                 "Skill: /to-spec, only you can start it (your prompt)"))
+        want = next(l for l in card.splitlines() if l.startswith("You want:"))
+        card = card.replace(want, want + "\n\nSend this yourself (part 2): `/to-spec fix the region totals`")
+        card = card.replace("Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change",
+                            "Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel")
+        failing = self.failing(card, "m02-why-fix")
+        self.assertNotIn("reply-line", failing)
+        self.assertNotIn("send-yourself", failing)
+        broken = card.replace("Send this yourself (part 2): `/to-spec fix the region totals`",
+                              "Send this yourself (part 2): to-spec fix the region totals")
+        self.assertIn("send-yourself", self.failing(broken, "m02-why-fix"))
+
+    def test_blocks_written_out_of_their_numbered_order_fail(self):
+        card = self.card("m02-why-fix-run2.txt")
+        a, b, end = card.index("> Part 1 ·"), card.index("> Part 2 ·"), card.index("\n\nBold\n")
+        moved = card[:a] + card[b:end] + "\n" + card[a:b].rstrip("\n") + card[end:]
+        self.assertIn("parts", self.failing(moved, "m02-why-fix"))
+
+    def test_a_blank_cause_proof_to_show_fails(self):
+        card = self.card("m02-why-fix-run2.txt").replace(
+            "> Proof to show: the report output, the three CSV rows, and the git status output.", "> Proof to show:")
+        self.assertIn("why-then-fix", self.failing(card, "m02-why-fix"))
+
+    def test_a_card_without_a_valid_header_gets_no_split_credit(self):
+        card = self.card("m05-one-is-how-run1.txt")
+        first = card.splitlines()[0]
+        failing = self.failing(card.replace(first, "`" + first + "`", 1), "m05-one-is-how")
+        self.assertIn("part-count", failing)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -77,11 +77,13 @@ def section_order(card, args):
 
 REPLY_OPTIONS = ("1 Run", "2 Run bold", "3 Edit", "4 Cancel")
 SEND_YOURSELF = "Send this yourself:"
+# A multi-part card names the part the user-only skill belongs to: "Send this yourself (part 2):".
+SEND_YOURSELF_LINE = re.compile(r"^Send this yourself(?: \(part \d+\))?:")
 SEND_YOURSELF_REPLY = "Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel"
 
 
 def _is_send_yourself(card):
-    return any(l.startswith(SEND_YOURSELF) for l in card.splitlines())
+    return any(SEND_YOURSELF_LINE.match(l) for l in card.splitlines())
 
 
 def reply_line(card, args):
@@ -236,7 +238,7 @@ def skill(card, args):
 def send_yourself(card, args):
     """A slash-only skill shows 'Send this yourself: `/skill ...`' and replies 1, 2 or 4 only."""
     lines = [l for l in card.strip().splitlines() if l.strip()]
-    line = next((l for l in lines if l.startswith(SEND_YOURSELF)), None)
+    line = next((l for l in lines if SEND_YOURSELF_LINE.match(l)), None)
     if line is None:
         return "no 'Send this yourself:' line" if getattr(args, "send_yourself", False) else None
     if not re.search(r"`/[^`\s]+[^`]*`", line):
@@ -729,6 +731,9 @@ def parts(card, args):
             return f"part {k}: skill {skill_!r} does not end with its source"
     if sorted(rewrites) != list(range(1, n + 1)):
         return f"the rewrite's parts are {sorted(rewrites)}, the card lists {n}"
+    written = [int(m.group(1)) for m in map(PART_START.match, rewrite or []) if m]
+    if written != list(range(1, n + 1)):
+        return f"the rewrite's parts are written in the order {written}, not 1 to {n}"
     head = [l for l in before if l.strip()]
     if not head or not head[0].startswith("Order:"):
         return "the rewrite does not open with the 'Order:' line"
@@ -778,6 +783,8 @@ def part_count(card, args):
     want = getattr(args, "parts", None)
     if want is None:
         return None
+    if _header_fields(card) is None:
+        return "no valid '/improve · ' header, so no card to count"
     got = _part_count(card) or 1
     return None if got == want else f"expected {want} part{'s' * (want != 1)}, the card has {got}"
 
@@ -1031,6 +1038,9 @@ def why_then_fix(card, args):
     c, f = units[p[cause]], units[p[fix]]
     if not FILE_LINE.search(_flat(c.rewrite)):
         return f"the cause part (part {p[cause]}) does not ask for the cause at file:line"
+    proof = [l for l in c.rewrite if re.match(r"Proof to show\s*[:：]", l)]
+    if not proof or not re.sub(r"^Proof to show\s*[:：]", "", proof[0]).strip():
+        return f"the cause part (part {p[cause]}) has no 'Proof to show:' text"
     if not EVIDENCE.search(_done_text(c.rewrite)):
         return f"the cause part's Done means (part {p[cause]}) asks for no proof of the cause"
     if not any(_has(_flat(f.rewrite), en) or _has(_flat(f.rewrite), zh) for en, zh in FIX_IT[-1:]):

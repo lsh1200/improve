@@ -153,13 +153,13 @@ class PartsCases(unittest.TestCase):
     def test_a_bare_status_fails(self):
         c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (
             "Done means check\nPart 1 · done\nPart 2 · done\nPart 3 · done", DONE_FILES)})
-        self.assertIn("every done part gives its proof and every blocked part says why", self.labels(c))
+        self.assertIn("every done part gives its evidence and every blocked part says why", self.labels(c))
 
     def test_a_blocked_part_must_say_why(self):
         text = report(SPLIT[0], (2, "blocked", "median"), SPLIT[2]).replace(
             ": the flag clashes with argparse\n- met: median — shown above", "")
         c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (text, DONE_FILES)})
-        self.assertIn("every done part gives its proof and every blocked part says why", self.labels(c))
+        self.assertIn("every done part gives its evidence and every blocked part says why", self.labels(c))
 
     def test_mega_prompt_card_is_checked_against_the_labelled_case(self):
         # A 3-part card for the 4-ask mega prompt fails the card check, whatever the run reports.
@@ -169,6 +169,28 @@ class PartsCases(unittest.TestCase):
         self.assertFalse(c.cards[0][2])
         self.assertIn("FAIL part-count: expected 4 parts, the card has 3", c.cards[0][3])
         self.assertIn("one report per part, numbered 1 to 4 in order", self.labels(c))
+
+    def expect(self, text, asks, card=None):
+        c = lr.Case("report")
+        lr.expect_report(c, types.SimpleNamespace(text=text), asks, card=card)
+        return [label for label, ok, _ in c.asserts if not ok]
+
+    def test_reports_tied_by_the_card_alone_fail(self):
+        # Reviewer's mutation: the report swaps cause and fix; only the card's part lines named the asks.
+        card_text = card([("Look, don't touch (3)", "the cause at file:line", "find the cause of the gap"),
+                                 ("Just do it (4)", "region lines add up", "fix the gap")])
+        asks = [[r"cause"], [r"\bfix"]]
+        right = report((1, "done", "the cause is load.py:12"), (2, "done", "the fix makes the lines add up"))
+        swapped = report((1, "done", "the fix makes the lines add up"), (2, "done", "the cause is load.py:12"))
+        bare = report((1, "done"), (2, "done"))
+        self.assertEqual(self.expect(right, asks, card_text), [])
+        self.assertIn("each part's report is tied to its own ask", self.expect(swapped, asks, card_text))
+        self.assertIn("each part's report is tied to its own ask", self.expect(bare, asks, card_text))
+
+    def test_a_done_part_backed_only_by_not_proven_fails(self):
+        text = "Done means check\nPart 1 · done\n- not proven: the tests pass — not run\nPart 2 · done\n- met: b — c"
+        self.assertIn("every done part gives its evidence and every blocked part says why",
+                      self.expect(text, [[r"."], [r"."]]))
 
     def test_a_part_is_found_by_its_rewrite_title(self):
         # Seen live: the part lines named only the checks; the asks were in the "Part n · title" lines.
