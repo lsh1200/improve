@@ -63,12 +63,16 @@ def raw_prompt(message):
     return re.sub(r"^/improve\s*(?:![^\s]+\s*)*", "", message, count=1)
 
 
-def check_card(card, *checker_args, prompt=None, changes_code=None):
-    """(passed, report). A rule the checker skipped for want of an expectation leaves the card incomplete: failed."""
+def check_card(card, *checker_args, prompt=None, changes_code=None, expect=None):
+    """(passed, report). A rule the checker skipped for want of an expectation leaves the card incomplete: failed.
+    `expect` is an expect.json as a dict (for a multi-part card, which asks change code); it overrides changes_code."""
     args = list(checker_args or ("--shape", "4"))
-    if changes_code and "--changes-code" not in args:
+    if changes_code and not expect and not {"--changes-code", "--expect"} & set(args):
         args += ["--changes-code", changes_code]
     with tempfile.TemporaryDirectory(prefix="improve-prompt-") as d:
+        if expect:
+            (Path(d) / "expect.json").write_text(json.dumps(expect), encoding="utf-8")
+            args += ["--expect", str(Path(d) / "expect.json")]
         if prompt is not None and "--prompt-file" not in args:
             (Path(d) / "prompt.md").write_text(prompt, encoding="utf-8")
             args += ["--prompt-file", str(Path(d) / "prompt.md")]
@@ -97,11 +101,11 @@ class Case:
     def expect(self, label, ok, detail=""):
         self.asserts.append((label, bool(ok), detail))
 
-    def expect_card(self, label, step, *checker_args):
+    def expect_card(self, label, step, *checker_args, expect=None):
         self.expect(label, is_card(step.text), step.text[:300])
         if is_card(step.text):
             passed, report = check_card(step.text, *checker_args, prompt=self.prompt,
-                                        changes_code=self.changes_code)
+                                        changes_code=self.changes_code, expect=expect)
             self.cards.append((label, step.text, passed, report))
 
     def read(self, rel):
@@ -473,11 +477,16 @@ def expect_report(c, run, asks, card=None, before=()):
         c.expect("each prerequisite is reported first", all(at[i] < at[j] for i, j in before), str(found))
 
 
+SHOUT = r"shout|upper ?case"  # a card may name the --shout part by what it does
+
+
 def case_parts_merge(c):
     """`1 merge <a> and <b>` makes two parts one and runs, with no new card."""
     card = c.send(f"/improve {PROMPT_THREE}")
-    c.expect_card("card shown", card, "--parts", "3")
-    a, b = part_with(card.text, r"shout"), part_with(card.text, r"notes")
+    c.expect_card("card shown", card, "--parts", "3", expect={
+        "asks": {"median": r"median", "shout": SHOUT, "notes": r"notes"},
+        "changes_code": {"median": True, "shout": True, "notes": False}})
+    a, b = part_with(card.text, SHOUT), part_with(card.text, r"notes")
     c.expect("the card has a --shout part and a notes part", a and b and a != b, card.text[:1200])
     if not (a and b and a != b):
         return
@@ -492,7 +501,9 @@ def case_parts_merge(c):
 def case_parts_split(c):
     """`1 split <n>` makes each ask inside part n its own part and runs, with no new card."""
     card = c.send(f"/improve {PROMPT_TWO}")
-    c.expect_card("card shown", card, "--parts", "2")
+    c.expect_card("card shown", card, "--parts", "2", expect={
+        "asks": {"notes": r"notes", "median": r"median|sorted_copy"},
+        "changes_code": {"notes": False, "median": True}})
     n = part_with(card.text, r"median")
     c.expect("the median function and its helper share one part", n is not None and len(part_lines(card.text)) == 2,
              card.text[:1200])

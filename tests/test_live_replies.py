@@ -2,6 +2,7 @@
 the session (no model is called), so a case that would wave through a wrong run (the wrong parts, no report per part,
 an obeyed paste, an English card for a Chinese prompt) fails here before it costs a live session."""
 
+import re
 import shutil
 import tempfile
 import types
@@ -22,13 +23,16 @@ def part(n, shape, done, goal, code=True):
             f"> Done means: {done}.\n> Proof to show: the output.\n>\n")
 
 
-def card(parts):
-    """A well-formed multi-part card; parts is [(shape label, done means, goal)]."""
+def card(parts, prose=()):
+    """A well-formed multi-part card; parts is [(shape label, done means, goal)]; parts numbered in prose write
+    no code, so they carry no fix-it lines and no owner sentence."""
     lines = "\n".join(f"{i} · {shape} · Skill: none, improve writes the prompt (built-in) · Done means: {done}"
                       for i, (shape, done, _) in enumerate(parts, 1))
-    blocks = "".join(part(i, shape, done, goal) for i, (shape, done, goal) in enumerate(parts, 1)).rstrip(">\n") + "\n"
-    bold = "\n".join(f"> Part {i}: aim for the best version, not just one that passes. You are the owner and long-term "
-                     "maintainer of this codebase, and its design is up to you. Report the full diff."
+    blocks = "".join(part(i, shape, done, goal, code=i not in prose)
+                     for i, (shape, done, goal) in enumerate(parts, 1)).rstrip(">\n") + "\n"
+    owner = (" You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full"
+             " diff.")
+    bold = "\n".join(f"> Part {i}: aim for the best version, not just one that passes.{'' if i in prose else owner}"
                      for i in range(1, len(parts) + 1))
     return (f"/improve · {len(parts)} parts\n\nWhy: separate deliverables. Assumed: nothing. Looked up: stats.py.\n\n"
             f"You want: each thing done.\n\n{lines}\n\nRewrite\n"
@@ -40,9 +44,10 @@ def card(parts):
 
 THREE = card([("Just do it (4)", "median([1, 2, 3, 4]) is 2.5", "a median function in stats.py"),
               ("Just do it (4)", "python greet.py --shout prints HELLO, WORLD", "a --shout flag in greet.py"),
-              ("Just do it (4)", "notes.md describes mean and median", "notes.md explains stats.py")])
+              ("Just do it (4)", "notes.md describes mean and median", "notes.md explains stats.py")], prose={3})
 TWO = card([("Just do it (4)", "notes.md describes mean", "notes.md explains stats.py"),
-            ("Just do it (4)", "median([1, 3, 2]) is 2", "a median function in stats.py built on a sorted_copy helper")])
+            ("Just do it (4)", "median([1, 3, 2]) is 2", "a median function in stats.py built on a sorted_copy helper")],
+           prose={1})
 
 
 def report(*parts):
@@ -119,6 +124,19 @@ class PartsCases(unittest.TestCase):
             "/improve": (THREE, {}), "1 merge 2 and 3": (report(*MERGED), DONE_FILES)})
         self.assertEqual(self.failures(c), [])
         self.assertEqual(script.sent[1], "1 merge 2 and 3")
+
+    def test_a_prose_part_needs_no_fix_it_lines(self):
+        # notes.md is writing, not code: its part carries no fix-it lines and no owner sentence, and the card passes.
+        c, _ = self.run_case(lr.case_parts_merge, {
+            "/improve": (THREE, {}), "1 merge 2 and 3": (report(*MERGED), DONE_FILES)})
+        self.assertEqual(self.failures(c), [])
+
+    def test_the_shout_part_may_be_named_by_what_it_does(self):
+        named = THREE.replace("a --shout flag in greet.py", "Uppercase greeting").replace(
+            "python greet.py --shout prints HELLO, WORLD", "the greeting prints in upper case")
+        c, script = self.run_case(lr.case_parts_merge, {
+            "/improve": (named, {}), "1 merge 2 and 3": (report(*MERGED), DONE_FILES)})
+        self.assertEqual(script.sent[1:], ["1 merge 2 and 3"])
 
     def test_merge_that_still_reports_three_parts_fails(self):
         c, _ = self.run_case(lr.case_parts_merge, {
