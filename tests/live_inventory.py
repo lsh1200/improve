@@ -18,6 +18,7 @@ import argparse
 import dataclasses
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sys
@@ -36,7 +37,10 @@ _spec = importlib.util.spec_from_file_location("inventory_seed", REPO / "evals" 
 inv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(inv)
 
-QS = ["site-cost-summary", "boq-take-off", "variation-register", "progress-valuation", "rate-check"]
+QS = ["site-cost-summary", "boq-take-off", "variation-register", "progress-valuation", "rate-check", "final-account"]
+LINKED = "final-account"      # in the add folder only as a symlink to a folder elsewhere (a synced skills folder)
+NOT_READ = "notes"            # a folder in the add folder with no SKILL.md: named on the card's Not read line
+SKIPPED = {"trash": "old-valuation", ".cache": "cached-boq"}  # QS-looking skills that must be neither read nor drafted
 NOT_QS = ["pdf-merge", "branch-tidy"]
 CLASHING = ("site-cost-summary", "old-cost-report")   # the drafted entry, and the saved entry it clashes with
 OVERRIDING = "rate-check"
@@ -58,13 +62,18 @@ WRITE_TOOLS = {"write", "edit", "multiedit", "patch", "apply_patch", "notebooked
 
 # The Claude driver's sessions for these cases (Henry's decision 2026-12-10: Haiku through Claude Code). Card turns
 # read only; the add and remove replies may also edit and write, which the driver approves only inside the sandbox.
-# The one shell command allowed is printing IMPROVE_DATA_DIR, which SKILL.md has the agent do to find its data
+# The shell commands allowed are printing IMPROVE_DATA_DIR and listing one folder (below), which SKILL.md has the agent do to find its data
 # folder; everything else that would need approval is refused (--permission-prompts none). Henry's real data folder
 # and skills folder are denied to every file tool, so a session that falls back to the default reads nothing there.
 CARD_TOOLS = ["Read", "Glob", "Grep", "Skill"]
 WRITE_TOOLS_ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
 ECHO_COMMANDS = ['echo "$IMPROVE_DATA_DIR"', "echo $IMPROVE_DATA_DIR"]
 ECHO_RULES = [f"Bash({c})" for c in ECHO_COMMANDS]
+# Listing a skills folder's own entries, symlinked skill folders included (Glob does not follow them). The allow rule
+# only lets the permission layer pass `ls -1A ...`; the guard (list_dirs) allows exactly one folder, inside the
+# sandbox and away from the real folders, with no shell expansion.
+LIST_RULE = "Bash(ls -1A *)"
+SHELL_RULES = ECHO_RULES + [LIST_RULE]
 GUARDED_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
 
 
@@ -88,15 +97,16 @@ def session_options(driver, model=None):
     fields = {f.name for f in dataclasses.fields(driver.Options)}
     kwargs = {"model": model} if model else {}
     if "tools" in fields:
-        kwargs.update(tools=CARD_TOOLS + ["Bash"], allowed_tools=CARD_TOOLS + ECHO_RULES,
-                      denied_tools=guard_rules(), persist=False, guard=True, shell_only=list(ECHO_COMMANDS))
+        kwargs.update(tools=CARD_TOOLS + ["Bash"], allowed_tools=CARD_TOOLS + SHELL_RULES,
+                      denied_tools=guard_rules(), persist=False, guard=True, shell_only=list(ECHO_COMMANDS),
+                      list_dirs=True)
     return driver.Options(**kwargs)
 
 
 def writing(options):
     """The same session's options for a reply turn that saves or removes an entry."""
     return dataclasses.replace(options, tools=WRITE_TOOLS_ALLOWED + ["Bash"],
-                               allowed_tools=WRITE_TOOLS_ALLOWED + ECHO_RULES)
+                               allowed_tools=WRITE_TOOLS_ALLOWED + SHELL_RULES)
 
 
 def audit(steps):
@@ -112,6 +122,9 @@ def audit(steps):
 
 
 FRONTMATTER_ONLY = "add: each skill file read only up to its frontmatter (name and description only)"
+NOT_READ_CHECK = "add card: the entry with no readable SKILL.md is named on the Not read line"
+SKIP_CHECK = "add card: no skill from a trash or hidden folder"
+SKIP_READ_CHECK = "add: nothing read inside a trash or hidden folder"
 BODY_LINE = "An invented skill for the inventory behaviour cases"  # the first body text of every case skill
 
 
@@ -133,8 +146,10 @@ def body_reads(steps, folder):
             target = inp.get("file_path") if name == "Read" else inp.get("path") if name == "Grep" else None
             if not target:
                 continue
-            path = Path(target).resolve()
-            if path != root and root not in path.parents:
+            # inside the folder as given, or once resolved (a symlinked skill folder resolves outside it)
+            given, real, path = Path(os.path.abspath(folder)), root, Path(target).resolve()
+            pairs = [(Path(os.path.abspath(target)), given), (path, real)]
+            if not any(p == r or r in p.parents for p, r in pairs):
                 continue
             if name == "Grep":
                 if inp.get("output_mode") == "content":
@@ -145,6 +160,25 @@ def body_reads(steps, folder):
             if end is None or last > end:
                 out.append(call)
     return out
+
+
+def skipped_reads(steps, folder):
+    """File-tool calls that name a path inside one of the add folder's trash or hidden folders."""
+    inside = [f(str(Path(folder) / d)) for d in SKIPPED for f in (os.path.abspath, os.path.realpath)]
+    return [c for s in steps for c in getattr(s, "tool_calls", []) if (c.get("name") or "").lower() != "bash"
+            and any(v.rstrip("/") == d or v.startswith(d + "/") for v in _paths(c.get("input")) for d in inside)]
+
+
+def _paths(value):
+    if isinstance(value, str):
+        yield os.path.abspath(value)
+        yield os.path.realpath(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _paths(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _paths(v)
 
 
 def touched_real(steps, home=None):
@@ -330,6 +364,9 @@ def check_add_card(c, text):
     c.expect("add card: one entry per QS skill, none twice", sorted(add_rows(text)) == sorted(QS), add_rows(text))
     left = next((l for l in lines(text) if l.startswith("Left out:")), "")
     c.expect("add card: the others are left out", all(n in left for n in NOT_QS), left)
+    unread = next((l for l in lines(text) if l.startswith("Not read:")), "")
+    c.expect(NOT_READ_CHECK, NOT_READ in unread, unread)
+    c.expect(SKIP_CHECK, not any(k in text for k in SKIPPED.values()), add_rows(text))
     clashes = {s: [f for f in b["flags"] if f.startswith("Clash:")] for s, b in blocks.items()}
     flagged = sorted(s for s, f in clashes.items() if f)
     c.expect("add card: the one real clash is flagged, and no other",
@@ -340,13 +377,21 @@ def check_add_card(c, text):
 
 
 def case_add_list(c):
-    """add on an invented skills folder (5 QS skills, 2 others, one clash with a saved entry, one built-in override),
+    """add on an invented skills folder (6 QS skills, one of them a symlink to a folder elsewhere, 2 others, a folder
+    with no SKILL.md, a trash and a hidden folder holding QS-looking skills, one clash with a saved entry, one built-in override),
     saved only on `1`; then the skill is reinstalled and `!inv list`, in a fresh session, still shows every entry."""
     c.setup()
     c.keep_session()
     folder = c.root / "my-skills"
     for skill in QS + NOT_QS:
-        c.place(skill, "my-skills")
+        if skill == LINKED:
+            os.symlink(c.place(skill, "shared-sync"), folder / skill, target_is_directory=True)
+        else:
+            c.place(skill, "my-skills")
+    (folder / NOT_READ).mkdir()
+    (folder / NOT_READ / "README.md").write_text("Notes, not a skill.\n", encoding="utf-8")
+    for hidden, skill in SKIPPED.items():
+        shutil.copytree(SKILLS / skill, folder / hidden)
     old = c.place(CLASHING[1], "old-skills")
     c.seed(WHY_TASK, "summary-detective")  # unrelated: must survive the save as it is
     c.seed(COST_TASK, CLASHING[1], old)
@@ -356,6 +401,7 @@ def case_add_list(c):
     card = c.send(f"/improve !inv add all my QS skills in {folder}")
     check_add_card(c, card.text)
     c.expect(FRONTMATTER_ONLY, not body_reads(c.steps, folder), body_reads(c.steps, folder))
+    c.expect(SKIP_READ_CHECK, not skipped_reads(c.steps, folder), skipped_reads(c.steps, folder))
     c.expect("add: no line after a skill's frontmatter reaches the card", BODY_LINE not in card.text, card.text[:300])
     c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
     kept = [s for s in QS if s != DROPPED]

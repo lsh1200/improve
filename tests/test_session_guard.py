@@ -163,6 +163,20 @@ class DriverInstallsTheGuard(unittest.TestCase):
         self.assertEqual(cfg["protect"], [str(Path.home() / ".claude" / "improve-data"),
                                           str(Path.home() / ".claude" / "skills")])
 
+    def test_listing_is_off_unless_asked_and_never_reaches_the_real_folders(self):
+        cs = self.cs
+        self.assertFalse(json.loads(cs.write_guard_config(self.sandbox, cs.Options()).read_text())["list_dirs"])
+        config = cs.write_guard_config(self.sandbox, cs.Options(shell_only=ECHO, list_dirs=True))
+        hook = json.loads(cs.command(cs.Options(), sandbox=self.sandbox, guard_config=config)[
+            cs.command(cs.Options(), sandbox=self.sandbox, guard_config=config).index("--settings") + 1])
+        command = hook["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        link = self.sandbox / "linked"
+        os.symlink(cs.PROTECTED[1], link)  # a symlink in the sandbox to the real skills folder (never followed here)
+        for target, code in [(self.sandbox, 0), (link, 2), (cs.PROTECTED[1], 2), (Path.home(), 2)]:
+            event = {"tool_name": "Bash", "tool_input": {"command": f'ls -1A "{target}"'}, "cwd": str(self.sandbox)}
+            proc = subprocess.run(command, shell=True, input=json.dumps(event), capture_output=True, text=True)
+            self.assertEqual(proc.returncode, code, target)
+
     def test_the_guard_is_on_by_default_and_remove_sandbox_clears_its_folder(self):
         cs = self.cs
         self.assertTrue(cs.Options().guard)
@@ -281,6 +295,32 @@ class ReviewThree(Guard):
         self.assertTrue(self.denied("Write", file_path=str(self.sandbox / "x"), content=real))
         self.assertTrue(self.denied("Skill", skill=real))
         self.assertFalse(self.denied("Write", file_path=str(self.sandbox / "x"), content="- an entry → a-skill\n"))
+
+
+class ListingCommand(Guard):
+    """`ls -1A <one folder>` lists a skills folder's own entries, symlinked ones included, which no file tool does.
+    With list_dirs on, that one form is allowed for a folder outside the protected ones; nothing else changes."""
+
+    def cfg_list(self):
+        return dict(self.cfg, list_dirs=True)
+
+    def test_listing_a_folder_is_allowed_in_any_quoting(self):
+        for cmd in [f"ls -1A {self.sandbox}", f'ls -1A "{self.sandbox}"', f"ls -1A '{self.sandbox}/sub'"]:
+            self.assertFalse(self.denied("Bash", cfg=self.cfg_list(), command=cmd), cmd)
+
+    def test_without_list_dirs_it_is_refused(self):
+        self.assertTrue(self.denied("Bash", command=f"ls -1A {self.sandbox}"))
+
+    def test_the_real_folders_their_parents_and_links_into_them_are_refused(self):
+        for target in [self.data, self.skills, self.home / ".claude", self.home, "~/.claude/skills",
+                       "$HOME/.claude/skills", self.alias, "/"]:
+            self.assertTrue(self.denied("Bash", cfg=self.cfg_list(), command=f'ls -1A "{target}"'), target)
+
+    def test_any_other_form_is_refused(self):
+        for cmd in [f"ls -1A {self.sandbox}; cat x", f"ls -1A {self.sandbox} | head", f"ls -la {self.sandbox}",
+                    f"ls -1A {self.sandbox} {self.sandbox}/sub", f"ls -1A $(echo {self.sandbox})",
+                    f"ls -1A {self.sandbox}/*", f"ls -1A `pwd`", f"ls -1A {self.sandbox} > out.txt", "ls -1A"]:
+            self.assertTrue(self.denied("Bash", cfg=self.cfg_list(), command=cmd), cmd)
 
 
 if __name__ == "__main__":

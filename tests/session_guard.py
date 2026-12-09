@@ -5,6 +5,9 @@ Claude Code sends the tool call as JSON on stdin. The config, written by the dri
   sandbox     the project folder; Write, Edit, MultiEdit and NotebookEdit may touch only paths inside it
   protect     folders no tool may touch (the real ~/.claude/improve-data and ~/.claude/skills)
   shell_only  a list of exact shell commands, the only ones that may run; null or missing: no shell at all
+  list_dirs   true: also allow `ls -1A <one folder>` (bare, or in single or double quotes, no shell expansion of any
+              kind), for a folder inside the sandbox that is neither inside nor a parent of a protected folder. It
+              lists a skills folder's own entries, symlinked folders included, which the file tools do not follow.
   tools       the tools the session was given; any other tool is refused (null: no such limit)
   home        the home folder `~` and $HOME mean
   log         a JSONL file: one line per call with the tool, the decision, the reason, the resolved paths, the command
@@ -34,6 +37,10 @@ SEARCH_TOOLS = ("Glob", "Grep")
 SHELL_TOOLS = ("Bash", "PowerShell")
 PATH_KEYS = ("file_path", "path", "notebook_path", "filePath")
 GLOB_CHARS = re.compile(r"[*?\[{]")
+
+
+# `ls -1A` and one folder: bare with only plain path characters, or quoted with nothing the shell would expand.
+LISTING = re.compile(r"""ls -1A (?:([A-Za-z0-9_./@+,:=-]+)|'([^'\\]+)'|"([^"$`\\!]+)")""" + r"\Z")
 
 
 def _fold(path):
@@ -107,6 +114,15 @@ def decide(event, cfg):
     if tool in SHELL_TOOLS or skill_shell:
         cmd = str(inp.get("command", ""))
         allowed = cfg.get("shell_only")
+        listing = LISTING.match(cmd) if cfg.get("list_dirs") else None
+        if listing:
+            folder = resolve(next(g for g in listing.groups() if g is not None), cwd, home)
+            hit = protected(folder) or next((p for p in protect if under(p, folder)), None)
+            if hit:
+                return "deny", f"refused: listing {folder} reaches {hit}", [folder]
+            if not under(folder, sandbox):
+                return "deny", f"refused: {folder} is outside the sandbox {sandbox}", [folder]
+            return "allow", "lists one folder inside the sandbox", [folder]
         if not allowed:
             return "deny", "refused: this session has no shell", []
         if cmd.strip() in allowed:
