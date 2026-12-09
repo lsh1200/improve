@@ -132,6 +132,31 @@ class Sandbox(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
 
+class SlashExpansion(unittest.TestCase):
+    # Claude Code turns `/improve ...` into the skill's text plus the arguments before the model sees it. OpenCode
+    # does not, and free models often never open the skill, so a card test would measure skill discovery instead
+    # of the skill. The driver expands it the way Claude Code does.
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))
+        self.sbx = self.root / "project"
+        (self.sbx / oc.SKILL_SUBDIR).mkdir(parents=True)
+        (self.sbx / oc.SKILL_SUBDIR / "SKILL.md").write_bytes(b"---\r\nname: improve\r\n---\r\nRewrite the prompt.\r\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_slash_message_becomes_skill_body_then_arguments(self):
+        sent, expanded = oc.expand_skill("/improve fix this:\n\nline 2", self.sbx)
+        self.assertTrue(expanded)
+        self.assertNotIn("name: improve", sent)
+        self.assertIn("Rewrite the prompt.", sent)
+        self.assertTrue(sent.endswith("ARGUMENTS: fix this:\n\nline 2"))
+
+    def test_replies_and_other_text_go_as_they_are(self):
+        self.assertEqual(oc.expand_skill("1", self.sbx), ("1", False))
+        self.assertEqual(oc.expand_skill("/improvement ideas", self.sbx), ("/improvement ideas", False))
+
+
 class CaseScaffold(unittest.TestCase):
     # still-slow's history must show only the user's first try, so the driver's skill copy must stay out of git.
     def test_scaffold_history_is_kept_and_the_skill_stays_out_of_git(self):

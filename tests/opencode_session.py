@@ -29,6 +29,7 @@ its first newline), so multi-line pastes arrive whole.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -39,7 +40,7 @@ from pathlib import Path
 from claude_session import REPO, SKILL_FILES, skill_digest
 
 SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
-DEFAULT_MODEL = "opencode/big-pickle"
+DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # picked by measurement: see C:/tmp/improve-v1/notes/opencode-driver.md
 DEFAULT_TIMEOUT_S = 1200
 FOREIGN = [Path(".claude") / "skills", Path(".agents") / "skills", Path(".opencode"), Path("AGENTS.md"),
            Path("CLAUDE.md"), Path(".claude") / "CLAUDE.md"]
@@ -72,6 +73,7 @@ class Options:
     transcript: object = None    # a file path: each turn's raw JSON events are written there
     improve_data_dir: object = None  # IMPROVE_DATA_DIR for the session (default: <project>/.improve-data)
     allow_dirs: list = field(default_factory=list)  # folders outside the project the file tools may read
+    expand_skill: bool = True    # send `/improve ...` expanded, as Claude Code does (False: literal, model finds it)
 
 
 @dataclass
@@ -278,6 +280,22 @@ def environment(sandbox, improve_data_dir=None, allow_dirs=()):
     return env
 
 
+SLASH = re.compile(r"\s*/improve(?:\s+(.*))?\Z", re.DOTALL)
+
+
+def expand_skill(message, sandbox):
+    """`/improve <args>` as Claude Code sends it to the model: the skill's body (frontmatter dropped) under its base
+    folder, then `ARGUMENTS: <args>`. OpenCode passes `/improve ...` on as plain text and leaves it to the model to
+    find the skill, which several free models never do (model pick, 2026-12-09). Returns (text to send, expanded?)."""
+    m = SLASH.match(message)
+    if not m:
+        return message, False
+    skill_dir = Path(sandbox) / SKILL_SUBDIR
+    text = (skill_dir / "SKILL.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+    body = re.sub(r"\A---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL).strip()
+    return f"Base directory for this skill: {skill_dir}\n\n{body}\n\nARGUMENTS: {m.group(1) or ''}", True
+
+
 def _run(message, sandbox, options, session=None):
     sandbox = Path(sandbox)
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
@@ -285,8 +303,9 @@ def _run(message, sandbox, options, session=None):
     leaks = foreign_context(sandbox)
     if leaks:
         raise RuntimeError(f"refusing to run: OpenCode would also load {leaks}")
+    sent, expanded = expand_skill(message, sandbox) if options.expand_skill else (message, False)
     began = time.monotonic()
-    proc = subprocess.run([opencode_exe()] + command(message, options, session), cwd=sandbox,
+    proc = subprocess.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
                           env=environment(sandbox, options.improve_data_dir, options.allow_dirs), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=options.timeout_s)
     wall = time.monotonic() - began
@@ -300,7 +319,8 @@ def _run(message, sandbox, options, session=None):
         raise RuntimeError(f"opencode exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
     if parsed["is_error"] and is_rate_limited(parsed["errors"], proc.stderr):
         raise RateLimited(f"rate limited: {parsed['errors']}")
-    if not session and message.lstrip().startswith("/improve") and not loaded_improve(parsed["tool_calls"]):
+    if (not session and not expanded and message.lstrip().startswith("/improve")
+            and not loaded_improve(parsed["tool_calls"])):
         raise RuntimeError(f"the session never loaded the sandbox's improve skill; tool calls: "
                            f"{[(c['name'], c['input']) for c in parsed['tool_calls']][:10]}; errors: {parsed['errors']}")
     return Step(message=message, sandbox=sandbox, options=options, wall_s=wall, duration_ms=int(wall * 1000),
