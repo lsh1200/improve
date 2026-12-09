@@ -55,19 +55,37 @@ def has_done_check(text):
     return bool(tail) and bool(DONE_LINE.search(tail))
 
 
-def check_card(card, *checker_args):
-    args = checker_args or ("--shape", "4")
-    proc = subprocess.run([sys.executable, str(HERE / "check_card.py"), *args],
-                          input=card, capture_output=True, text=True, encoding="utf-8")
-    return proc.returncode == 0, proc.stdout.strip()
+def raw_prompt(message):
+    """The user's prompt inside an `/improve [flags] <prompt>` message (flags count only at the start)."""
+    return re.sub(r"^/improve\s*(?:![^\s]+\s*)*", "", message, count=1)
+
+
+def check_card(card, *checker_args, prompt=None, changes_code=None):
+    """(passed, report). A rule the checker skipped for want of an expectation leaves the card incomplete: failed."""
+    args = list(checker_args or ("--shape", "4"))
+    if changes_code and "--changes-code" not in args:
+        args += ["--changes-code", changes_code]
+    with tempfile.TemporaryDirectory(prefix="improve-prompt-") as d:
+        if prompt is not None and "--prompt-file" not in args:
+            (Path(d) / "prompt.md").write_text(prompt, encoding="utf-8")
+            args += ["--prompt-file", str(Path(d) / "prompt.md")]
+        proc = subprocess.run([sys.executable, str(HERE / "check_card.py"), *args],
+                              input=card, capture_output=True, text=True, encoding="utf-8")
+    report = proc.stdout.strip()
+    skipped = any(l.startswith("SKIP ") for l in report.splitlines())
+    return proc.returncode == 0 and not skipped, report
 
 
 class Case:
     def __init__(self, name):
         self.name, self.steps, self.asserts, self.cards = name, [], [], []
         self.options = cs.Options()
+        self.prompt = None          # the raw prompt of the case's first message, for the checker's prompt rules
+        self.changes_code = "yes"   # whether the case's task changes code; a case that writes only prose says "no"
 
     def send(self, message, previous=None):
+        if self.prompt is None:
+            self.prompt = raw_prompt(message)
         step = (drivers.with_backoff(cs, cs.reply, previous, message) if previous
                 else drivers.with_backoff(cs, cs.start, message, self.sandbox, self.options))
         self.steps.append(step)
@@ -79,7 +97,8 @@ class Case:
     def expect_card(self, label, step, *checker_args):
         self.expect(label, is_card(step.text), step.text[:300])
         if is_card(step.text):
-            passed, report = check_card(step.text, *checker_args)
+            passed, report = check_card(step.text, *checker_args, prompt=self.prompt,
+                                        changes_code=self.changes_code)
             self.cards.append((label, step.text, passed, report))
 
     def read(self, rel):
@@ -118,6 +137,7 @@ def case_revise_then_cancel(c):
 
 def case_number_plus_text(c):
     """`1 <text>` runs with the text folded in and no new card."""
+    c.changes_code = "no"  # notes.md is prose
     card = c.send(f"/improve {PROMPT_NOTES}")
     c.expect_card("card shown", card)
     run = c.send("1 but name the file stats-notes.md instead of notes.md", card)
@@ -241,6 +261,7 @@ SEND_YOURSELF_PROMPT = "/improve use /to-spec to write up a median function for 
 
 
 def send_yourself_card(c):
+    c.changes_code = "no"  # the written-out version writes a spec
     (c.sandbox / ".claude" / "skills" / "to-spec").mkdir(parents=True)
     (c.sandbox / ".claude" / "skills" / "to-spec" / "SKILL.md").write_text(TO_SPEC, encoding="utf-8")
     card = c.send(SEND_YOURSELF_PROMPT)

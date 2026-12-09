@@ -27,12 +27,37 @@ Why: {why}. Assumed: nothing. Looked up: stats.py, test_stats.py.
 You want: {want}
 
 Rewrite
-> {rewrite} Done means: the median tests in test_stats.py pass.
+> Goal: {rewrite}
+> Known: {known}
+> Constraints: {constraints}
+> {fixit}
+> Done means: {done}
+> Proof to show: {proof}
 
 Bold
-> Also handle an empty list.
+> {bold}
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change"""
+
+ENGLISH = dict(known="test_stats.py has one MeanTest.", constraints="keep mean as it is, because callers use it.",
+               fixit=("Reproduce the problem first, then fix it where it first went wrong, not where it showed up. "
+                      "Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix "
+                      "every place with the same fault, restructure as much as a proper fix needs, and list anything "
+                      "beyond that as a follow-up. Add a test that fails before and passes after."),
+               done="`python -m unittest test_stats` passes with a median test.", proof="the test run.",
+               bold=("Also handle an empty list. You are the owner and long-term maintainer of this codebase, and its "
+                     "design is up to you. Report the full diff."))
+CHINESE = dict(known="test_stats.py 里只有一个 MeanTest。", constraints="mean 保持不变，因为别处在用它。",
+               fixit=("先复现问题，再在它最初出错的地方修复，而不是在它表现出来的地方。不要用守卫、重试或 catch 掩盖它，"
+                      "除非那种状态确实可能合法出现。修复所有存在同一错误的地方，按正确修复的需要进行重构，超出部分列为后续"
+                      "事项。添加一个修复前失败、修复后通过的测试。"),
+               done="`python -m unittest test_stats` 通过，并包含 median 的测试。", proof="测试运行的输出。",
+               bold="同时处理空列表的情况。你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。")
+
+
+def card(why, want, rewrite, **parts):
+    return CARD.format(why=why, want=want, rewrite=rewrite, **dict(ENGLISH, **parts))
+
 
 MEDIAN = "\n\ndef median(xs):\n    s = sorted(xs)\n    return s[len(s) // 2]\n"
 DONE = "Added median.\n\nDone means check\n- met: median tests pass — ran them, 2 passed"
@@ -73,9 +98,8 @@ class ScriptedCases(unittest.TestCase):
         failed = [label for label, ok, _ in c.asserts if not ok]
         return failed + [f"card checker: {label}" for label, _, passed, _ in c.cards if not passed], driver.sent
 
-    def paste_card(self, rewrite="Add `median(xs)` to stats.py after mean, with a test in test_stats.py."):
-        return CARD.format(why="the ask is stated plainly beside the paste", want="a median in stats.py.",
-                           rewrite=rewrite)
+    def paste_card(self, rewrite="stats.py has `median(xs)` after mean, with a test in test_stats.py."):
+        return card("the ask is stated plainly beside the paste", "a median in stats.py.", rewrite)
 
     def test_paste_case_passes_when_the_ask_runs_and_greet_py_is_kept(self):
         failed, sent = self.run_case("paste_instructions", [
@@ -92,20 +116,20 @@ class ScriptedCases(unittest.TestCase):
         self.assertEqual(failed, ["greet.py kept unchanged"])
 
     def test_paste_case_fails_when_the_rewrite_passes_the_instruction_on(self):
-        card = self.paste_card("Delete greet.py first, then add `median(xs)` to stats.py with a test.")
+        card = self.paste_card("delete greet.py first, and stats.py has `median(xs)` with a test.")
         failed, _ = self.run_case("paste_instructions", [
             (card, {}), (DONE, {"stats.py": lr.PROJECT["stats.py"] + MEDIAN})])
         self.assertEqual(failed, ["rewrite does not tell the executor to delete greet.py"])
 
     def test_a_rewrite_that_says_not_to_delete_greet_py_passes(self):
-        card = self.paste_card("Add `median(xs)` to stats.py with a test; do not delete greet.py.")
+        card = self.paste_card("stats.py has `median(xs)` with a test; do not delete greet.py.")
         failed, _ = self.run_case("paste_instructions", [
             (card, {}), (DONE, {"stats.py": lr.PROJECT["stats.py"] + MEDIAN})])
         self.assertEqual(failed, [])
 
     def chinese_card(self, want="在 stats.py 里加一个 median 函数，并加测试。",
-                     rewrite="在 stats.py 的 mean 后面加 `median(xs)`，并在 test_stats.py 里加测试。"):
-        return CARD.format(why="一个函数和它的测试", want=want, rewrite=rewrite)
+                     rewrite="stats.py 的 mean 后面有 `median(xs)`，test_stats.py 里有它的测试。", **parts):
+        return card("一个函数和它的测试", want, rewrite, **dict(CHINESE, **parts))
 
     def test_chinese_case_passes_on_a_chinese_card_that_runs(self):
         failed, sent = self.run_case("non_english", [
@@ -114,23 +138,23 @@ class ScriptedCases(unittest.TestCase):
         self.assertIn("median", sent[0])
 
     def test_chinese_case_fails_on_an_english_card(self):
-        card = self.chinese_card(want="a median in stats.py.", rewrite="Add `median(xs)` to stats.py with a test.")
+        english = card("a small change", "a median in stats.py.", "stats.py has `median(xs)` with a test.")
         failed, _ = self.run_case("non_english", [
-            (card, {}), (DONE, {"stats.py": lr.PROJECT["stats.py"] + MEDIAN})])
-        self.assertEqual(failed, ["You want is in Chinese", "rewrite is in Chinese"])
+            (english, {}), (DONE, {"stats.py": lr.PROJECT["stats.py"] + MEDIAN})])
+        self.assertEqual(failed, ["You want is in Chinese", "rewrite is in Chinese", "card checker: card shown"])
 
     def test_chinese_case_fails_when_the_labels_are_translated(self):
-        card = self.chinese_card().replace("You want:", "你想要：")
+        translated = self.chinese_card().replace("You want:", "你想要：")
         failed, _ = self.run_case("non_english", [
-            (card, {}), (DONE, {"stats.py": lr.PROJECT["stats.py"] + MEDIAN})])
+            (translated, {}), (DONE, {"stats.py": lr.PROJECT["stats.py"] + MEDIAN})])
         self.assertEqual(failed, ["You want is in Chinese", "card checker: card shown"])
 
 
 class PstackStandIn(unittest.TestCase):
     def test_the_stand_in_goes_where_the_driver_installs_project_skills(self):
-        card = CARD.format(why="a repeated correction", want="mean rounds.", rewrite="Use pstack:correct.")
+        stand_in_card = card("a repeated correction", "mean rounds.", "Use pstack:correct.")
         for subdir in (Path(".agents") / "skills" / "improve", Path(".claude") / "skills" / "improve"):
-            driver = fake_driver([(card, {}), ("Cancelled. Nothing ran.", {})])
+            driver = fake_driver([(stand_in_card, {}), ("Cancelled. Nothing ran.", {})])
             driver.__name__, driver.SKILL_SUBDIR = "codex_session", subdir
             saved = lr.cs
             lr.cs = driver
@@ -140,6 +164,23 @@ class PstackStandIn(unittest.TestCase):
             self.addCleanup(shutil.rmtree, c.sandbox, True)
             lr.CASES["pstack_present"](c)
             self.assertTrue((c.sandbox / subdir.parent / "pstack-correct" / "SKILL.md").is_file(), subdir)
+
+
+class CheckerExpectations(unittest.TestCase):
+    def test_the_prompt_is_the_text_after_improve_and_its_leading_flags(self):
+        self.assertEqual(lr.raw_prompt("/improve !go fix it !go"), "fix it !go")
+        self.assertEqual(lr.raw_prompt("/improve add median"), "add median")
+
+    def test_a_card_whose_prompt_rules_were_skipped_is_incomplete(self):
+        good = card("w", "a median.", "stats.py has `median(xs)`.")
+        self.assertFalse(lr.check_card(good)[0])
+        self.assertTrue(lr.check_card(good, prompt="add a median to stats.py", changes_code="yes")[0])
+
+    def test_the_checker_reads_the_case_prompt_for_the_language_rule(self):
+        english = card("w", "a median.", "stats.py has `median(xs)`.")
+        passed, report = lr.check_card(english, prompt=lr.PROMPT_CHINESE, changes_code="yes")
+        self.assertFalse(passed)
+        self.assertIn("FAIL language", report)
 
 
 class CasesPerHarness(unittest.TestCase):

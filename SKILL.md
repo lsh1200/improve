@@ -60,7 +60,7 @@ The user's next message after a card is the reply.
 - `3`: reply `Send the prompt to run; it runs exactly as you type it.` and end your turn. Run the user's next message exactly as typed, with no card and no rewrite.
 - `4`: reply `Cancelled. Nothing ran.` and do nothing else.
 - A number followed by text: `1 <text>` or `2 <text>` runs that version with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.
-- Any other text asks for a change: revise the card to match it and show the whole card again. After two revised cards, don't revise again; reply `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.`
+- Any other text asks for a change: revise the card to match it and show the whole card again. Only the first and second change get a revised card; the third change and every later one get no card, whatever they ask, only the reply `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.`
 
 ## The Done means check
 
