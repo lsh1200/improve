@@ -49,7 +49,7 @@ EFFORT = "high"
 BACKENDS = ("opencode", "claude", "plugin-eval")  # the first two run each arm through a session driver
 SESSION_BUDGET_USD = 5.0   # most a driver session may spend (a plugin-eval run cost about 1.4 USD)
 JUDGE_BUDGET_USD = 0.5     # most one judge vote may spend
-RATE_LIMIT_TRIES = 7       # backoff 30 s doubling: about 63 minutes of waiting before a run is given up
+RATE_LIMIT_TRIES = 6       # backoff 30 s doubling: about 15 minutes of waiting, then the run is given up
 VOTES = 3
 
 
@@ -520,7 +520,8 @@ def main(argv=None):
     parser.add_argument("--model", help="model for the sessions under test (driver backends; default: the driver's)")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
-    parser.add_argument("-j", "--concurrency", type=int, default=6)
+    parser.add_argument("-j", "--concurrency", type=int, default=2,
+                        help="runs at once (default 2: other workers share the free tier)")
     parser.add_argument("--out", help="report folder (default: evals/results/quality-<case>-<backend>-<time>)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")

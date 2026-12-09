@@ -6,11 +6,14 @@ so runners back off instead of scoring it.
 """
 
 import json
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import claude_session
 import drivers
@@ -104,6 +107,8 @@ class Command(unittest.TestCase):
         fwd = str(Path.home()).replace("\\", "/")
         self.assertEqual(perms["shell"][f"*{fwd}*"], "deny")
         self.assertEqual(perms["shell"]["*"], "allow")
+        if os.name != "nt":  # the Git Bash spelling is Windows-only; on macOS it came out as `//sers/henry`
+            self.assertEqual(set(perms["shell"]) - {"*"}, {f"*{str(Path.home())}*", f"*{str(Path.home()).lower()}*"})
         self.assertNotIn("OPENCODE_SERVER_PASSWORD", env)
 
 
@@ -130,6 +135,61 @@ class Sandbox(unittest.TestCase):
             self.assertFalse(list((root / "inner").glob("improve-oc-*")))
         finally:
             shutil.rmtree(root, ignore_errors=True)
+
+
+class OutsideHome(unittest.TestCase):
+    """OpenCode reads skills and instruction files from every folder above the project, so no sandbox may sit in
+    the user's home, and on macOS nothing the session runs may read it."""
+
+    def test_default_root_is_outside_home(self):
+        with mock.patch.dict(os.environ, {"IMPROVE_SANDBOX_ROOT": ""}):
+            self.assertFalse(oc.under_home(oc.sandbox_root()))
+
+    def test_temp_folder_inside_home_falls_back_outside(self):
+        with mock.patch.dict(os.environ, {"IMPROVE_SANDBOX_ROOT": ""}), \
+                mock.patch.object(oc.tempfile, "gettempdir", return_value=str(Path.home() / "tmp")):
+            self.assertFalse(oc.under_home(oc.sandbox_root()))
+
+    def test_refuses_a_root_under_home_even_without_skills_there(self):
+        fake_home = Path(tempfile.mkdtemp(prefix="oc-home-"))
+        try:
+            with mock.patch.object(oc.Path, "home", return_value=fake_home):
+                self.assertEqual(oc.foreign_context(fake_home / "inner" / "p"), [])
+                with self.assertRaises(RuntimeError):
+                    oc.new_sandbox({}, parent=fake_home / "inner")
+            self.assertFalse(list((fake_home / "inner").glob("improve-oc-*")))
+        finally:
+            shutil.rmtree(fake_home, ignore_errors=True)
+
+    def test_bash_and_opencode_resolve(self):
+        self.assertTrue(Path(oc.bash()).is_file() or shutil.which(oc.bash()))
+        if shutil.which("opencode") or os.environ.get("OPENCODE_BIN"):
+            self.assertTrue(Path(oc.opencode_exe()).is_file())
+
+    def test_seatbelt_profile_closes_home_and_opens_only_the_binarys_folder(self):
+        home = Path(tempfile.gettempdir()).resolve() / "fake-home"
+        profile = oc.seatbelt_profile(home / ".opencode" / "bin" / "opencode", home=home)
+        self.assertIn(f'(deny file-read* file-write* (subpath "{home}"))', profile)
+        self.assertIn(f'(allow file-read* (subpath "{home / ".opencode" / "bin"}"))', profile)
+        self.assertNotIn("allow file-read", oc.seatbelt_profile("/usr/local/bin/opencode", home=home))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
+    def test_on_macos_a_command_under_the_launcher_cannot_read_home_by_any_spelling(self):
+        self.assertEqual(oc.launcher("/bin/cat")[:2], ["/usr/bin/sandbox-exec", "-p"])
+        readme = oc.REPO / "README.md"  # this checkout sits in the user's home
+        self.assertTrue(oc.under_home(readme))
+        outside = Path(tempfile.mkdtemp(prefix="oc-seatbelt-"))
+        try:
+            (outside / "f.txt").write_text("ok", encoding="utf-8")
+            for path in (str(readme), str(readme).upper(), str(Path.home()) + "/./" + str(readme.relative_to(Path.home()))):
+                proc = subprocess.run(oc.launcher("/bin/cat")[:-1] + ["/bin/sh", "-c", f'cat "{path}"'],
+                                      capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0, path)
+                self.assertIn("Operation not permitted", proc.stderr)
+            proc = subprocess.run(oc.launcher("/bin/cat") + [str(outside / "f.txt")], capture_output=True, text=True)
+            self.assertEqual(proc.stdout, "ok")
+        finally:
+            shutil.rmtree(outside, ignore_errors=True)
 
 
 class SlashExpansion(unittest.TestCase):

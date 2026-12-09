@@ -7,7 +7,7 @@ claude_session and codex_session.
 
 `start` runs `opencode run --format json` in a fresh session; `reply` continues it with `--session <id>`.
 Each returns a Step with the final text, every tool call, the wall time and the tokens (free models report
-cost 0). Notes and the commands that prove each point: C:/tmp/improve-v1/notes/opencode-driver.md.
+cost 0).
 
 Which copy runs, and what the model can see. OpenCode looks for skills and instruction files
 (`.claude/skills`, `.agents/skills`, AGENTS.md, CLAUDE.md) in the project AND in every folder above it, and
@@ -19,7 +19,9 @@ under the home folder. So:
   so OpenCode's own config, sessions and logs stay there, never in Henry's ~/.config/opencode;
 - `--standalone` runs a private server with that environment instead of Henry's background service;
 - the permission config denies folders outside the project and web access; `--auto` approves the rest
-  (edits and the shell inside the project).
+  (edits and the shell inside the project);
+- on macOS opencode runs under Seatbelt (`sandbox-exec`) with the user's home closed to reading and writing,
+  so neither its tools nor any shell command it runs can read Henry's files, whatever the path's spelling.
 `start` checks that the session loaded the sandbox's improve (the skill tool or a read of its SKILL.md)
 and that the copy still matches the repo.
 
@@ -32,6 +34,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -40,24 +43,52 @@ from pathlib import Path
 from claude_session import REPO, SKILL_FILES, skill_digest
 
 SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
-DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # picked by measurement: see C:/tmp/improve-v1/notes/opencode-driver.md
+DEFAULT_MODEL = "opencode/seaglass-alpha-free"  # model pick: the one free model that passed 6 of 6 bake-off cards
 DEFAULT_TIMEOUT_S = 1200
 FOREIGN = [Path(".claude") / "skills", Path(".agents") / "skills", Path(".opencode"), Path("AGENTS.md"),
            Path("CLAUDE.md"), Path(".claude") / "CLAUDE.md"]
 def permissions(allow_dirs=()):
     """Deny folders outside the project, the web, and shell commands that name the user profile. OpenCode's
-    external_directory rule stops its file tools but not the shell (checked: `ls C:/Windows/Web` ran), so the
-    shell gets deny patterns on the profile's path in its Windows, forward-slash and Git Bash spellings. HOME
-    and USERPROFILE already point at the sandbox's own home, so `~` and expanduser stay inside."""
+    external_directory rule stops its file tools but not the shell (checked on Windows: `ls C:/Windows/Web` ran),
+    so the shell gets deny patterns on the profile's path (on Windows also its forward-slash and Git Bash
+    spellings). HOME and USERPROFILE already point at the sandbox's own home, so `~` and expanduser stay inside.
+    Patterns miss other spellings (`/USERS/HENRY` reads the same folder on macOS); on macOS `seatbelt_profile`
+    is the guard that holds."""
     home = str(Path.home())
-    fwd = home.replace("\\", "/")
-    spellings = {home, fwd, "/" + fwd[0].lower() + fwd[2:], fwd.lower(), home.lower()}
+    spellings = {home, home.lower()}
+    if os.name == "nt":
+        fwd = home.replace("\\", "/")
+        spellings |= {fwd, "/" + fwd[0].lower() + fwd[2:], fwd.lower()}
     shell = {"*": "allow", **{f"*{s}*": "deny" for s in sorted(spellings)}}
     outside = "deny"
     if allow_dirs:  # a case that plants files beside the project (qs-cost-report's ../qs-skills) opens just those
         outside = {"*": "deny", **{str(Path(d)).replace("\\", "/") + "/*": "allow" for d in allow_dirs}}
     return {"permission": {"external_directory": outside, "webfetch": "deny", "websearch": "deny",
                            "bash": shell, "shell": shell}}
+
+
+def seatbelt_profile(exe, home=None):
+    """macOS sandbox profile for the whole opencode process and every command it runs: no reading or writing
+    under the user's home, except reading the folder that holds the opencode binary when it lives there."""
+    home = Path(home or Path.home()).resolve()
+    rules = ["(version 1)", "(allow default)", f'(deny file-read* file-write* (subpath "{home}"))']
+    exe_dir = Path(exe).resolve().parent
+    if exe_dir == home or home in exe_dir.parents:
+        rules.append(f'(allow file-read* (subpath "{exe_dir}"))')
+    return "".join(rules)
+
+
+def launcher(exe):
+    """The command line that starts opencode: inside Seatbelt on macOS, as is elsewhere."""
+    if sys.platform == "darwin":
+        return ["/usr/bin/sandbox-exec", "-p", seatbelt_profile(exe), exe]
+    return [exe]
+
+
+def under_home(path):
+    home = Path.home().resolve()
+    path = Path(path).resolve()
+    return path == home or home in path.parents
 
 
 class RateLimited(RuntimeError):
@@ -139,6 +170,10 @@ def new_sandbox(files=None, parent=None, scaffold=None):
     base.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="improve-oc-", dir=base))
     sandbox = root / "project"
+    if under_home(root):
+        shutil.rmtree(root, ignore_errors=True)
+        raise RuntimeError(f"refusing a sandbox under {base}: it is inside the user's home, which OpenCode searches "
+                           f"for skills and instruction files")
     leaks = foreign_context(sandbox)
     if leaks:
         shutil.rmtree(root, ignore_errors=True)
@@ -158,7 +193,7 @@ def new_sandbox(files=None, parent=None, scaffold=None):
     for rel, content in (files or {}).items():
         target = sandbox / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8", newline="\n")
+        target.write_bytes(content.encode("utf-8"))
     (sandbox / ".improve-data").mkdir()
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
     made_history = (sandbox / ".git").exists()  # the scaffold made the history; keep the driver's files out of it
@@ -173,7 +208,7 @@ def new_sandbox(files=None, parent=None, scaffold=None):
 
 
 def bash():
-    """Git Bash for the case scaffolds (not WSL's bash.exe in System32)."""
+    """bash for the case scaffolds: on Windows Git Bash (not WSL's bash.exe in System32), elsewhere the one on PATH."""
     git = shutil.which("git")
     if git:
         for rel in ("../bin/bash.exe", "../../bin/bash.exe", "../usr/bin/bash.exe"):
@@ -252,7 +287,8 @@ def loaded_improve(tool_calls):
 
 
 def opencode_exe():
-    """opencode.exe itself, so arguments skip cmd.exe (OPENCODE_BIN overrides)."""
+    """The opencode binary (OPENCODE_BIN overrides). On Windows opencode.exe itself rather than the .cmd shim, so
+    arguments skip cmd.exe."""
     if os.environ.get("OPENCODE_BIN"):
         return os.environ["OPENCODE_BIN"]
     shim = shutil.which("opencode")
@@ -300,12 +336,12 @@ def _run(message, sandbox, options, session=None):
     sandbox = Path(sandbox)
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
-    leaks = foreign_context(sandbox)
+    leaks = foreign_context(sandbox) + ([str(Path.home())] if under_home(sandbox) else [])
     if leaks:
         raise RuntimeError(f"refusing to run: OpenCode would also load {leaks}")
     sent, expanded = expand_skill(message, sandbox) if options.expand_skill else (message, False)
     began = time.monotonic()
-    proc = subprocess.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
+    proc = subprocess.run(launcher(opencode_exe()) + command(sent, options, session), cwd=sandbox,
                           env=environment(sandbox, options.improve_data_dir, options.allow_dirs), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=options.timeout_s)
     wall = time.monotonic() - began
