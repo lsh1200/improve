@@ -57,7 +57,8 @@ class Step:
     cost_usd: float
     usage: dict             # input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens
     is_error: bool
-    tool_calls: list = field(default_factory=list)  # {"name": "shell", "input": {"command": ...}} per command run
+    tool_calls: list = field(default_factory=list)  # {"name": "shell", "input": {"command": ...}} per command run,
+    #                                                 {"name": "apply_patch", "input": {"changes": [...]}} per file change
     guard: list = field(default_factory=list)       # the Claude driver's guard log; this driver has no guard hook
 
     @property
@@ -117,6 +118,8 @@ def parse_jsonl(lines):
             texts.append(item["text"])
         elif kind == "item.completed" and item.get("type") == "command_execution":
             calls.append({"name": "shell", "input": {"command": item.get("command", "")}})
+        elif kind == "item.completed" and item.get("type") == "file_change":
+            calls.append({"name": "apply_patch", "input": {"changes": item.get("changes", [])}})
         elif kind == "turn.completed":
             usage = {k: v for k, v in event.get("usage", {}).items() if isinstance(v, int)}
         elif kind in ("turn.failed", "error"):

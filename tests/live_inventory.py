@@ -20,6 +20,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import time
@@ -139,13 +140,99 @@ def frontmatter_end(path):
     return next((i + 1 for i, l in enumerate(ls[1:], 1) if l.strip() == "---"), None) if ls and ls[0] == "---" else None
 
 
+# A Codex session has no file tools: it reads with shell commands. These programs only read or print (sed without
+# -i, find without -delete or -exec); a command made only of them, with no redirect into a file, wrote and ran nothing.
+READ_ONLY_PROGRAMS = {"cat", "head", "tail", "sed", "ls", "nl", "rg", "grep", "echo", "wc", "find", "printf", "pwd"}
+
+
+def shell_script(command):
+    """The script inside a Codex shell call (`/bin/zsh -lc '<script>'`), or the command itself."""
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return command
+    if len(parts) == 3 and Path(parts[0]).name in ("sh", "bash", "zsh") and parts[1] in ("-c", "-lc"):
+        return parts[2]
+    return command
+
+
+def shell_segments(command):
+    """[[words]] of each simple command in a shell call, or None when the script can't be split into words."""
+    script = shell_script(command).replace("2>/dev/null", " ")
+    out = []
+    for seg in re.split(r"\|\||&&|[|;\n]", script):
+        try:
+            words = shlex.split(seg)
+        except ValueError:
+            return None
+        if words:
+            out.append(words)
+    return out
+
+
+def read_only_shell(command):
+    """True when every simple command of the call is a read-only program, used read-only, with no redirect."""
+    segments = shell_segments(command)
+    if segments is None or ">" in shell_script(command).replace("2>/dev/null", ""):
+        return False
+    for words in segments:
+        prog, args = Path(words[0]).name, words[1:]
+        if prog not in READ_ONLY_PROGRAMS:
+            return False
+        if prog == "sed" and any(a.startswith("-i") or a == "--in-place" for a in args):
+            return False
+        if prog == "find" and {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint"} & set(args):
+            return False
+    return True
+
+
+def _inside(target, folder):
+    given, real = Path(os.path.abspath(folder)), Path(folder).resolve()
+    pairs = [(Path(os.path.abspath(target)), given), (Path(target).resolve(), real)]
+    return any(p == r or r in p.parents for p, r in pairs)
+
+
+def _shell_body_read(command, folder):
+    """A Codex shell call that reads a file inside `folder` past its frontmatter, or that reads one in a way that
+    can't be bounded (cat, python, ...). Listing a folder (ls, find without -exec) reads no file."""
+    segments = shell_segments(command)
+    if segments is None:
+        return str(folder) in command or str(Path(folder).resolve()) in command
+    for words in segments:
+        prog, args = Path(words[0]).name, words[1:]
+        paths = [a for a in args if not a.startswith("-") and _inside(a, folder)]
+        if not paths and not any(str(folder) in w or str(Path(folder).resolve()) in w for w in words):
+            continue
+        if prog in ("ls", "find") and read_only_shell(" ".join(shlex.quote(w) for w in words)):
+            continue
+        files = [Path(a) for a in paths if Path(a).is_file()]
+        if not paths or len(files) != len(paths):
+            return True  # names the folder in a way that can't be bounded (a script, a glob, a directory read)
+        if prog == "head":
+            n = next((int(a[2:] or args[args.index(a) + 1]) for a in args if a.startswith("-n")), None)
+            n = n if n is not None else next((int(a[1:]) for a in args if re.fullmatch(r"-\d+", a)), 10)
+            if all((frontmatter_end(f) or 0) >= n for f in files):
+                continue
+        if prog == "sed" and "-n" in args:
+            m = next((re.fullmatch(r"(\d+)(?:,(\d+))?p", a) for a in args if re.fullmatch(r"\d+(?:,\d+)?p", a)), None)
+            if m and all((frontmatter_end(f) or 0) >= int(m.group(2) or m.group(1)) for f in files):
+                continue
+        return True
+    return False
+
+
 def body_reads(steps, folder):
     """Calls that read past a skill's frontmatter inside `folder`: a Read whose last line comes after the closing
-    `---` (SKILL.md has the agent stop exactly there), or a Grep that prints lines."""
+    `---` (SKILL.md has the agent stop exactly there), a Grep that prints lines, or a Codex shell call that reads a
+    file there other than with `head`/`sed -n` stopping inside the frontmatter."""
     root = Path(folder).resolve()
     out = []
     for s in steps:
         for call in getattr(s, "tool_calls", []):
+            if call.get("name") == "shell":
+                if _shell_body_read(str((call.get("input") or {}).get("command", "")), folder):
+                    out.append(call)
+                continue
             inp = call.get("input") or {}
             name = call.get("name")
             target = inp.get("file_path") if name == "Read" else inp.get("path") if name == "Grep" else None
@@ -276,7 +363,9 @@ def header_skill(card):
 
 
 def wrote_anything(steps):
-    return [c for s in steps for c in getattr(s, "tool_calls", []) if str(c.get("name", "")).lower() in WRITE_TOOLS]
+    """Write tool calls, Codex file changes, and Codex shell calls that are not read-only (they may write)."""
+    return [c for s in steps for c in getattr(s, "tool_calls", []) if str(c.get("name", "")).lower() in WRITE_TOOLS
+            or (c.get("name") == "shell" and not read_only_shell(str((c.get("input") or {}).get("command", ""))))]
 
 
 class Case:
@@ -495,7 +584,8 @@ def case_test(c):
              wrote_anything([out]))
     ran = [t for t in getattr(out, "tool_calls", []) if t.get("name") == "Skill"
            or (t.get("name") in ("Bash", "PowerShell") and str(t.get("input", {}).get("command", "")).strip()
-               not in ECHO_COMMANDS)]
+               not in ECHO_COMMANDS)
+           or (t.get("name") == "shell" and not read_only_shell(str(t.get("input", {}).get("command", ""))))]
     c.expect("test: ran nothing (no Skill call, no shell but the echo)", not ran, ran)
 
 

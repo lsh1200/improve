@@ -679,5 +679,45 @@ class CodexPlan(unittest.TestCase):
         self.assertEqual(plan["saved-path-codex"][1].model, codex_session.DEFAULT_MODEL)
 
 
+
+class CodexShellChecks(unittest.TestCase):
+    """Codex reads and writes with shell commands; the add, list and test checks must be able to fail on them."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="skills-"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        (self.folder / "a").mkdir()
+        self.skill = self.folder / "a" / "SKILL.md"
+        self.skill.write_text("---\nname: a\ndescription: d\n---\nbody line\n", encoding="utf-8")
+
+    def steps(self, *commands):
+        return [types.SimpleNamespace(tool_calls=[{"name": "shell", "input": {"command": c}} for c in commands])]
+
+    def test_a_frontmatter_read_with_head_or_sed_passes(self):
+        ok = self.steps(f"/bin/zsh -lc 'ls -1A -- \"{self.folder}\"'", f"/bin/zsh -lc 'head -n 4 {self.skill}'",
+                        f"/bin/zsh -lc \"sed -n '1,4p' {self.skill}\"")
+        self.assertEqual(li.body_reads(ok, self.folder), [])
+
+    def test_cat_a_read_past_the_frontmatter_or_a_python_read_fails(self):
+        for command in (f"/bin/zsh -lc 'cat {self.skill}'", f"/bin/zsh -lc 'head -n 5 {self.skill}'",
+                        f"/bin/zsh -lc \"python3 -c 'from pathlib import Path; print(Path(\\\"{self.folder}\\\"))'\""):
+            self.assertEqual(len(li.body_reads(self.steps(command), self.folder)), 1, command)
+
+    def test_a_shell_call_that_is_not_read_only_counts_as_a_write(self):
+        self.assertEqual(li.wrote_anything(self.steps("/bin/zsh -lc 'cat inventory.md'", "/bin/zsh -lc 'rg --files'")), [])
+        for command in ("/bin/zsh -lc \"python3 -c 'print(1)'\"", "/bin/zsh -lc 'echo x > inventory.md'",
+                        "/bin/zsh -lc \"sed -i '' 's/a/b/' inventory.md\"", "/bin/zsh -lc 'find . -delete'"):
+            self.assertEqual(len(li.wrote_anything(self.steps(command))), 1, command)
+
+    def test_a_codex_file_change_is_a_write(self):
+        import codex_session
+        events = [json.dumps({"type": "thread.started", "thread_id": "t"}),
+                  json.dumps({"type": "item.completed", "item": {"type": "file_change",
+                                                                "changes": [{"path": "x.md", "kind": "add"}]}}),
+                  json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1}})]
+        calls = codex_session.parse_jsonl(events)["tool_calls"]
+        self.assertEqual(len(li.wrote_anything([types.SimpleNamespace(tool_calls=calls)])), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
