@@ -3,7 +3,8 @@
 Usage: python tests/eval_cards.py [CASES_DIR] [--runs 3] [--only NAME ...] [--agent opencode|claude|codex]
        [--model M] [-j 6] [--out DIR]
 
-CASES_DIR (default evals/cards) holds one folder per case (a case is a folder: prompt.md (front matter, then the message), expect.json, graders/*.md, optional scaffold.sh).
+CASES_DIR (default evals/cards) holds one folder per case: prompt.md (front matter, then the `/improve ...` message),
+expect.json (the checker's expectations), graders/*.md (type llm items go to the judge) and an optional scaffold.sh.
 For each case and run: a fresh sandbox with the practice project and this repo's skill, the case's
 `/improve ...` message through the driver (OpenCode on a free model by default; a rate-limited session is
 retried with backoff), the card through tests/check_card.py with the case's
@@ -18,7 +19,8 @@ rows that match the current revision, prompt, model and driver, judges a checkpo
 the rest (and any crashed session), so a stop or a rate limit loses no finished session. A card that wanted a judge
 and did not get one never passes. --out/runner.pid holds the runner's pid and start time while it runs and locks
 the folder against a second runner. A STOP file in --out is honoured before a session starts, before a backoff
-retry and before a judge call.
+retry and before a judge call. A set whose cases label their asks (evals/parts) shows expected parts against
+the card's, and whether the merges and the order are right.
 Exits 1 if any card fails.
 """
 
@@ -53,6 +55,30 @@ def card_shape(text):
     """The shape number in the card header's first field, or None when no card came back."""
     m = HEADER_SHAPE.search(text or "")
     return int(m.group(1)) if m else None
+
+
+HEADER_PARTS = re.compile(r"^/improve · (\d+) parts\s*$", re.MULTILINE)
+
+
+def card_parts(text):
+    """The card's number of parts: N for '/improve · N parts', 1 for a normal card, None when no card came back."""
+    m = HEADER_PARTS.search(text or "")
+    if m:
+        return int(m.group(1))
+    return 1 if re.search(r"^/improve · ", text or "", re.MULTILINE) else None
+
+
+SPLIT_RULES = {"count": "part-count", "merges": "part-merges", "order": "part-order", "lines": "parts",
+               "cause proof": "why-then-fix"}
+
+
+def split_scores(expect, failed_rules):
+    """{count, merges, order: right?} for a case that labels its asks (evals/parts); {} for any other case."""
+    if "asks" not in expect:
+        return {}
+    if "session" in failed_rules:
+        return {k: False for k in SPLIT_RULES}
+    return {k: rule not in failed_rules for k, rule in SPLIT_RULES.items()}
 
 
 def checker_args(expect, message=None):
@@ -135,6 +161,9 @@ class CardResult:
     error: str = ""
     judge_cost_usd: float = 0.0
     judge_text: str = ""
+    expected_parts: object = None
+    actual_parts: object = None
+    split: dict = field(default_factory=dict)
     revision: str = ""      # git head of this checkout, "-dirty" when the skill files differ from it
     prompt_sha: str = ""    # sha256 of the case's message
     model: str = ""
@@ -222,11 +251,13 @@ def run_one(driver, case, run, practice, options=None, out=None, stopped=lambda:
         return None
     except Exception as e:  # a crashed session is a failed card; keep the others
         driver.remove_sandbox(sandbox)
-        return CardResult(case.name, run, case.expect["shape"], None, ["session"], {}, 0.0, 0, 0.0, "", repr(e),
-                          judge_wanted=len(case.judge_items or {}), ran_session=True, **meta)
-    checkpoint = CardResult(case.name, run, case.expect["shape"], card_shape(step.text), [], {}, step.wall_s,
+        return CardResult(case.name, run, case.expect.get("shape"), None, ["session"], {}, 0.0, 0, 0.0, "", repr(e),
+                          judge_wanted=len(case.judge_items or {}), ran_session=True, **meta,
+                          expected_parts=case.expect.get("parts"), split=split_scores(case.expect, ["session"]))
+    checkpoint = CardResult(case.name, run, case.expect.get("shape"), card_shape(step.text), [], {}, step.wall_s,
                             step.tokens, step.cost_usd, step.text, judged=False,
-                            judge_wanted=len(case.judge_items or {}), ran_session=True, **meta)
+                            judge_wanted=len(case.judge_items or {}), ran_session=True, **meta,
+                            expected_parts=case.expect.get("parts"), actual_parts=card_parts(step.text))
     if out is not None:
         save(out, checkpoint)
     driver.remove_sandbox(sandbox)
@@ -239,11 +270,12 @@ def finish(case, row, stopped=lambda: False):
     failed = [name for name, detail in found if detail is not None and not isinstance(detail, check_card.Skip)]
     skipped = [name for name, detail in found if isinstance(detail, check_card.Skip)]
     if case.judge_items and stopped():
-        return dataclasses.replace(row, failed_rules=failed, skipped_rules=skipped, judged=False)
+        return dataclasses.replace(row, failed_rules=failed, skipped_rules=skipped, judged=False,
+                                   split=split_scores(case.expect, failed))
     verdicts, judge_cost, answer = judge(case.judge_items, row.card) if case.judge_items else ({}, 0.0, "")
     return dataclasses.replace(row, failed_rules=failed, skipped_rules=skipped, judge=verdicts,
                                judge_cost_usd=judge_cost, judged=True,
-                               judge_text=answer)
+                               judge_text=answer, split=split_scores(case.expect, failed))
 
 
 def row_name(case, run):
@@ -358,28 +390,46 @@ def release_lock(folder):
 def totals(results):
     n = len(results)
     items = [v for r in results for v in r.judge.values()]
+    shaped = [r for r in results if r.expected_shape is not None]
+    split = [r for r in results if r.split]
     return {
-        "shape": (sum(r.actual_shape == r.expected_shape for r in results), n),
+        "shape": (sum(r.actual_shape == r.expected_shape for r in shaped), len(shaped)),
+        "split": (sum(all(r.split.values()) for r in split), len(split)),
         "checker": (sum(not r.failed_rules and not r.skipped_rules and not r.error for r in results), n),
         "judge": (sum(items), len(items)),
         "cards": (sum(r.passed for r in results), n),
     }
 
 
+def _yes(ok):
+    return "yes" if ok else "no"
+
+
 def render(results):
-    lines = ["| case | run | expected shape | card's shape | checker | judge | time s | tokens |",
-             "|---|---|---|---|---|---|---|---|"]
+    split = any(r.split for r in results)
+    if split:
+        lines = ["| case | run | expected parts | card's parts | merges | order | part lines | cause proof | checker | "
+                 "judge | time s | tokens |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    else:
+        lines = ["| case | run | expected shape | card's shape | checker | judge | time s | tokens |",
+                 "|---|---|---|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: (r.case, r.run)):
         checker = "PASS" if not r.failed_rules else "FAIL " + ", ".join(r.failed_rules)
         if r.skipped_rules:
             checker += " · INCOMPLETE, not graded: " + ", ".join(r.skipped_rules)
         judged = ", ".join(f"{k} {'pass' if v else 'fail'}" for k, v in r.judge.items()) or "-"
-        lines.append(f"| {r.case} | {r.run} | {r.expected_shape} | {r.actual_shape if r.actual_shape else 'no card'}"
-                     f" | {checker} | {judged} | {r.wall_s:.0f} | {r.tokens} |")
+        if split:
+            middle = (f"{r.expected_parts} | {r.actual_parts if r.actual_parts else 'no card'} | "
+                      f"{_yes(r.split.get('merges'))} | {_yes(r.split.get('order'))} | "
+                      f"{_yes(r.split.get('lines'))} | {_yes(r.split.get('cause proof'))}")
+        else:
+            middle = f"{r.expected_shape} | {r.actual_shape if r.actual_shape else 'no card'}"
+        lines.append(f"| {r.case} | {r.run} | {middle} | {checker} | {judged} | {r.wall_s:.0f} | {r.tokens} |")
     t = totals(results)
     lines.append("")
+    first = ("count, merges, order, part lines and cause proof right", t["split"]) if split else ("shape", t["shape"])
     lines.append("Totals: " + " · ".join(f"{label} {a}/{b}" for label, (a, b) in
-                                         (("shape", t["shape"]), ("checker", t["checker"]),
+                                         (first, ("checker", t["checker"]),
                                           ("judge items", t["judge"]), ("cards passing", t["cards"]))))
     return "\n".join(lines)
 

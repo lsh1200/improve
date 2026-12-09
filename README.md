@@ -42,7 +42,10 @@ Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 | `3` | Asks for your prompt; your next message runs exactly as you type it, with no card and no rewrite. |
 | `4` | Cancels. Nothing runs. |
 | `1 <change>`, `2 <change>` | Runs that version with your change folded in, without another card. |
+| `1 merge 2 and 3`, `1 split 2` | On a multi-part card: joins or splits parts, then runs without another card. |
 | any other text | Revises the card. After two revised cards it asks for a number instead. |
+
+A prompt with several deliverables becomes numbered parts: the header reads `/improve · 3 parts`, one line per part above the rewrite gives its number, shape, skill and Done means, and the rewrite opens with which part needs which. At 7 or more parts the card suggests splitting across runs or running them unattended. `1 merge 2 and 3` and `1 split 2` change the parts and run without another card, and the run ends with a report per part: done with its proof, or blocked with why.
 
 When you name a skill only you can start (one with `disable-model-invocation: true`), the card shows `Send this yourself: /skill …` and replies `1` (run a written-out version instead), `2` (run it bold) or `4` (cancel).
 
@@ -122,11 +125,12 @@ Live sessions run on OpenCode with a free model by default (`tests/opencode_sess
 
 ### Evals (reports stay local under `evals/results/`)
 
-`evals/` holds a small practice project (`csvsummary`, with a planted bug and a slow function) and the cases, one folder each. Card cases (`evals/cards/`) carry their expectations in `expect.json`; quality cases (`evals/quality/<case>/raw` and `/improve`) are one prompt sent raw and as `/improve !go`, scored against the same judge checklist.
+`evals/` holds a small practice project (`csvsummary`, with a planted bug and a slow function) and the cases, one folder each. Card cases (`evals/cards/`) carry their expectations in `expect.json`; the multi-part cases (`evals/parts/`) label each ask with a pattern, how the asks group into parts and which part needs which; quality cases (`evals/quality/<case>/raw` and `/improve`) are one prompt sent raw and as `/improve !go`, scored against the same judge checklist.
 
 ```bash
 python tests/eval_quality.py vague-summary   # both arms x 3 runs on the free OpenCode model, Opus judge, gap vs spread
 python tests/eval_cards.py --runs 3          # every card case x 3: expected vs actual shape, checker, judge
+python tests/eval_cards.py evals/parts --runs 3 -j 2   # the 10 multi-part prompts x 3: parts, merges and order
 python tests/eval_latency.py --runs 10       # median and worst time and tokens from /improve to the card
 ```
 

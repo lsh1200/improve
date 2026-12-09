@@ -1,0 +1,52 @@
+/improve · 4 parts
+
+Why: Four asks that ship separately, so four parts. The region fix comes first because `--region` depends on it. The CSV test follows the export it tests. Part 1 is a bug described as "still not adding up", which matches the "still wrong" signal, so it gets Aim high. Assumed: `--region` takes the four names in `REGIONS` and filters every section, not only By region. `--csv` still prints the text summary and also writes the file, as UTF-8 with a BOM so Excel opens it cleanly, with columns `section,name,value`. Looked up: csvsummary/cli.py, csvsummary/report.py, csvsummary/load.py, csvsummary/stats.py, tests/test_report.py, tests/test_stats.py, README.md, data/orders.csv. Nothing run.
+
+You want: Get a region-filtered summary, make the region totals add up to revenue, export the summary to CSV for Excel, and cover the CSV export with a test, all today.
+
+1 · Aim high (5) · Skill: pstack:poteto-mode not installed, fallback line used (built-in) · Done means: unittest passes and region lines sum to Revenue
+2 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--region North` shows `Orders: 14` and only the North line
+3 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: out.csv's region rows sum to its Revenue row
+4 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: the new test fails on a broken export and the suite passes
+
+Rewrite
+> Order: part 2 needs part 1's fix (the stripped region name), part 3 needs part 2's flag so the file follows `--region`, and part 4 needs part 3's export.
+> Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+> Part 1 · region totals add up to revenue
+> Goal: `python -m csvsummary data/orders.csv` prints By region lines whose sum equals the Revenue line.
+> Known: `parse_row` in csvsummary/load.py strips every text field except `region`. Rows A1034, A1036 and A1038 of data/orders.csv have `North ` with a trailing space, so their 206.00 of revenue sits under a key that `REGIONS` never matches and drops out of the By region lines.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> If the first fix does not make the check pass, try a different direction rather than repeating it.
+> Done means: `python -m unittest discover -s tests -t .` passes, including test_region_totals_add_up_to_revenue, which must fail before the fix.
+> Proof to show: the unittest output and the By region lines.
+> Part 2 · `--region` filter
+> Goal: `python -m csvsummary data/orders.csv --region North` prints a summary built only from North orders: the Orders, Revenue, Median order and By product lines count only them, and By region has only the North line.
+> Known: once part 1 is in, data/orders.csv has 14 North orders after duplicates are dropped (A1006 appears twice), so `Orders: 14` is the expected count.
+> Constraints: `--region` accepts only the names in `REGIONS` (North, South, East, West); anything else is an argparse error.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m csvsummary data/orders.csv --region North` prints `Orders: 14` and no South, East or West line, and `python -m csvsummary data/orders.csv` prints the same output as before the change.
+> Proof to show: both command outputs.
+> Part 3 · `--csv` export
+> Goal: `python -m csvsummary data/orders.csv --csv out.csv` writes the figures of the text summary to out.csv, one row per figure under the header `section,name,value`, and still prints the text summary.
+> Constraints: the file is UTF-8 with a byte-order mark so Excel reads non-ASCII names correctly; amounts use a dot and two decimals; it follows `--region` when that is given, as the text summary does.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: out.csv has a header plus one row per figure, its region rows sum to its Revenue row, and `python -m csvsummary data/orders.csv --csv out.csv --region North` writes only the North figures.
+> Proof to show: the first lines of out.csv and the command output.
+> Part 4 · test for the CSV export
+> Goal: a new test in tests/ runs the export on data/orders.csv into a temporary directory and checks that the header matches, that the Orders, Revenue and region rows equal build_summary's figures, and that the `--region North` file holds only North figures.
+> Constraints: the test writes to a temporary directory, not into the repo.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m unittest discover -s tests -t .` passes with the new test, and the new test fails when the CSV writer drops its header line.
+> Proof to show: the unittest output with its test count, and the failing run.
+
+Bold
+> Part 1: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also check every place a region name is compared or printed, and redesign the region handling if that is the clean fix.
+> Part 2: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also make every output path honour the flag, with a test for each.
+> Part 3: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also keep the text summary and the CSV reading the same figures, with a test that compares them.
+> Part 4: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also test `--region` and `--csv` together, so the filter reaches the file.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

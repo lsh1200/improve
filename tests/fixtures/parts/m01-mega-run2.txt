@@ -1,0 +1,60 @@
+/improve · 4 parts
+
+Why: Four asks, four parts, since each has its own check and output and could ship alone. I renumbered your ask 2 as part 1 because parts 2 and 3 depend on its region totals; part 3 follows part 2 so `--csv` honours `--region`; part 4 tests part 3. All four are plain changes, so Just do it (4). "Still" in ask 2 reads as the bug persisting, not an earlier attempt; if you already tried a fix, Aim high (5) fits better. Assumed: `--region` matches the four names exactly after part 1's cleanup, filters every figure, and an unknown name exits non-zero; `--csv` also still prints the text summary, with rows `section,name,value`; the new test goes in tests/test_csv_export.py; the trailing spaces are the only cause of the mismatch (I checked the region values by grep, not by running). Looked up: csvsummary/cli.py, report.py, load.py, stats.py, tests/test_report.py, README.md, and the region column of data/orders.csv.
+
+You want: Have `csvsummary` show one region at a time, make its region totals add up to revenue, export the summary as an Excel-ready CSV, and cover that export with a test, all today.
+
+1 · Just do it (4) · Skill: none (built-in) · Done means: region lines sum to Revenue
+2 · Just do it (4) · Skill: none (built-in) · Done means: `--region North` shows only North
+3 · Just do it (4) · Skill: none (built-in) · Done means: CSV header, BOM and figures match the text output
+4 · Just do it (4) · Skill: none (built-in) · Done means: the new test fails when the export breaks
+
+Rewrite
+> Order: part 1 goes first, because parts 2 and 3 need its region totals to be right. Part 2 comes before part 3, since the CSV has to honour --region. Part 4 comes last, because it tests part 3's export.
+> Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+> Part 1 · region totals add up to revenue
+> Skill: none, improve writes the prompt (built-in).
+> Goal: `python -m csvsummary data/orders.csv` prints region totals that add up to the Revenue line to the cent.
+> Known: rows A1034, A1036 and A1038 of data/orders.csv have the region `North ` with a trailing space (lines 37, 39 and 41). csvsummary/load.py parse_row strips order_id, date and product but not region, so those three orders match no entry in REGIONS in csvsummary/report.py; their $206.00 is in Revenue but in no region line. tests/test_report.py test_region_totals_add_up_to_revenue covers this.
+> Constraints: none beyond the checks in Done means.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m csvsummary data/orders.csv` shows four region lines whose sum equals the Revenue line to the cent; its Orders, Revenue, Median order and By product lines are unchanged from before; `python -m unittest discover -s tests -t .` passes.
+> Proof to show: the before and after output of the command, and the test run.
+> Part 2 · --region filter
+> Skill: none, improve writes the prompt (built-in).
+> Goal: `python -m csvsummary data/orders.csv --region North` prints the summary for North orders only.
+> Known: csvsummary/cli.py has only the positional path argument, and main() passes load_orders(args.path) straight to build_summary, so the filter goes between those two calls.
+> Constraints: the filter applies to every figure, not only the By region line, because a region-only view with the full Revenue would not add up.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `--region North` prints a By region section with only the North line, and an Orders count equal to the North rows of data/orders.csv after dedupe; `--region Mars` exits non-zero and lists the four regions; with no --region the output matches the output before the change.
+> Proof to show: the output of `--region North`, of `--region Mars`, and of the run without --region.
+> Part 3 · --csv export
+> Skill: none, improve writes the prompt (built-in).
+> Goal: `python -m csvsummary data/orders.csv --csv summary.csv` writes the summary as a CSV with header `section,name,value`, one row each for Orders, Revenue, Median order, every region and every product, carrying the same figures as the text output and honouring --region.
+> Known: build_summary in csvsummary/report.py returns only formatted text, so the CSV must take its figures from the same stats calls before formatting; cli.py main() is where the --csv argument is read.
+> Constraints: write the file as UTF-8 with a byte order mark (BOM), because Excel reads a file without one in the local codepage and garbles non-ASCII names; write it with the csv module, not string joins, so a field containing a comma stays in one cell.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: the file's first row is `section,name,value`; its region, product and Revenue rows match the text output to two decimals; the file starts with the bytes EF BB BF; `--csv` with `--region North` holds only North figures; without --csv the text output is unchanged.
+> Proof to show: the first lines of the CSV, its first three bytes, and a diff of the text output before and after.
+> Part 4 · test for the CSV export
+> Skill: none, improve writes the prompt (built-in).
+> Goal: a test in tests/ fails when the --csv export breaks its header, its BOM or its figures.
+> Known: cli.py main(argv) takes an argument list and returns 0, so the test can call it directly with the path, `--csv` and a temporary file; tests/test_report.py shows the unittest style.
+> Constraints: none beyond the checks in Done means.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: the test passes on the code from parts 1 to 3; it fails when the header or the BOM is removed from the export, shown by breaking it once and reverting; `python -m unittest discover -s tests -t .` passes.
+> Proof to show: the test run output, and the output of the run with the export broken.
+
+Bold
+> Part 1: also show a region the summary doesn't know as its own line instead of dropping its revenue, with a test for it. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 2: also accept the region in any letter case, so `north` works, with a test for it. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 3: also quote every text field, so a product name with a comma stays in one cell, with a test for it. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 4: also cover `--region` together with `--csv`, and a region that has no orders, with a test for each. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Words: byte order mark (a marker at the start of a file that says it is UTF-8)
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
