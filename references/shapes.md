@@ -4,7 +4,7 @@ Adapted from a post by 梭哈.AI (@SUOHA_AI) that turns the prompting ideas of l
 
 ## Choosing a shape
 
-Check the rows top to bottom; the first row whose signal the prompt carries wins. "Sounds like" gives examples; "Not this" names a near miss that belongs to a later row. A shape's number on the card is from the Shape column, never the Order column.
+Check the rows top to bottom and note every row whose signal the prompt carries. "Sounds like" gives examples; "Not this" names a near miss that belongs to a later row. A shape's number on the card is from the Shape column, never the Order column.
 
 | Order | Signal | Sounds like | Not this | Shape |
 |---|---|---|---|---|
@@ -22,9 +22,9 @@ Check the rows top to bottom; the first row whose signal the prompt carries wins
 | 12 | A field the user lacks the words for | "not sure what this is called", "don't know the terms" | | 1 |
 | — | None of the above | | | 4 |
 
-When two rows fit, the one matching the next action wins and the other is the runner-up; the order above already puts the next action first. When it is unclear whether the user wants a change in this run, looking comes before changing.
+One row fits: it wins. Two or more fit: the row matching what the prompt asks to be done next wins, so "map the retries first, then look at the claimed 3x" is row 7, not row 4. Only when the prompt doesn't say what comes next does the higher row win, and when it is unclear whether the user wants a change in this run, looking comes before changing.
 
-Runner-up: the next row down whose signal the prompt also carries and whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 6's "why" when a fix wins.
+Runner-up: the highest other row the prompt carries whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 6's "why" when a fix wins.
 
 Already strong: a prompt that already has a clear goal, a pass/fail done check and the context the work needs is shape 4 marked `already strong`; its rewrite only tightens the wording, and its card still has shape 4's Bold.
 
