@@ -43,7 +43,7 @@ DEFAULT_MODEL = "opencode/big-pickle"
 DEFAULT_TIMEOUT_S = 1200
 FOREIGN = [Path(".claude") / "skills", Path(".agents") / "skills", Path(".opencode"), Path("AGENTS.md"),
            Path("CLAUDE.md"), Path(".claude") / "CLAUDE.md"]
-def permissions():
+def permissions(allow_dirs=()):
     """Deny folders outside the project, the web, and shell commands that name the user profile. OpenCode's
     external_directory rule stops its file tools but not the shell (checked: `ls C:/Windows/Web` ran), so the
     shell gets deny patterns on the profile's path in its Windows, forward-slash and Git Bash spellings. HOME
@@ -52,7 +52,10 @@ def permissions():
     fwd = home.replace("\\", "/")
     spellings = {home, fwd, "/" + fwd[0].lower() + fwd[2:], fwd.lower(), home.lower()}
     shell = {"*": "allow", **{f"*{s}*": "deny" for s in sorted(spellings)}}
-    return {"permission": {"external_directory": "deny", "webfetch": "deny", "websearch": "deny",
+    outside = "deny"
+    if allow_dirs:  # a case that plants files beside the project (qs-cost-report's ../qs-skills) opens just those
+        outside = {"*": "deny", **{str(Path(d)).replace("\\", "/") + "/*": "allow" for d in allow_dirs}}
+    return {"permission": {"external_directory": outside, "webfetch": "deny", "websearch": "deny",
                            "bash": shell, "shell": shell}}
 
 
@@ -67,6 +70,8 @@ class Options:
     timeout_s: int = DEFAULT_TIMEOUT_S
     max_budget_usd: float = 0.0  # free models: no cost; kept so callers can treat every driver alike
     transcript: object = None    # a file path: each turn's raw JSON events are written there
+    improve_data_dir: object = None  # IMPROVE_DATA_DIR for the session (default: <project>/.improve-data)
+    allow_dirs: list = field(default_factory=list)  # folders outside the project the file tools may read
 
 
 @dataclass
@@ -121,8 +126,13 @@ def home_for(sandbox):
     return Path(sandbox).parent / "home"
 
 
-def new_sandbox(files=None, parent=None):
-    """A project with this repo's improve as a project skill, plus `files`; an empty HOME sits beside it."""
+def new_sandbox(files=None, parent=None, scaffold=None):
+    """A project with this repo's improve as a project skill, plus `files`; an empty HOME sits beside it.
+
+    `scaffold`: a case's scaffold.sh, run with bash in the still-empty project (it copies the practice project and
+    runs the case's setup, which may make its own git history and write beside the project, e.g. ../improve-data).
+    The skill goes in afterwards and is kept out of git through .git/info/exclude, so the case's history and
+    `git status` show only what the case planted."""
     base = Path(parent) if parent else sandbox_root()
     base.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="improve-oc-", dir=base))
@@ -131,9 +141,12 @@ def new_sandbox(files=None, parent=None):
     if leaks:
         shutil.rmtree(root, ignore_errors=True)
         raise RuntimeError(f"refusing a sandbox under {base}: OpenCode would also load {leaks}")
+    sandbox.mkdir()
+    home_for(sandbox).mkdir()
+    if scaffold:
+        subprocess.run([bash(), str(scaffold)], cwd=sandbox, check=True, capture_output=True)
     skill_dir = sandbox / SKILL_SUBDIR
     skill_dir.mkdir(parents=True)
-    home_for(sandbox).mkdir()
     for name in SKILL_FILES:
         src = REPO / name
         if src.is_dir():
@@ -146,11 +159,26 @@ def new_sandbox(files=None, parent=None):
         target.write_text(content, encoding="utf-8", newline="\n")
     (sandbox / ".improve-data").mkdir()
     git = ["git", "-c", "core.autocrlf=false", "-c", "user.name=improve-test", "-c", "user.email=improve-test@example.invalid"]
-    subprocess.run(["git", "init", "-q"], cwd=sandbox, check=True)
-    (sandbox / ".gitignore").write_text(".claude/\n.improve-data/\n", encoding="utf-8")
-    subprocess.run(git + ["add", "-A"], cwd=sandbox, check=True)
-    subprocess.run(git + ["commit", "-qm", "start"], cwd=sandbox, check=True)
+    made_history = (sandbox / ".git").exists()  # the scaffold made the history; keep the driver's files out of it
+    if not made_history:
+        subprocess.run(["git", "init", "-q"], cwd=sandbox, check=True)
+    with open(sandbox / ".git" / "info" / "exclude", "a", encoding="utf-8") as f:
+        f.write("\n.claude/\n.improve-data/\n")
+    if not made_history:
+        subprocess.run(git + ["add", "-A"], cwd=sandbox, check=True)
+        subprocess.run(git + ["commit", "-qm", "start"], cwd=sandbox, check=True)
     return sandbox
+
+
+def bash():
+    """Git Bash for the case scaffolds (not WSL's bash.exe in System32)."""
+    git = shutil.which("git")
+    if git:
+        for rel in ("../bin/bash.exe", "../../bin/bash.exe", "../usr/bin/bash.exe"):
+            cand = (Path(git).parent / rel).resolve()
+            if cand.exists():
+                return str(cand)
+    return shutil.which("bash") or "bash"
 
 
 RATE_WORDS = ("rate limit", "rate_limit", "ratelimit", "429", "too many requests", "quota", "free usage",
@@ -239,14 +267,14 @@ def command(message, options, session=None):
     return cmd + (["--session", session] if session else []) + [message]
 
 
-def environment(sandbox):
+def environment(sandbox, improve_data_dir=None, allow_dirs=()):
     home = home_for(sandbox)
     env = {k: v for k, v in os.environ.items() if not k.startswith("OPENCODE_")}
     env.update(OPENCODE_TEST_HOME=str(home), HOME=str(home), USERPROFILE=str(home),
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local" / "share"),
                XDG_STATE_HOME=str(home / ".local" / "state"), XDG_CACHE_HOME=str(home / ".cache"),
                OPENCODE_DISABLE_FILEWATCHER="1", OPENCODE_DISABLE_AUTOUPDATE="1",
-               OPENCODE_CONFIG_CONTENT=json.dumps(permissions()), IMPROVE_DATA_DIR=str(Path(sandbox) / ".improve-data"))
+               OPENCODE_CONFIG_CONTENT=json.dumps(permissions(allow_dirs)), IMPROVE_DATA_DIR=str(improve_data_dir or Path(sandbox) / ".improve-data"))
     return env
 
 
@@ -259,7 +287,7 @@ def _run(message, sandbox, options, session=None):
         raise RuntimeError(f"refusing to run: OpenCode would also load {leaks}")
     began = time.monotonic()
     proc = subprocess.run([opencode_exe()] + command(message, options, session), cwd=sandbox,
-                          env=environment(sandbox), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          env=environment(sandbox, options.improve_data_dir, options.allow_dirs), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=options.timeout_s)
     wall = time.monotonic() - began
     if options.transcript:

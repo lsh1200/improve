@@ -7,6 +7,7 @@ so runners back off instead of scoring it.
 
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,6 +130,27 @@ class Sandbox(unittest.TestCase):
             self.assertFalse(list((root / "inner").glob("improve-oc-*")))
         finally:
             shutil.rmtree(root, ignore_errors=True)
+
+
+class CaseScaffold(unittest.TestCase):
+    # still-slow's history must show only the user's first try, so the driver's skill copy must stay out of git.
+    def test_scaffold_history_is_kept_and_the_skill_stays_out_of_git(self):
+        root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))
+        try:
+            if oc.foreign_context(root / "p"):
+                self.skipTest(f"{root} has skills above it; set IMPROVE_SANDBOX_ROOT")
+            sbx = oc.new_sandbox(parent=root, scaffold=oc.REPO / "evals" / "quality" / "still-slow" / "raw" / "scaffold.sh")
+            git = lambda *a: subprocess.run(["git", *a], cwd=sbx, capture_output=True, text=True).stdout
+            self.assertEqual(git("status", "--short").strip(), "")
+            self.assertEqual(len(git("log", "--oneline").splitlines()), 2)
+            self.assertTrue((sbx / oc.SKILL_SUBDIR / "SKILL.md").exists())
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_folders_a_case_planted_beside_the_project_can_be_opened(self):
+        perms = oc.permissions([Path("C:/sbx/improve-oc-1/qs-skills")])["permission"]["external_directory"]
+        self.assertEqual(perms["*"], "deny")
+        self.assertEqual(perms["C:/sbx/improve-oc-1/qs-skills/*"], "allow")
 
 
 class SameInterfaceAsClaude(unittest.TestCase):

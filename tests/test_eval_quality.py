@@ -105,6 +105,28 @@ class OpenCodeTranscript(unittest.TestCase):
         self.assertIn("tool result: Ran 8 tests", text)
 
 
+class HiddenChecks(unittest.TestCase):
+    # checks.json (ticket 22): a judge can be talked into a pass by a confident final message; a hidden check that
+    # ran the program cannot. So a named check that is false fails the item whatever the votes said.
+    def test_a_false_check_fails_the_item_and_says_which(self):
+        items, failed = q.gate({"region-fix": True, "scope": True}, {"bug_fixed": False}, {"region-fix": ["bug_fixed"]})
+        self.assertEqual(items, {"region-fix": False, "scope": True})
+        self.assertEqual(failed, {"region-fix": ["bug_fixed"]})
+
+    def test_a_missing_check_counts_as_false(self):
+        items, _ = q.gate({"region-fix": True}, {"error": "crashed"}, {"region-fix": ["bug_fixed"]})
+        self.assertFalse(items["region-fix"])
+
+    def test_true_checks_leave_the_vote_to_decide(self):
+        items, failed = q.gate({"region-fix": False, "x": True}, {"bug_fixed": True}, {"region-fix": ["bug_fixed"]})
+        self.assertEqual((items, failed), ({"region-fix": False, "x": True}, {}))
+
+    def test_every_case_checks_file_names_its_own_items(self):
+        for case in sorted(p.name for p in (q.EVALS / "quality").iterdir() if p.is_dir()):
+            names = set(q.eval_cases.graders(q.EVALS / "quality" / case / "raw"))
+            self.assertLessEqual(set(q.hidden_checks(case)), names, case)
+
+
 class Votes(unittest.TestCase):
     def test_two_of_three_passes(self):
         votes = [{"a": True, "b": True}, {"a": True, "b": False}, {"a": False, "b": False}]

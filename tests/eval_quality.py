@@ -23,6 +23,7 @@ run-to-run spread, the cost and the wall time, and writes the same as report.md 
 
 import argparse
 import functools
+import importlib.util
 import json
 import os
 import shutil
@@ -87,8 +88,9 @@ def compare(raw_scores, improve_scores):
 
 EXPLAIN = """\
 How to read these numbers
-- Score of a run: the share of the case's {k} checklist items the judge ({judge}) passed. Each item is one
-  `llm` grader; it passes on at least 2 of 3 judge votes. So a run's score moves in steps of 1/{k}, and one
+- Score of a run: the share of the case's {k} checklist items passed. Each item is one `llm` grader; it
+  passes on at least 2 of 3 judge ({judge}) votes, unless the case's checks.json names a hidden check for it
+  (evals/practice_checks.py) that came out false: then it fails, shown as "fail (check: ...)". So a run's score moves in steps of 1/{k}, and one
   item flipping between runs moves it by {step:.2f}.
 - Mean and range of an arm: over its {n} runs, each in a fresh session and a fresh copy of the practice project.
   The range (highest minus lowest run) is the run-to-run spread of that arm. With {n} runs it is a crude
@@ -226,13 +228,45 @@ def copy_project(src_root, project):
             shutil.copy2(src, project / part)
 
 
-def check_project(project):
-    proc = subprocess.run([sys.executable, str(EVALS / "practice_checks.py"), str(project)],
-                          capture_output=True, text=True, timeout=600)
-    return json.loads(proc.stdout) if proc.returncode == 0 else {"error": proc.stderr[-300:]}
+def keep_project(src, project):
+    """The whole final project (a run may add files anywhere, e.g. a report), minus git, the skill and caches."""
+    shutil.copytree(src, project, ignore=shutil.ignore_patterns("__pycache__", ".git", ".claude", ".improve-data"))
 
 
-def collect_run(run, keep_dir):
+def _practice_checks():
+    spec = importlib.util.spec_from_file_location("practice_checks", EVALS / "practice_checks.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_project(project, case=None):
+    """practice_checks' common checks plus the case's own (ticket 22), on a copy of the project."""
+    try:
+        pc = _practice_checks()
+        result = pc.check(str(project))
+        if case:
+            result.update(pc.case_checks(case, str(project)))
+        return result
+    except Exception as e:  # a check that crashes on a broken project is reported, not fatal
+        return {"error": repr(e)[:300]}
+
+
+def hidden_checks(case):
+    """checks.json: {item: [practice_checks results that must all be true]}; {} when the case has none."""
+    path = EVALS / "quality" / case / "checks.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def gate(items, checks, required):
+    """An item fails when any check it names is not true; otherwise the judge's vote stands. Returns
+    (items, {item: [failed checks]})."""
+    failed = {name: [c for c in required.get(name, []) if checks.get(c) is not True] for name in items}
+    failed = {k: v for k, v in failed.items() if v}
+    return {k: v and k not in failed for k, v in items.items()}, failed
+
+
+def collect_run(run, keep_dir, case=None):
     """Copy what a run produced out of plugin eval's kept temp folder, check it, then delete the temp folder."""
     trace = Path(run["tracePath"])
     temp_root, workspace = trace.parents[1], trace.parents[1] / "home" / "cwd"
@@ -243,7 +277,7 @@ def collect_run(run, keep_dir):
     checks = {}
     if workspace.is_dir():
         copy_project(workspace, keep_dir / "project")
-        checks = check_project(keep_dir / "project")
+        checks = check_project(keep_dir / "project", case)
     shutil.rmtree(temp_root, ignore_errors=True)
     return checks
 
@@ -257,10 +291,12 @@ def run_rows(result, case, out_dir):
             continue
         for i, run in enumerate(c["arms"]["with"], 1):
             keep = out_dir / "runs" / f"{arm_name}-{i}"
-            checks = collect_run(run, keep) if run.get("tracePath") else {}
+            checks = collect_run(run, keep, case) if run.get("tracePath") else {}
+            items, gated = gate({g["name"]: g["passed"] for g in run.get("graders", [])}, checks, hidden_checks(case))
+            graded = [v for v in items.values()]
             rows[arm_name].append({"commands": shell_commands(stream_events(keep / "trace.jsonl")),
-                "run": i, "score": run["score"], "error": run.get("error"),
-                "items": {g["name"]: g["passed"] for g in run.get("graders", [])},
+                "run": i, "score": sum(graded) / len(graded) if graded else run["score"], "error": run.get("error"),
+                "items": items, "gated": gated,
                 "cost": run.get("costUsd", 0) + run.get("judgeCostUsd", 0),
                 "seconds": run.get("durationSeconds", 0), "checks": checks})
     return rows
@@ -365,9 +401,19 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
         return None
     keep = out_dir / "runs" / f"{arm_name}-{i}"
     keep.mkdir(parents=True, exist_ok=True)
-    sandbox = driver.new_sandbox(eval_cases.practice_files())
+    scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
+    if driver.__name__ == "opencode_session":
+        sandbox = driver.new_sandbox(scaffold=scaffold)
+        beside = [p for p in sandbox.parent.iterdir() if p.name not in ("project", "home")]
+        extra = {"allow_dirs": beside}
+        if (sandbox.parent / "improve-data").is_dir():  # qs-cost-report seeds ../improve-data
+            extra["improve_data_dir"] = sandbox.parent / "improve-data"
+    else:
+        if (EVALS / "quality" / case / "setup.sh").exists():
+            raise RuntimeError(f"{case} needs its setup.sh, which only the opencode backend runs")
+        sandbox, extra = driver.new_sandbox(eval_cases.practice_files()), {}
     opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
-                          transcript=keep / "trace.jsonl")
+                          transcript=keep / "trace.jsonl", **extra)
     row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model}
     try:
         step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=gate)
@@ -380,9 +426,9 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
     (keep / "final.txt").write_text(final, encoding="utf-8")
     events = stream_events(keep / "trace.jsonl")
     row["commands"] = shell_commands(events)
-    copy_project(sandbox, keep / "project")
+    keep_project(sandbox, keep / "project")
     driver.remove_sandbox(sandbox)
-    row["checks"] = check_project(keep / "project")
+    row["checks"] = check_project(keep / "project", case)
     names = list(items)
     prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
     votes = []
@@ -393,7 +439,7 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
             break
         votes.append(verdicts)
         row["cost"] += cost
-    row["items"] = majority(votes, names)
+    row["items"], row["gated"] = gate(majority(votes, names), row["checks"], hidden_checks(case))
     row["score"] = sum(row["items"].values()) / len(names) if names else 0.0
     return row
 
@@ -440,7 +486,9 @@ def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, i
     for a in ARMS:
         for r in rows[a]:
             ch = r["checks"]
-            marks = " | ".join("pass" if r["items"].get(n) else "fail" for n in items)
+            gated = r.get("gated", {})
+            marks = " | ".join("pass" if r["items"].get(n) else
+                               ("fail (check: " + ", ".join(gated[n]) + ")" if n in gated else "fail") for n in items)
             tests = ch.get("tests_summary", "-") if ch else "-"
             did = ran(r["commands"])
             out.append(f"| {a} | {r['run']} | {r['score']:.2f} | {marks} | {len(r['commands'])} | "
