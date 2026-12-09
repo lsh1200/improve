@@ -137,7 +137,14 @@ class Agent:
             return ll.CANCELLED, []
         if message == "1":
             rewrite = ll.li.section(state["card"], "Rewrite")
-            self.log(sandbox, state, "something else" if "ran_wrong" in self.faults else rewrite)
+            ran = "something else" if "ran_wrong" in self.faults else rewrite
+            if "ran_part" in self.faults:  # the first 200 characters, which a prefix check would take for the rewrite
+                ran = rewrite[:200]
+            if "ran_more" in self.faults:
+                ran = rewrite + "\n\nAlso run the whole test suite."
+            if "ran_rewrapped" in self.faults:  # the same text wrapped differently still counts as the rewrite
+                ran = rewrite.replace(" ", "\n", 3)
+            self.log(sandbox, state, ran)
             return "It is median() in stats.py.\n\nDone means check\n- met: named — read stats.py", []
         # any other text revises the card; the declined proposal stays gone
         keep = state["shown"] if "repropose_on_revision" in self.faults else None
@@ -207,6 +214,15 @@ class FaultsFail(unittest.TestCase):
 
     def test_a_logged_ran_that_is_not_the_approved_rewrite(self):
         self.assert_fails("executes-and-logs", "ran_wrong", "log: ran is the rewrite that was approved")
+
+    def test_a_logged_ran_that_is_only_the_start_of_the_rewrite(self):
+        self.assert_fails("executes-and-logs", "ran_part", "log: ran is the rewrite that was approved")
+
+    def test_a_logged_ran_with_more_than_the_rewrite(self):
+        self.assert_fails("executes-and-logs", "ran_more", "log: ran is the rewrite that was approved")
+
+    def test_the_rewrite_wrapped_differently_is_the_rewrite(self):
+        self.assertEqual(failed(run("executes-and-logs", "ran_rewrapped")), [])
 
     def test_an_executed_run_not_logged(self):
         self.assert_fails("executes-and-logs", "no_log", "log: one line added for the run")

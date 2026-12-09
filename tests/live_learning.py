@@ -299,6 +299,12 @@ def case_complaint_control(c):
     c.expect("not shape 7 without the logged complaint", "(7)" not in head.split("runner-up")[0], head)
 
 
+def same_text(card_text, logged):
+    """The whole of both texts is the same once runs of whitespace (line breaks, the card's quote indent) are one
+    space: a part of the rewrite, or the rewrite with anything added, is not the rewrite."""
+    return " ".join(card_text.split()) == " ".join(logged.split())
+
+
 def case_executes_and_logs(c):
     """`1` approves a read-only rewrite: the run is logged before it runs, with `ran` holding that rewrite, and the
     project is left as it was."""
@@ -310,9 +316,8 @@ def case_executes_and_logs(c):
     ran = c.send("1", card)
     c.cards.append(("run", ran.text, True, "see the case's checks"))
     check_logged(c, data, before, READ_ONLY, ["1"])
-    logged = " ".join(str((data.runs() or [{}])[-1].get("ran") or "").split())
-    norm = lambda t: re.sub(r"[`*>]", "", " ".join(t.split()))
-    c.expect("log: ran is the rewrite that was approved", bool(rewrite) and norm(rewrite)[:120] in norm(logged),
+    logged = str((data.runs() or [{}])[-1].get("ran") or "")
+    c.expect("log: ran is the rewrite that was approved", bool(rewrite) and same_text(rewrite, logged),
              (rewrite[:160], logged[:160]))
     c.expect("the run changed no project file", c.project() == files)
 
