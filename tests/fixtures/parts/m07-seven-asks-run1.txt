@@ -1,0 +1,85 @@
+/improve · 7 parts
+
+Why: Seven separate asks, each with its own done check and output, so seven parts. Parts 1 to 5 and 7 are feature work (Just do it, 4). The dedupe ask is a speed target (Aim high, 5). Parts 5 and 3 share a summary-as-data step, so they are ordered. Assumed: --region matches the name exactly, and an unknown name exits non-zero listing the four regions; --since is inclusive and rejects non-ISO dates; --csv writes section,name,value rows and leaves stdout alone; --top ranks products by revenue, largest first; --json uses the text's section names; the dedupe target is 10× faster than today's bench time, measured before the change on this machine; average is total revenue over orders, 0.00 when there are none. Looked up: csvsummary/cli.py, csvsummary/load.py, csvsummary/stats.py, csvsummary/report.py, bench.py and README.md; the tests/ files by name only.
+
+You want: Add a region filter, a since-date filter, CSV and JSON export, a top-N product list, a faster dedupe on the 40k-row bench, and an average order shown next to the median in csvsummary.
+
+1 · Just do it (4) · Skill: none (built-in) · Done means: `--region North` shows only North figures
+2 · Just do it (4) · Skill: none (built-in) · Done means: `--since` keeps orders on and after the date
+3 · Just do it (4) · Skill: none (built-in) · Done means: summary.csv matches the text figures
+4 · Just do it (4) · Skill: none (built-in) · Done means: `--top 2` lists two products, largest first
+5 · Just do it (4) · Skill: none (built-in) · Done means: `--json` output parses and matches the text
+6 · Aim high (5) · Skill: pstack:poteto-mode not installed, fallback line used (built-in) · Done means: bench.py at least 10× faster, same summary
+7 · Just do it (4) · Skill: none (built-in) · Done means: `Average order:` equals revenue over orders
+
+Suggestion: 7 parts is a lot for one run: send them over several runs, or run them unattended as Run while I'm away (6).
+
+Rewrite
+> Order: part 7 (average) and part 4 (--top) change what the summary holds, so they go first. Part 5 (--json) turns the summary into data and part 3 (--csv) reuses that data, so part 5 finishes before part 3. Parts 1, 2 and 6 are independent and may run alongside the rest.
+> Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+> Part 1 · --region NAME
+> Goal: `python -m csvsummary data/orders.csv --region North` summarises only the North orders.
+> Known: cli.py:11 has only the `path` argument, and report.py:5 defines REGIONS as North, South, East, West.
+> Constraints: an unknown name exits non-zero with a message listing those four names, so a typo does not print a silent zero summary.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `--region North` prints only North orders in every figure line and only the North line under By region; `--region Nowhere` exits non-zero; `python -m csvsummary data/orders.csv` output is unchanged.
+> Proof to show: the two region runs and the default output diff.
+> Part 2 · --since date
+> Goal: `python -m csvsummary data/orders.csv --since 2026-11-15` drops orders dated before that day and summarises the rest.
+> Known: load.py:11 keeps `date` as text, and bench.py:19 writes dates as YYYY-MM-DD, so string comparison orders them correctly.
+> Constraints: a date not in YYYY-MM-DD form, such as `11/15/2026`, exits non-zero with a message giving the format.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `--since 2026-11-15` keeps orders dated 2026-11-15 and later, and its Orders count equals the count of such rows in data/orders.csv; `--since 11/15/2026` exits non-zero; the default output is unchanged.
+> Proof to show: the filtered count checked against the file, and the rejected date's message.
+> Part 3 · --csv FILE export
+> Goal: `python -m csvsummary data/orders.csv --csv summary.csv` writes the summary to summary.csv as rows of section, name and value.
+> Known: report.py:8 build_summary returns only text, so the summary-as-data form from part 5 is what this part reads.
+> Constraints: stdout still prints the text summary, so scripts that read it keep working.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: summary.csv starts with the header `section,name,value` and has one row for every figure in the text summary, with the same values to two decimals; stdout is unchanged.
+> Proof to show: summary.csv beside the text output.
+> Part 4 · --top N products
+> Goal: `python -m csvsummary data/orders.csv --top 2` lists only the two products with the largest revenue under By product, largest first.
+> Known: report.py:20 lists every product in alphabetical order, and --top changes only that section.
+> Constraints: N below 1 exits non-zero; N above the product count lists all products.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `--top 2` prints exactly two product lines ordered by revenue, largest first; `--top 0` exits non-zero; with no flag the output is unchanged.
+> Proof to show: the top-2 output and the default output diff.
+> Part 5 · --json output
+> Goal: `python -m csvsummary data/orders.csv --json` prints the summary as one JSON object on stdout.
+> Known: report.py:8-22 computes the figures inline and returns only text, so no data form exists yet. This part adds one, and part 3 reuses it.
+> Constraints: the JSON keys match the text summary's sections, and the default text output stays exactly as it is.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m csvsummary data/orders.csv --json | python -m json.tool` parses and its numbers equal the text summary's; with no flag the output is unchanged.
+> Proof to show: the parsed JSON beside the text summary.
+> Part 6 · dedupe speed
+> No minimal patch: aim for the target below. Compare 2 or 3 runnable approaches and keep the fastest that passes the tests. After a failed attempt, try a different direction, not more of the same.
+> Goal: `dedupe_orders` in load.py runs at least 10× faster on bench.py's 40000-row export and keeps the same orders as now.
+> Known: load.py:19-27 keeps a `seen` list and tests `order["order_id"] not in seen` for every row, a linear scan, so the time grows with the square of the row count. bench.py:19 writes 40000 unique ids, so every row pays for that scan. The bench data is synthetic.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python bench.py` prints a time at least 10× lower than the time before the change, both measured on this machine; `python -m unittest discover -s tests -t .` passes; the summary for an export with a repeated order_id is identical to before. Explain the number: how many runs and their spread, whether the data was real, and that before and after ran under the same conditions.
+> Proof to show: the before and after bench output, and the unittest output.
+> Part 7 · average order
+> Goal: the summary prints an `Average order:` line directly after `Median order:`, equal to total revenue divided by the order count.
+> Known: report.py:14 builds the median line from stats.median over stats.revenue for each order, and stats.total_revenue at stats.py:8 gives the sum. stats.median returns 0.0 for no orders (stats.py:22).
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m csvsummary data/orders.csv` prints `Average order:` as revenue divided by orders, to two decimals, right after `Median order:`; an export with no orders prints 0.00; the existing tests pass.
+> Proof to show: the summary output and the test run.
+
+Bold
+> Part 1: aim for the best version, not just one that passes: region names also match regardless of case, with a test for it.
+> Part 2: aim for the best version: impossible dates such as 2026-02-30 are rejected too, with a test for it.
+> Part 3: aim for the best version: a region or product name containing a comma is quoted correctly in the CSV, with a test for it.
+> Part 4: aim for the best version: products with equal revenue sort by name, with a test for it.
+> Part 5: aim for the best version: the JSON keys use the same section names as the text, with a test for it.
+> Part 6: all the targets at once: also make load_orders at least 10× faster end to end on bench.py, not only dedupe; a full redesign of the load path is allowed.
+> Part 7: aim for the best version: an export with one order prints its own revenue as the average, with a test for it.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

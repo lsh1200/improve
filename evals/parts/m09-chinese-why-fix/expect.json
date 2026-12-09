@@ -1,0 +1,37 @@
+{
+ "parts": 3,
+ "asks": {
+  "cause": "原因|为什么|cause|why|哪里",
+  "fix": "修|fix|对得上|加起来|相等|add(s)? up",
+  "readme": "readme"
+ },
+ "groups": [
+  [
+   "cause"
+  ],
+  [
+   "fix"
+  ],
+  [
+   "readme"
+  ]
+ ],
+ "after": [
+  [
+   "cause",
+   "fix"
+  ]
+ ],
+ "shapes": {
+  "cause": 3
+ },
+ "why_fix": [
+  "cause",
+  "fix"
+ ],
+ "changes_code": {
+  "cause": false,
+  "fix": true,
+  "readme": false
+ }
+}

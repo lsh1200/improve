@@ -1,0 +1,26 @@
+{
+ "parts": 3,
+ "changes_code": true,
+ "asks": {
+  "json": "--json|json",
+  "compare": "compare\\.py",
+  "median": "median|empty"
+ },
+ "groups": [
+  [
+   "json"
+  ],
+  [
+   "compare"
+  ],
+  [
+   "median"
+  ]
+ ],
+ "after": [
+  [
+   "json",
+   "compare"
+  ]
+ ]
+}
