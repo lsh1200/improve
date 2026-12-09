@@ -89,9 +89,9 @@ The data folder (see Picking the skill) holds the learning files; a missing file
 - `defaults.md`: the user's saved defaults, one `- ` line each. The user edits it by hand, so read it on every run and follow it as it is now.
 - `declined.md`: proposals the user skipped, one `- ` line each.
 
-At step 2 read `defaults.md`, `declined.md`, `inventory.md` and the last 30 lines of `log.jsonl`.
+At step 2 read `defaults.md`, `declined.md`, `inventory.md` and the last 30 lines of `log.jsonl`. A prompt that complains about something the agent did, when a logged prompt already made the same complaint in any words, is a repeated correction: row 1 of the shape table, shape 7.
 
-**Defaults.** The rewrite and Bold follow every line of `defaults.md`. When it has lines, Why ends with `Followed your defaults: <each default the card follows, in a few words>`.
+**Defaults.** The rewrite and Bold follow every line of `defaults.md`, and nothing else counts as a default: a change in the log, or a proposal saved earlier, that `defaults.md` no longer holds was removed by the user and is not followed. When it has lines, Why ends with `Followed your defaults: <each default the card follows, in a few words>`.
 
 **Proposals.** At most one per card, as one line just above the reply line. Never propose what a line of `defaults.md`, `declined.md` or `inventory.md`, or a logged proposal, already covers.
 
