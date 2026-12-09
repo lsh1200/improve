@@ -105,6 +105,31 @@ class OpenCodeTranscript(unittest.TestCase):
         self.assertIn("tool result: Ran 8 tests", text)
 
 
+class NoJudgeWithoutARun(unittest.TestCase):
+    # A session that never ran (rate limit outlasting the backoff, crash) has nothing to grade; judging it would spend
+    # Opus calls on an empty message and an untouched project.
+    def test_failed_session_scores_zero_without_judge_calls(self):
+        driver = q.drivers.load("opencode")
+        judged, real_start, real_vote = [], driver.start, q.judge_vote
+
+        def limited(*a, **k):
+            raise driver.RateLimited("Free usage limit reached")
+        driver.start = limited
+        q.judge_vote = lambda *a, **k: judged.append(1) or ({}, 0.0)
+        real_tries, q.RATE_LIMIT_TRIES = q.RATE_LIMIT_TRIES, 1
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+                row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate())
+        except RuntimeError as e:  # no safe sandbox root on this machine
+            self.skipTest(str(e))
+        finally:
+            driver.start, q.judge_vote, q.RATE_LIMIT_TRIES = real_start, real_vote, real_tries
+        self.assertEqual(judged, [])
+        self.assertEqual(row["score"], 0.0)
+        self.assertIn("RateLimited", row["error"])
+
+
 class HiddenChecks(unittest.TestCase):
     # checks.json (ticket 22): a judge can be talked into a pass by a confident final message; a hidden check that
     # ran the program cannot. So a named check that is false fails the item whatever the votes said.

@@ -49,6 +49,7 @@ EFFORT = "high"
 BACKENDS = ("opencode", "claude", "plugin-eval")  # the first two run each arm through a session driver
 SESSION_BUDGET_USD = 5.0   # most a driver session may spend (a plugin-eval run cost about 1.4 USD)
 JUDGE_BUDGET_USD = 0.5     # most one judge vote may spend
+RATE_LIMIT_TRIES = 7       # backoff 30 s doubling: about 63 minutes of waiting before a run is given up
 VOTES = 3
 
 
@@ -391,7 +392,7 @@ def judge_vote(prompt, names, ledger):
     return verdicts, cost
 
 
-def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
+def driver_run(driver, case, arm_name, i, items, out_dir, ledger, pause):
     """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
     the cap was reached before it started."""
     meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
@@ -415,14 +416,16 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
     opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
                           transcript=keep / "trace.jsonl", **extra)
     row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model}
+    ran = True
     try:
-        step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=gate)
+        step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=pause,
+                                    tries=RATE_LIMIT_TRIES)
         ledger.settle(budget, step.cost_usd)
         row.update(cost=step.cost_usd, seconds=step.wall_s, error="session error" if step.is_error else None)
         final = step.text
-    except Exception as e:  # a crashed session scores 0 and the other runs go on
+    except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
         ledger.settle(budget, 0.0)
-        row["error"], final = repr(e)[:300], ""
+        row["error"], final, ran = repr(e)[:300], "", False
     (keep / "final.txt").write_text(final, encoding="utf-8")
     events = stream_events(keep / "trace.jsonl")
     row["commands"] = shell_commands(events)
@@ -432,7 +435,7 @@ def driver_run(driver, case, arm_name, i, items, out_dir, ledger, gate):
     names = list(items)
     prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
     votes = []
-    for _ in range(VOTES):
+    for _ in range(VOTES if ran else 0):  # nothing to judge when the session never ran: no paid judge call
         verdicts, cost = judge_vote(prompt, names, ledger)
         if verdicts is None:
             row["error"] = row["error"] or "cost cap reached while judging"
@@ -450,10 +453,10 @@ def run_driver(case, runs, cap, concurrency, out_dir, agent="opencode", model=No
     if model:
         driver.Options = functools.partial(driver.Options, model=model)
     items = eval_cases.graders(EVALS / "quality" / case / "raw")
-    ledger, gate = Ledger(cap), drivers.Gate()
+    ledger, pause = Ledger(cap), drivers.Gate()
     jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out_dir, ledger, gate), jobs))
+        done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out_dir, ledger, pause), jobs))
     rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
     partial = any(r is None for r in done) or ledger.refused > 0
     return rows, ledger.spent, partial
