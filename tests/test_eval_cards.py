@@ -88,6 +88,12 @@ class Expectations(unittest.TestCase):
         args = ec.checker_args({"shape": 4, "runner_up": None, "parts": 2})
         self.assertEqual((args.shape, args.runner_up, args.parts), (4, None, 2))
 
+    def test_the_raw_prompt_reaches_the_checker(self):
+        # The language and long-paste rules judge the card against the prompt Henry typed,
+        # without `/improve` and its flags; without it they silently check nothing.
+        args = ec.checker_args({"shape": 4}, "/improve !go 帮我修好\nsecond line")
+        self.assertEqual(args.prompt, "帮我修好\nsecond line")
+
 
 if __name__ == "__main__":
     unittest.main()

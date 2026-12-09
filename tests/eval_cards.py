@@ -41,9 +41,13 @@ def card_shape(text):
     return int(m.group(1)) if m else None
 
 
-def checker_args(expect):
-    """expect.json as the namespace check_card's rules read (args.shape, args.runner_up, args.parts, ...)."""
-    return Namespace(**expect)
+def checker_args(expect, message=None):
+    """expect.json as the namespace check_card's rules read (args.shape, args.runner_up, args.parts, ...),
+    plus args.prompt: the message without `/improve` and its leading flags, for the language and paste rules."""
+    args = Namespace(**expect)
+    if message is not None:
+        args.prompt = re.sub(r"^/improve\s*(?:!\w+\s*)*", "", message)
+    return args
 
 
 def parse_verdict(text):
@@ -126,7 +130,7 @@ def run_one(driver, case, run, practice):
         return CardResult(case.name, run, case.expect["shape"], None, ["session"], {}, 0.0, 0, 0.0, "", repr(e))
     driver.remove_sandbox(sandbox)
     card = step.text
-    failed = [name for name, detail in check_card.check(card, checker_args(case.expect)) if detail is not None]
+    failed = [name for name, detail in check_card.check(card, checker_args(case.expect, case.message)) if detail is not None]
     verdicts, judge_cost = judge(case.judge_items, card) if case.judge_items else ({}, 0.0)
     return CardResult(case.name, run, case.expect["shape"], card_shape(card), failed, verdicts, step.wall_s,
                       step.tokens, step.cost_usd, card, judge_cost_usd=judge_cost)
