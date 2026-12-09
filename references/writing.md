@@ -9,7 +9,7 @@ Write the card's words and the rewrite in the prompt's main language. Keep code 
 The rewrite is plain sentences under five labels, each label starting a line, in this order:
 
 - `Goal:` what should be true afterwards, in one sentence, in words; the commands and thresholds that test it belong to Done means.
-- `Known:` what the executor can't see by opening the files: the symptom, the repro, the failing value, links. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out what a file shows when opened (its functions, its tests, its entries), what you looked up or ran (the card's Looked up says that), and what the user didn't give; write a missing fact as where to find it ("the pre-change load_orders is in git history").
+- `Known:` what the executor can't see by opening the files: the symptom, the repro, the failing value, links. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out what a file shows when opened (its functions, its tests, its entries), what you looked up or ran (the card's Looked up says that), and what the user didn't give or paste. A missing fact the executor must find is written only as where it is ("the pre-change load_orders is in git history"), and only when no other sentence already leads there.
 - `Constraints:` the limits the executor could plausibly break and that no Done means check covers, each with its scope and a concrete reason, such as finance pasting the summary into a sheet. A limit that can be checked ("output unchanged", "no files changed") goes in Done means only, as the check. Behaviour the change doesn't touch needs no line.
 - `Done means:` checks that pass or fail on something observable. Read-only work has them too. "It compiles", "should work" and a time limit never count. A check says what must be true, never what to show.
 - `Proof to show:` the outputs to paste into the report (command output, before/after, the diff), named in a few words. It is the only place that says "show".
@@ -79,7 +79,7 @@ When the prompt is already strong, keep its own sentences and add only the parts
 
 ## Words
 
-Shape 1 always uses the field's terms. Any other shape uses them only when the prompt says in everyday words something that has a name. At most 6. Write each term into the rewrite word for word, then copy the terms the rewrite uses onto a `Words:` line after it: `Words: term (plain meaning) · term (plain meaning)`.
+A term is the field's name for a concept (cache, invalidation), never a label the program prints or a name from the code. Shape 1 always uses the field's terms. Any other shape uses them only when the prompt says in everyday words something that has a name. At most 6. Write each term into the rewrite word for word, then copy the terms the rewrite uses onto a `Words:` line after it: `Words: term (plain meaning) · term (plain meaning)`.
 
 > Before (prompt): "make it remember the last answer". After (rewrite): "add a cache whose cache key is the file's hash …", and on the card: `Words: cache (a saved answer reused next time) · cache key (what decides it's the same input)`.
 
