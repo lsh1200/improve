@@ -68,7 +68,7 @@ improve keeps three plain files in its data folder (`~/.claude/improve-data/`, o
 
 | File | What it holds |
 |---|---|
-| `log.jsonl` | One JSON line per run: the date, the raw prompt, the shape(s) and skill(s), your replies and the text that ran. Only the last 200 runs are kept. `scripts/log_run.py` is its one writer: the agent writes the run to `run.json` and runs the script, which appends the line, trims the log and replaces the file in one atomic rename, so it is always valid. |
+| `log.jsonl` | One JSON line per run: the date, the raw prompt, the shape(s) and skill(s), your replies and the text that ran. Only the last 200 runs are kept. `scripts/log_run.py` is its one writer: the agent writes the run to a staging file with a fresh name (`run-<8 letters or digits>.json`) and runs the script, which takes a lock, appends the line, trims the log and replaces the file in one synced atomic rename, so it is always valid, sessions logging at once lose nothing, and a retry never logs a run twice. It refuses a symlinked data folder or file. |
 | `defaults.md` | Your saved defaults, one `- ` line each. Every card follows them; edit or delete lines by hand whenever you like. |
 | `declined.md` | Proposals you skipped. They are never offered again; delete a line to allow it again. |
 
@@ -134,7 +134,7 @@ Live check of the replies (each step prints time and tokens):
 ```bash
 python tests/live_replies.py --runs 3
 python tests/live_inventory.py            # 7 sessions on OpenCode (9 turns) and 1 Codex session
-python tests/live_learning.py --runs 3    # 8 sessions (13 turns) per run on OpenCode
+python tests/live_learning.py --runs 3    # 9 sessions (16 turns) per run
 ```
 
 Live sessions run on OpenCode with a free model by default (`tests/opencode_session.py`, model `opencode/seaglass-alpha-free`); `--agent claude` and `--agent codex` pick the other drivers, which have the same interface. Each session runs in a temp folder outside your home holding this repo's copy of the skill as a project skill, so an installed copy is never the one tested, and `IMPROVE_DATA_DIR` points at a temp folder. OpenCode loads skills and instruction files from every folder above the project, so the driver refuses a sandbox inside your home (`IMPROVE_SANDBOX_ROOT` moves the root) and points HOME at an empty folder; on macOS it also runs opencode under Seatbelt (`sandbox-exec`) with your home closed to reading and writing. Claude Code runs with `--setting-sources project,local`; Codex runs `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`.

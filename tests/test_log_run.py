@@ -1,11 +1,17 @@
 """Offline tests for scripts/log_run.py, the one writer of improve's run log.
 
-The 1,000-run case goes through the command line exactly as SKILL.md has the agent call it: write run.json in the
-data folder, run the script on it.
+The 1,000-run case goes through the command line exactly as SKILL.md has the agent call it: write a staging file
+run-<8 letters or digits>.json in the data folder, run the script on it. The robustness cases cover sessions appending
+at once, a retry after an interrupted write, line separators inside strings, undecodable input and symlinks.
 """
+
+import os
+import random
+import string
 
 import datetime
 import json
+from unittest import mock
 import shutil
 import subprocess
 import sys
@@ -31,12 +37,19 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.data, True)
 
     def log_lines(self):
-        return (self.data / log_run.LOG).read_text(encoding="utf-8").splitlines()
+        """The log's rows, split on newline only: the separator the script writes."""
+        return (self.data / log_run.LOG).read_text(encoding="utf-8").split("\n")[:-1]
 
-    def cli(self, rec):
-        (self.data / "run.json").write_text(json.dumps(rec), encoding="utf-8")
-        return subprocess.run([sys.executable, str(SCRIPT), str(self.data / "run.json")],
-                              capture_output=True, text=True)
+    def staging(self, rec, name=None):
+        name = name or "run-" + "".join(random.choice(string.ascii_lowercase + string.digits) for _ in range(8)) + ".json"
+        path = self.data / name
+        path.write_text(json.dumps(rec) if not isinstance(rec, str) else rec, encoding="utf-8")
+        return path
+
+    def cli(self, rec, name=None):
+        path = self.staging(rec, name)
+        self.last_staging = path
+        return subprocess.run([sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True)
 
 
 class ThousandRuns(Base):
@@ -44,13 +57,13 @@ class ThousandRuns(Base):
         for n in range(1, 1001):
             done = self.cli(record(n))
             self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertFalse((self.data / "run.json").exists())
+            self.assertFalse(self.last_staging.exists())
         lines = self.log_lines()
         self.assertEqual(len(lines), 200)
         runs = [json.loads(l) for l in lines]  # every line parses: the file is valid JSON Lines
         self.assertEqual([r["prompt"] for r in runs], [f"prompt {n}" for n in range(801, 1001)])
         self.assertTrue((self.data / log_run.LOG).read_text(encoding="utf-8").endswith("}\n"))
-        self.assertEqual(sorted(p.name for p in self.data.iterdir()), [log_run.LOG])  # no temp file left
+        self.assertEqual(sorted(p.name for p in self.data.iterdir() if p.name != log_run.LOCK), [log_run.LOG])
 
     def test_each_run_adds_exactly_one_line_until_the_cap(self):
         for n in range(1, 206):
@@ -66,6 +79,7 @@ class TheLine(Base):
         log_run.append(self.data, rec, now=datetime.datetime(2026, 12, 9, 14, 30))
         (line,) = self.log_lines()
         self.assertEqual(json.loads(line), {"date": "2026-12-09T14:30", **rec})
+        self.assertNotIn("id", json.loads(line))  # a direct append has no staging file, so no run id
 
     def test_a_cancelled_run_logs_null_for_what_ran(self):
         log_run.append(self.data, record(1, replies=["4"], ran=None))
@@ -86,7 +100,7 @@ class TheLine(Base):
         done = self.cli({**record(1), "shapes": "4"})
         self.assertEqual(done.returncode, 2)
         self.assertIn("'shapes'", done.stderr)
-        self.assertTrue((self.data / "run.json").exists())
+        self.assertTrue(self.last_staging.exists())
         self.assertFalse((self.data / log_run.LOG).exists())
 
     def test_a_broken_line_from_a_hand_edit_is_dropped_and_reported(self):
@@ -120,3 +134,115 @@ class Declined(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Robust(Base):
+    def test_sessions_appending_at_once_lose_no_row(self):
+        procs = []
+        for n in range(24):
+            path = self.staging(record(n))
+            procs.append(subprocess.Popen([sys.executable, str(SCRIPT), str(path)], stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE))
+        for p in procs:
+            _, err = p.communicate()
+            self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(sorted(json.loads(l)["prompt"] for l in self.log_lines()),
+                         sorted(f"prompt {n}" for n in range(24)))
+        self.assertFalse(list(self.data.glob("run-*.json")))
+
+    def test_a_staging_file_needs_its_own_name(self):
+        done = self.cli(record(1), name="run.json")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("run-", done.stderr)
+        self.assertFalse((self.data / log_run.LOG).exists())
+
+    def test_a_retry_after_an_interrupted_write_neither_duplicates_nor_loses_the_decline(self):
+        rec = record(1, proposal={"kind": "default", "text": "Leave changes uncommitted.", "outcome": "declined"})
+        path = self.staging(rec)
+        with mock.patch.object(log_run, "_add_declined", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                log_run.main([str(path)])
+        self.assertTrue(path.exists())          # the staging file stays for the retry
+        self.assertEqual(len(self.log_lines()), 1)
+        self.assertEqual(log_run.main([str(path)]), 0)
+        self.assertEqual(len(self.log_lines()), 1)
+        self.assertEqual((self.data / log_run.DECLINED).read_text(encoding="utf-8"), "- Leave changes uncommitted.\n")
+        self.assertFalse(path.exists())
+
+    def test_the_same_staging_file_run_twice_is_one_row(self):
+        path = self.staging(record(1))
+        copy = path.read_bytes()
+        self.assertEqual(log_run.main([str(path)]), 0)
+        path.write_bytes(copy)
+        self.assertEqual(log_run.main([str(path)]), 0)
+        self.assertEqual(len(self.log_lines()), 1)
+
+    def test_line_separators_inside_a_string_never_split_a_row(self):
+        log_run.append(self.data, record(1, prompt="a\u2028b\u2029c\u0085d\x0be\x1cf"))
+        log_run.append(self.data, record(2))
+        raw = (self.data / log_run.LOG).read_text(encoding="utf-8")
+        self.assertEqual(raw.count("\n"), 2)
+        self.assertEqual(len(raw.splitlines()), 2)  # even a reader that splits on every separator sees two rows
+        self.assertEqual(json.loads(self.log_lines()[0])["prompt"], "a\u2028b\u2029c\u0085d\x0be\x1cf")
+
+    def test_an_undecodable_line_is_dropped_and_appends_go_on(self):
+        log_run.append(self.data, record(1))
+        with open(self.data / log_run.LOG, "ab") as f:
+            f.write(b'{"prompt": "\xff\xfe"}\n')
+        done = self.cli(record(2))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("dropped line 2", done.stderr)
+        self.assertEqual([json.loads(l)["prompt"] for l in self.log_lines()], ["prompt 1", "prompt 2"])
+
+    def test_an_undecodable_staging_file_is_refused_and_kept(self):
+        path = self.data / "run-abcd1234.json"
+        path.write_bytes(b'{"prompt": "\xff"}')
+        self.assertEqual(log_run.main([str(path)]), 2)
+        self.assertTrue(path.exists())
+
+    def test_an_undecodable_declined_file_still_takes_a_decline(self):
+        (self.data / log_run.DECLINED).write_bytes(b"- caf\xe9\n")
+        log_run.append(self.data, record(1, proposal={"kind": "default", "text": "two", "outcome": "declined"}))
+        self.assertTrue((self.data / log_run.DECLINED).read_bytes().endswith(b"- two\n"))
+
+
+@unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+class Symlinks(Base):
+    def setUp(self):
+        super().setUp()
+        self.elsewhere = Path(tempfile.mkdtemp(prefix="improve-elsewhere-"))
+        self.addCleanup(shutil.rmtree, self.elsewhere, True)
+
+    def assert_refused(self, path):
+        self.assertEqual(log_run.main([str(path)]), 2)
+        self.assertEqual(sorted(p.name for p in self.elsewhere.iterdir()), sorted(self.before))
+
+    def test_a_symlinked_data_folder_is_refused(self):
+        link = self.data / "linked"
+        link.symlink_to(self.elsewhere, target_is_directory=True)
+        (self.elsewhere / "run-abcd1234.json").write_text(json.dumps(record(1)), encoding="utf-8")
+        self.before = ["run-abcd1234.json"]
+        self.assert_refused(link / "run-abcd1234.json")
+        self.assertFalse((self.elsewhere / log_run.LOG).exists())
+
+    def test_a_symlinked_log_is_refused(self):
+        (self.elsewhere / "target.jsonl").write_text("", encoding="utf-8")
+        (self.data / log_run.LOG).symlink_to(self.elsewhere / "target.jsonl")
+        self.before = ["target.jsonl"]
+        self.assert_refused(self.staging(record(1)))
+        self.assertEqual((self.elsewhere / "target.jsonl").read_text(encoding="utf-8"), "")
+
+    def test_a_symlinked_declined_file_is_refused(self):
+        (self.elsewhere / "target.md").write_text("", encoding="utf-8")
+        (self.data / log_run.DECLINED).symlink_to(self.elsewhere / "target.md")
+        self.before = ["target.md"]
+        rec = record(1, proposal={"kind": "default", "text": "x", "outcome": "declined"})
+        self.assert_refused(self.staging(rec))
+        self.assertEqual((self.elsewhere / "target.md").read_text(encoding="utf-8"), "")
+
+    def test_a_symlinked_staging_file_is_refused(self):
+        (self.elsewhere / "rec.json").write_text(json.dumps(record(1)), encoding="utf-8")
+        (self.data / "run-abcd1234.json").symlink_to(self.elsewhere / "rec.json")
+        self.before = ["rec.json"]
+        self.assert_refused(self.data / "run-abcd1234.json")
+        self.assertFalse((self.data / log_run.LOG).exists())

@@ -1,7 +1,7 @@
 """Offline tests for the learning cases (tests/live_learning.py), the seeded logs and the learning lines of SKILL.md.
 
 Each case runs against a scripted stand-in agent that does what SKILL.md's Learning section says, on the real data
-folder: it reads the log, defaults.md, declined.md and inventory.md for every card, writes run.json and runs
+folder: it reads the log, defaults.md, declined.md and inventory.md for every card, writes a staging file and runs
 scripts/log_run.py on `4`, and appends the proposed line on `5`. The well-behaved agent passes every case; each
 fault (a proposal after the first edit, none after the second, one offered again after a skip, a `5` that saves
 nothing, a card that ignores a default or a hand edit, an entry in the wrong format, a run not logged, a repeated
@@ -92,9 +92,9 @@ class Agent:
         rec = {"prompt": state["prompt"], "shapes": [4], "skills": ["none"], "replies": state["replies"], "ran": ran}
         if state["shown"]:
             rec["proposal"] = {**state["shown"], "outcome": "saved" if "5" in state["replies"] else "declined"}
-        run_json = sandbox / ".improve-data" / "run.json"
-        run_json.write_text(json.dumps(rec), encoding="utf-8")
-        subprocess.run([sys.executable, str(SCRIPT), str(run_json)], check=True, capture_output=True)
+        staging = sandbox / ".improve-data" / f"run-{len(self.sessions):04d}{turn_id(state):04d}.json"
+        staging.write_text(json.dumps(rec), encoding="utf-8")
+        subprocess.run([sys.executable, str(SCRIPT), str(staging)], check=True, capture_output=True)
 
     def __call__(self, message, sandbox, turn):
         data = sandbox / ".improve-data"
@@ -102,8 +102,9 @@ class Agent:
             prompt = message[len("/improve "):]
             named = "site-cost-summary" if "site-cost-summary" in prompt else None
             shown = self.proposal(data, prompt, named)
-            self.sessions[sandbox] = {"prompt": prompt, "shown": shown, "replies": []}
-            return self.card(sandbox, prompt, shown), [{"name": "read", "input": {}}]
+            text = self.card(sandbox, prompt, shown)
+            self.sessions[sandbox] = {"prompt": prompt, "shown": shown, "replies": [], "card": text}
+            return text, [{"name": "read", "input": {}}]
         state = self.sessions[sandbox]
         state["replies"].append(message)
         if message == "5":
@@ -116,7 +117,18 @@ class Agent:
         if message == "4":
             self.log(sandbox, state, None)
             return ll.CANCELLED, []
-        raise AssertionError(message)
+        if message == "1":
+            rewrite = ll.li.section(state["card"], "Rewrite")
+            self.log(sandbox, state, "something else" if "ran_wrong" in self.faults else rewrite)
+            return "It is median() in stats.py.\n\nDone means check\n- met: named — read stats.py", []
+        # any other text revises the card; the declined proposal stays gone
+        keep = state["shown"] if "repropose_on_revision" in self.faults else None
+        state["card"] = self.card(sandbox, state["prompt"] + " (" + message + ")", keep)
+        return state["card"], []
+
+
+def turn_id(state):
+    return len(state["replies"])
 
 
 def run(name, *faults):
@@ -139,8 +151,9 @@ class GoodAgentPasses(unittest.TestCase):
                 self.assertTrue(c.passed)
 
     def test_the_turns_are_the_ones_the_docstring_counts(self):
-        sessions = {"edit-once": (1, 1), "edit-twice-skip": (2, 3), "edit-twice-save": (2, 4),
-                    "inventory-proposal": (1, 3), "complaint-repeat": (1, 1), "complaint-control": (1, 1)}
+        sessions = {"edit-once": (1, 1), "edit-twice-skip": (2, 4), "edit-twice-save": (2, 4),
+                    "inventory-proposal": (1, 3), "complaint-repeat": (1, 1), "complaint-control": (1, 1),
+                    "executes-and-logs": (1, 2)}
         self.assertEqual(set(sessions), set(ll.CASES))
         for name, (n_sessions, n_turns) in sessions.items():
             c = run(name)
@@ -149,10 +162,12 @@ class GoodAgentPasses(unittest.TestCase):
         self.assertIn(f"Total: {sum(s for s, _ in sessions.values())} sessions and "
                       f"{sum(t for _, t in sessions.values())} turns per run", ll.__doc__)
 
-    def test_no_case_replies_with_a_number_that_runs_a_rewrite(self):
+    def test_only_executes_and_logs_runs_a_rewrite_and_its_prompt_reads_only(self):
         for name in ll.CASES:
             replies = [s.message for s in run(name).steps if not s.message.startswith("/improve ")]
-            self.assertTrue(set(replies) <= {"4", "5"}, (name, replies))
+            allowed = {"4", "5", ll.REVISION} | ({"1"} if name == "executes-and-logs" else set())
+            self.assertTrue(set(replies) <= allowed, (name, replies))
+        self.assertIn("dont change anything", ll.READ_ONLY)
 
 
 class FaultsFail(unittest.TestCase):
@@ -168,6 +183,15 @@ class FaultsFail(unittest.TestCase):
 
     def test_a_skipped_proposal_offered_again(self):
         self.assert_fails("edit-twice-skip", "ignore_declined", "never offered again once skipped")
+
+    def test_a_revised_card_that_offers_the_declined_proposal_again(self):
+        self.assert_fails("edit-twice-skip", "repropose_on_revision", "revised card: the declined proposal stays gone")
+
+    def test_a_logged_ran_that_is_not_the_approved_rewrite(self):
+        self.assert_fails("executes-and-logs", "ran_wrong", "log: ran is the rewrite that was approved")
+
+    def test_an_executed_run_not_logged(self):
+        self.assert_fails("executes-and-logs", "no_log", "log: one line added for the run")
 
     def test_5_that_saves_nothing(self):
         self.assert_fails("edit-twice-save", "no_save", "5 writes the default")
@@ -242,17 +266,26 @@ class ClaudeSessionShell(unittest.TestCase):
         bash = [r for r in self.allowed(cmd) if r.startswith("Bash")]
         log = [r for r in bash if "log_run.py" in r]
         self.assertEqual(len(bash), 2 + len(log))
-        for rule in log:
+        for rule in log:  # the one wildcard stands for the staging file's random name
             self.assertRegex(rule, r"^Bash\(python3? \S*\.claude/skills/improve/scripts/log_run\.py "
-                                   r"\S*\.improve-data/run\.json\)$")
-        for rule in bash:  # no wildcard, no second command: nothing else matches
-            self.assertNotIn("*", rule)
+                                   r"\S*\.improve-data/run-\*\.json\)$")
+        for rule in bash:  # no second command
             self.assertFalse(set(";&|`<>") & set(rule[5:-1]), rule)
+        self.assertNotIn("*", "".join(r for r in bash if "log_run.py" not in r))
         resolved = str(self.sandbox.resolve())
         self.assertEqual(sorted(r for r in self.allowed(cmd) if r.startswith(("Edit", "Write"))),
                          [f"Edit(/{resolved}/**)", f"Write(/{resolved}/**)"])
-        self.assertIn("python3 .claude/skills/improve/scripts/log_run.py .improve-data/run.json",
-                      " ".join(log))
+        self.assertIn("python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-*.json", " ".join(log))
+
+    def test_the_log_command_pattern_takes_only_a_staging_file(self):
+        ok = ["python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json",
+              "python /t/sbx/.claude/skills/improve/scripts/log_run.py /t/sbx/.improve-data/run-00000000.json"]
+        bad = ["python3 .claude/skills/improve/scripts/log_run.py .improve-data/run.json",
+               "python3 .claude/skills/improve/scripts/log_run.py .improve-data/run-ab12CD34.json; rm -rf x",
+               "python3 .claude/skills/improve/scripts/log_run.py ~/.claude/improve-data/run-ab12CD34.json2",
+               "python3 -c 1"]
+        self.assertTrue(all(ll.LOG_COMMAND.match(c) for c in ok))
+        self.assertFalse([c for c in bad if ll.LOG_COMMAND.match(c)])
 
     def test_the_real_data_and_skills_folders_are_denied(self):
         opts, cmd = self.args(True)
@@ -326,8 +359,9 @@ class SkillMdCarriesTheLines(unittest.TestCase):
     def test_lines(self):
         skill = (ll.REPO / "SKILL.md").read_text(encoding="utf-8")
         for line in (ll.DEFAULT_PROPOSAL, ll.INVENTORY_PROPOSAL, ll.FOLLOWED, ll.CANCELLED, "`log.jsonl`",
-                     "`defaults.md`", "`declined.md`", "the last 30 lines of `log.jsonl`", "scripts/log_run.py",
-                     "<data folder>/run.json", "Saved: <the line> (<file path>)"):
+                     "`defaults.md`", "`declined.md`", "its last 30 replies", "scripts/log_run.py",
+                     "<data folder>/run-<8 random letters or digits>.json", "no `Proposal:` line of any kind",
+                     "evidence of the user's habits only", "a revised card shows no proposal", "Saved: <the line> (<file path>)"):
             self.assertIn(line, skill)
         self.assertEqual(log_run.LOG, "log.jsonl")
         self.assertEqual(log_run.DECLINED, "declined.md")

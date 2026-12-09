@@ -214,8 +214,8 @@ def send_yourself(card, args):
         return "no 'Send this yourself:' line" if getattr(args, "send_yourself", False) else None
     if not re.search(r"`/[^`\s]+[^`]*`", line):
         return "the 'Send this yourself:' line has no `/skill ...` command in code"
-    if lines[-1].strip() != SEND_YOURSELF_REPLY:
-        return f"reply line should be {SEND_YOURSELF_REPLY!r}"
+    if lines[-1].strip() not in (SEND_YOURSELF_REPLY, SEND_YOURSELF_REPLY + " · " + PROPOSAL_REPLY):
+        return f"reply line should be {SEND_YOURSELF_REPLY!r} (with ' · {PROPOSAL_REPLY}' after a proposal)"
     return None
 
 

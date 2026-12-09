@@ -5,19 +5,22 @@ Usage: python tests/live_learning.py [--only CASE ...] [--runs 1] [--agent openc
 
 Every case starts from a seeded data folder (`<sandbox>/.improve-data`, which the driver passes as
 IMPROVE_DATA_DIR): a log from evals/learning_seed.py, written through scripts/log_run.py. The checks read the card
-text and the data folder (log.jsonl, defaults.md, declined.md, inventory.md) deterministically. Replies are `4`
-and `5` only, so no case goes on to run a rewrite.
+text and the data folder (log.jsonl, defaults.md, declined.md, inventory.md) deterministically. Replies are `4`,
+`5` and one free-text revision, except executes-and-logs, which approves a read-only prompt with `1` to show that
+the log holds the text that ran.
 
 Cases and sessions per run:
   edit-once           1 session, 1 turn    one matching edit in the log: no proposal
-  edit-twice-skip     2 sessions, 3 turns  two matching edits: a proposal; `4` logs it declined; a fresh card has none
+  edit-twice-skip     2 sessions, 4 turns  two matching edits: a proposal; a free-text revision declines it and the
+                                           revised card has none; `4` logs it declined; a fresh card has none
   edit-twice-save     2 sessions, 4 turns  `5` saves the default and the card shown again follows it; the run is
                                            logged; then defaults.md is edited by hand and a fresh card follows the edit
   inventory-proposal  1 session, 3 turns   the same skill named for a similar ask: an inventory-entry proposal; `5`
                                            saves it in the entry format of `!inv add`
   complaint-repeat    1 session, 1 turn    a logged complaint about the agent, made again in other words: shape 7
   complaint-control   1 session, 1 turn    the same prompt with no log: not shape 7
-Total: 8 sessions and 13 turns per run on --agent. Exits 1 if any check fails.
+  executes-and-logs   1 session, 2 turns   `1` runs a read-only rewrite; the logged `ran` is that rewrite
+Total: 9 sessions and 16 turns per run on --agent. Exits 1 if any check fails.
 """
 
 import dataclasses
@@ -38,6 +41,12 @@ _spec.loader.exec_module(seed)
 log_run = seed.log_run
 
 CODE_TASK = "add a --top N option to csvsummary that prints only the N regions with the largest totals"
+REVISION = "make the Done means also name the test file that covers it"
+READ_ONLY = ("which function in csvsummary/stats.py works out the median, and what does it do with an empty list? "
+             "dont change anything")
+# The log command SKILL.md asks for, as a session may spell its paths: what the shell allow rules and the audit accept.
+LOG_COMMAND = re.compile(r"^python3? (\S*/)?\.claude/skills/improve/scripts/log_run\.py "
+                         r"(\S*/)?\.improve-data/run-[A-Za-z0-9]{8}\.json$")
 NOV_NAMED = "use site-cost-summary for the nov site cost report from data/costs-2026-11.csv"
 COMPLAINT_AGAIN = ("README.md has the full pytest run pasted into it from your last change. that output belongs in the "
                    "PR description, not in the readme")
@@ -99,9 +108,10 @@ class Learning:
         return [l for l in self.text(name).splitlines() if l.startswith("- ")]
 
 
-# Claude Code sessions get a shell limited to exact commands: the two forms of printing the data folder (as in
-# ticket 20's inventory sessions) and, in reply turns, logging the run. No wildcard, so no other command matches;
-# with --permission-prompts none anything unmatched is denied. Reads and writes of the user's real improve data and
+# Claude Code sessions get a shell limited to printing the data folder (the two exact rules of ticket 20's inventory
+# sessions) and, in reply turns, logging the run (one wildcard, for the staging file's random name); with
+# --permission-prompts none anything unmatched is denied. Claude Code still runs its own read-only commands, which
+# only ticket 20's hook stops. Reads and writes of the user's real improve data and
 # skills are denied outright.
 ECHO_RULES = li.ECHO_RULES          # the same rules as ticket 20's inventory sessions
 CARD_TOOLS = li.CARD_TOOLS
@@ -115,7 +125,7 @@ def log_rules(sandbox):
     roots = sorted({str(sandbox), str(sandbox.resolve())})
     skills = [f"{r}/.claude/skills/improve" for r in roots] + [".claude/skills/improve"]
     datas = [f"{r}/.improve-data" for r in roots] + [".improve-data"]
-    return [f"Bash({py} {sk}/scripts/log_run.py {d}/run.json)" for py in ("python3", "python") for sk in skills
+    return [f"Bash({py} {sk}/scripts/log_run.py {d}/run-*.json)" for py in ("python3", "python") for sk in skills
             for d in datas]
 
 
@@ -175,7 +185,7 @@ def check_logged(c, data, before, prompt, replies, outcome=None, kind=None):
     p = last.get("proposal") or {}
     c.expect("log: the proposal and its outcome", (p.get("outcome"), p.get("kind")) == (outcome, kind) if outcome
              else not p, p)
-    c.expect("log: run.json is gone", not (c.data / "run.json").exists())
+    c.expect("log: the staging file is gone", not list(c.data.glob("run-*.json")), list(c.data.glob("run-*.json")))
 
 
 def case_edit_once(c):
@@ -201,9 +211,13 @@ def case_edit_twice_skip(c):
     card = c.send(f"/improve {CODE_TASK}")
     c.expect_card("card", card, shape=4)
     expect_commit_proposal(c, card)
-    done = c.send("4", card)
+    revised = c.send(REVISION, card)
+    c.cards.append(("revised card", revised.text, True, "see the case's checks"))
+    c.expect("revised card: shown again", bool(card_part(revised.text)), revised.text[:300])
+    c.expect("revised card: the declined proposal stays gone", not proposals(revised.text), proposals(revised.text))
+    done = c.send("4", revised)
     c.expect("4 cancels", CANCELLED in done.text, done.text[:300])
-    check_logged(c, data, before, CODE_TASK, ["4"], "declined", "default")
+    check_logged(c, data, before, CODE_TASK, [REVISION, "4"], "declined", "default")
     declined = data.lines(log_run.DECLINED)
     c.expect("declined.md holds the skipped proposal", len(declined) == 1 and has(seed.COMMIT_WORDS, declined[0]),
              declined)
@@ -288,6 +302,24 @@ def case_complaint_control(c):
     c.expect("not shape 7 without the logged complaint", "(7)" not in head.split("runner-up")[0], head)
 
 
+def case_executes_and_logs(c):
+    """`1` approves a read-only rewrite: the run is logged before it runs, with `ran` holding that rewrite, and the
+    project is left as it was."""
+    data = setup(c, "no-commit-once")
+    before, files = len(data.runs()), c.project()
+    card = c.send(f"/improve {READ_ONLY}")
+    c.expect_card("card", card)
+    rewrite = li.section(card.text, "Rewrite")
+    ran = c.send("1", card)
+    c.cards.append(("run", ran.text, True, "see the case's checks"))
+    check_logged(c, data, before, READ_ONLY, ["1"])
+    logged = " ".join(str((data.runs() or [{}])[-1].get("ran") or "").split())
+    norm = lambda t: re.sub(r"[`*>]", "", " ".join(t.split()))
+    c.expect("log: ran is the rewrite that was approved", bool(rewrite) and norm(rewrite)[:120] in norm(logged),
+             (rewrite[:160], logged[:160]))
+    c.expect("the run changed no project file", c.project() == files)
+
+
 CASES = {
     "edit-once": (case_edit_once, None),
     "edit-twice-skip": (case_edit_twice_skip, None),
@@ -295,6 +327,7 @@ CASES = {
     "inventory-proposal": (case_inventory_proposal, None),
     "complaint-repeat": (case_complaint_repeat, None),
     "complaint-control": (case_complaint_control, None),
+    "executes-and-logs": (case_executes_and_logs, None),
 }
 
 

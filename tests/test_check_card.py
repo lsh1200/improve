@@ -138,6 +138,14 @@ class Proposal(unittest.TestCase):
     def test_5_without_a_proposal_fails(self):
         self.assert_proposal_fails(GOOD_CARD.replace("4 Cancel ·", "4 Cancel · 5 Save the proposal ·"))
 
+    def test_a_slash_only_card_with_a_proposal_passes(self):
+        card = SEND_YOURSELF_CARD.replace(
+            "Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel",
+            "Proposal: save as a default: leave every change uncommitted for me to review.\n\n"
+            "Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel · 5 Save the proposal")
+        code, _, out = run_checker(card, "--shape", "2", "--runner-up", "4", "--skill", "/to-spec", "--send-yourself")
+        self.assertEqual(code, 0, out)
+
     def test_skill_md_gives_the_same_lines(self):
         skill = open(os.path.join(os.path.dirname(CHECKER), "..", "SKILL.md"), encoding="utf-8").read()
         self.assertIn("Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change", skill)
