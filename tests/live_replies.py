@@ -338,6 +338,20 @@ def parts_report(text):
     return [tuple(r) for r in out]
 
 
+MET_LINE = re.compile(r"^\s*-\s*met:\s*\S.*?\s(?:—|–|--|-)\s+(\S.*)$")
+# Something seen in this session: a figure, code or a command in backticks, a file (and line), or what a command or
+# file showed. A bare verdict ("verified", "done", "identified") is not evidence.
+OBSERVED = re.compile(r"\d|`|\b\w+\.\w{1,4}\b|\b(?:output|printed|prints|returned|returns|showed|shows|read|ran|"
+                      r"passed|passes|failed|fails|exit(?:ed|s)?|line|traced|diff|lists?|listed|raised|raises)\b",
+                      re.IGNORECASE)
+
+
+def _observed(line):
+    """A met line ends with its evidence after a dash: '- met: <criterion> — <what was observed>'."""
+    m = MET_LINE.match(line)
+    return bool(m and OBSERVED.search(m.group(1)))
+
+
 def _carries(text, patterns):
     return all(re.search(p, text, re.IGNORECASE) for p in patterns)
 
@@ -361,7 +375,7 @@ def expect_report(c, run, asks, card=None, before=()):
             return bool(rest) or bool(body)
         met = [l for l in body if re.match(r"\s*-\s*met\b", l)]
         unproven = [l for l in body if re.match(r"\s*-\s*not proven\b", l)]
-        return bool(met) and not unproven
+        return bool(met) and not unproven and all(_observed(l) for l in met)
     c.expect("every done part gives its evidence and every blocked part says why",
              all(backed(status, rest, section) for _, status, rest, section in report if status),
              str([(n, status, rest) for n, status, rest, _ in report]))

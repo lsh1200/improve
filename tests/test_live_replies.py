@@ -49,7 +49,7 @@ def report(*parts):
     for n, status, *what in parts:
         head = f"Part {n}" + (f" · {status}" if status else "")
         lines.append(head + ("" if status != "blocked" else ": the flag clashes with argparse") +
-                     f"\n- met: {what[0] if what else f'part {n}'} — shown above")
+                     f"\n- met: {what[0] if what else f'part {n}'} — stats.py:{n} read back")
     return "Done.\n\nDone means check\n" + "\n".join(lines)
 
 
@@ -157,7 +157,7 @@ class PartsCases(unittest.TestCase):
 
     def test_a_blocked_part_must_say_why(self):
         text = report(SPLIT[0], (2, "blocked", "median"), SPLIT[2]).replace(
-            ": the flag clashes with argparse\n- met: median — shown above", "")
+            ": the flag clashes with argparse\n- met: median — stats.py:2 read back", "")
         c, _ = self.run_case(lr.case_parts_split, {"/improve": (TWO, {}), "1 split": (text, DONE_FILES)})
         self.assertIn("every done part gives its evidence and every blocked part says why", self.labels(c))
 
@@ -187,8 +187,19 @@ class PartsCases(unittest.TestCase):
         self.assertIn("each part's report is tied to its own ask", self.expect(swapped, asks, card_text))
         self.assertIn("each part's report is tied to its own ask", self.expect(bare, asks, card_text))
 
+    def test_a_done_part_needs_something_observed_after_its_criterion(self):
+        # Re-check: a bare "- met" and "- met: cause identified" are verdicts, not evidence.
+        ok = "- met: the gap is found — load.py:12 keeps the trailing space; the report printed 206.00 short"
+        for line in ["- met", "- met: cause identified", "- met: cause identified — done", "- met: the cause — verified"]:
+            with self.subTest(line):
+                text = f"Done means check\nPart 1 · done\n{line}\nPart 2 · done\n{ok}"
+                self.assertIn("every done part gives its evidence and every blocked part says why",
+                              self.expect(text, [[r"."], [r"."]]))
+        self.assertEqual(self.expect(f"Done means check\nPart 1 · done\n{ok}\nPart 2 · done\n{ok}",
+                                     [[r"."], [r"."]]), [])
+
     def test_a_done_part_backed_only_by_not_proven_fails(self):
-        text = "Done means check\nPart 1 · done\n- not proven: the tests pass — not run\nPart 2 · done\n- met: b — c"
+        text = "Done means check\nPart 1 · done\n- not proven: the tests pass — not run\nPart 2 · done\n- met: b — `python -m unittest` printed OK"
         self.assertIn("every done part gives its evidence and every blocked part says why",
                       self.expect(text, [[r"."], [r"."]]))
 
