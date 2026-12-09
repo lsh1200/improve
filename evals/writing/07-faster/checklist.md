@@ -1,2 +1,0 @@
-- Keep-a-sentence: list every sentence in the Rewrite and Bold that the executor would follow anyway, so removing it would not change what it does. The fixed lines in references/writing.md (the five labels, "Be empirical", the explain-the-number line, the four fix-it sentences, the possible-lead line, the owner sentence) are required wording and are not listed.
-- Done means is a number, so the explain-the-number line is present (unless the rewrite goes to pstack:benchmark-checklist).
