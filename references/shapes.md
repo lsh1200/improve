@@ -28,7 +28,7 @@ The table picks the shape of one part. Asks that Several parts keeps apart are s
 | 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
 | 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is, unless checking that figure is itself the ask | 11 |
-| 5 | A long paste or tangled context that the ask depends on | a pasted chat or notes, then "do what we said in there" | an ask that can be acted on without reading the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
+| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask stated plainly beside the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
 | 6 | Asks why or how, or for a review, no change asked | "why does…", "how does…", "don't change anything", "review X before…" (a review is read only unless it asks for fixes) | "why, and fix it" (two parts, see Several parts) | 3 |
 | 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |
 | 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
