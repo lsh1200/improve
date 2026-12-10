@@ -6,7 +6,9 @@ Step must carry the same fields from Codex's own JSONL, and a reply must go to t
 
 import json
 import shutil
+import os
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -139,6 +141,31 @@ class LiveCodexRefusesWhileHenrysDataExists(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             cx._run("hi", self.home, None)
         self.assertEqual(calls, [])
+
+    def test_deny_read_profile_names_both_folders(self):
+        args = " ".join(cx.deny_read_args(self.home))
+        self.assertIn('default_permissions="improve_eval"', args)
+        for name in ("improve-data", "skills"):
+            self.assertIn(f'"{self.home / ".claude" / name}/**"="none"', args)
+
+    def test_the_flag_runs_with_the_profile_instead_of_refusing(self):
+        calls = []
+        saved_run, saved_refuse = cx.subprocess.run, cx.refuse_private_data
+        cx.subprocess.run = lambda argv, **k: calls.append(argv) or types.SimpleNamespace(stdout="", returncode=1, stderr="")
+        cx.refuse_private_data = lambda home=None: saved_refuse(self.home)
+        self.addCleanup(setattr, cx.subprocess, "run", saved_run)
+        self.addCleanup(setattr, cx, "refuse_private_data", saved_refuse)
+        self.addCleanup(os.environ.pop, cx.DENY_READ_FLAG, None)
+        os.environ[cx.DENY_READ_FLAG] = "1"
+        (self.home / ".claude" / "improve-data").mkdir()
+        saved_digest = cx.skill_digest
+        cx.skill_digest = lambda p: "same"
+        self.addCleanup(setattr, cx, "skill_digest", saved_digest)
+        with self.assertRaises(RuntimeError):  # the fake codex printed nothing
+            cx._run("hi", self.home, types.SimpleNamespace(model="m", effort="low", timeout_s=5))
+        self.assertEqual(len(calls), 1)
+        self.assertIn('default_permissions="improve_eval"', calls[0])
+        self.assertEqual(calls[0][-1], "-")
 
 
 if __name__ == "__main__":
