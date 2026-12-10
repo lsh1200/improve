@@ -231,5 +231,46 @@ class ChecklistScripts(unittest.TestCase):
             self.assertEqual(modes.get(path), "100755", f"{path} is run directly but is not executable in git")
 
 
+
+class Independent(unittest.TestCase):
+    """The backup-independence check, called on its own: it must fail closed whenever it cannot see every file."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="improve-indep-"))
+
+    def tearDown(self):
+        subprocess.run(["chmod", "-R", "u+rwx", str(self.root)])
+        subprocess.run(["rm", "-rf", str(self.root)])
+
+    def independent(self, a, b):
+        functions = subprocess.run(["sed", "-n", "/^real_dir()/p;/^dev_inodes()/,/^}/p;/^independent()/,/^}/p",
+                                    str(SCRIPT)], capture_output=True, text=True, check=True).stdout
+        return subprocess.run(["bash", "-c", "set -euo pipefail\n" + functions + '\nindependent "$1" "$2"', "x",
+                               str(a), str(b)], capture_output=True, text=True).returncode
+
+    def test_a_hard_linked_copy_is_refused_when_the_original_cannot_be_read_in_full(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads a folder whatever its mode")
+        a, b = self.root / "a", self.root / "b"
+        (a / "locked").mkdir(parents=True)
+        b.mkdir()
+        (a / "locked" / "f").write_text("x")
+        os.link(a / "locked" / "f", b / "f")  # the shared file sits where the scan of the original cannot look
+        os.chmod(a / "locked", 0)
+        self.assertNotEqual(self.independent(a, b), 0)
+
+    def test_a_deep_tree_is_scanned_in_full(self):
+        a, b = self.root / "a", self.root / "b"
+        a.mkdir()
+        b.mkdir()
+        fd = os.open(str(a), os.O_RDONLY)
+        for _ in range(45):  # 45 levels of 100 bytes: past PATH_MAX on macOS (1024) and on Linux (4096)
+            os.mkdir("d" * 100, dir_fd=fd)
+            inner = os.open("d" * 100, os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+        os.close(fd)
+        self.assertEqual(self.independent(a, b), 0)
+
 if __name__ == "__main__":
     unittest.main()

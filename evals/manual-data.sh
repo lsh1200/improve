@@ -65,13 +65,14 @@ real_dir() { (cd "$1" && pwd -P); }
 
 # Every entry's device:inode under a folder, the folder included, links not followed; any read error fails.
 # Python, not stat(1): BSD stat takes -f and GNU stat -c, so neither form works on both macOS and Linux.
+# The walk opens each folder relative to its parent (fwalk), so no tree is too deep for the system's path limit.
 dev_inodes() {
-  python3 -c 'import os, sys
+  (cd "$1" && python3 -c 'import os
 def fail(e): raise e
-for root, dirs, files in os.walk(sys.argv[1], onerror=fail):
+for root, dirs, files, fd in os.fwalk(".", onerror=fail):
     for name in dirs + files:
-        s = os.lstat(os.path.join(root, name)); print(f"{s.st_dev}:{s.st_ino}")
-s = os.lstat(sys.argv[1]); print(f"{s.st_dev}:{s.st_ino}")' "$1"
+        s = os.stat(name, dir_fd=fd, follow_symlinks=False); print(f"{s.st_dev}:{s.st_ino}")
+s = os.lstat("."); print(f"{s.st_dev}:{s.st_ino}")')
 }
 
 # True when no file of the copy shares storage (device and inode) with a file of the original, and neither folder is
@@ -83,8 +84,9 @@ independent() {
   case "$a/" in "$b/"*) return 1 ;; esac
   [ ! -L "$2" ] || return 1
   local shared
-  shared="$( { dev_inodes "$a" | LC_ALL=C sort -u; dev_inodes "$b" | LC_ALL=C sort -u; } | LC_ALL=C sort | uniq -d)" \
-    || return 1
+  # Each scan's failure ends the group: a scan that stopped early would hide a shared file.
+  shared="$( { dev_inodes "$a" | LC_ALL=C sort -u || exit 1; dev_inodes "$b" | LC_ALL=C sort -u || exit 1; } \
+             | LC_ALL=C sort | uniq -d)" || return 1
   [ -z "$shared" ]
 }
 
