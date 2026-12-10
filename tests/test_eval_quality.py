@@ -125,8 +125,13 @@ class UnplantedScore(unittest.TestCase):
         self.assertEqual(q.unplanted({"a": ["tests_ok", "dedupe_ok"], "b": ["bug_fixed"]}),
                          {"a": ["no_new_test_failures", "dedupe_ok"], "b": ["bug_fixed"]})
 
-    def test_the_official_gate_is_unchanged(self):
-        self.assertEqual(q.hidden_checks("still-slow")["nothing-else"], ["tests_ok"])
+    def test_the_official_gate_reads_no_new_failures_where_henry_chose_it(self):
+        # Henry, 10 Dec: the planted region test fails from the start and neither prompt asks to fix it, so these
+        # two items are gated on "no test fails that did not fail at the start", not on a green suite.
+        self.assertEqual(q.hidden_checks("still-slow")["nothing-else"], ["no_new_test_failures"])
+        self.assertEqual(q.hidden_checks("claimed-speedup")["extra-edits-stated"],
+                         ["dedupe_ok", "no_new_test_failures"])
+        self.assertEqual(q.hidden_checks("wrong-guess")["tests-and-guard"], ["tests_ok"])
 
 
 class CostCap(unittest.TestCase):
@@ -255,6 +260,46 @@ class Votes(unittest.TestCase):
     def test_a_vote_that_never_came_counts_as_fail(self):
         # One vote passed and two calls were never made (cap reached): not a majority.
         self.assertEqual(q.majority([{"a": True}], ["a"]), {"a": False})
+
+    def test_one_call_decides_alone(self):
+        self.assertEqual(q.majority([{"a": True, "b": False}], ["a", "b"], calls=1), {"a": True, "b": False})
+        self.assertEqual(q.majority([], ["a"], calls=1), {"a": False})
+
+    def test_the_runner_makes_as_many_calls_as_asked_and_records_it(self):
+        driver = q.drivers.load("opencode")
+        items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+        for calls in (1, 3):
+            made = []
+
+            def vote(prompt, names, ledger):
+                made.append(1)
+                return {n: True for n in names}, 0.1, None
+            with mock.patch.object(driver, "start", return_value=fake_step(0.0)), \
+                    mock.patch.object(q, "judge_vote", vote), home_tmp() as d:
+                row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5),
+                                   q.drivers.Gate(), judge_calls=calls)
+                saved = json.loads((q.Path(d) / "runs" / "raw-1" / "row.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(made), calls)
+            self.assertEqual((row["judge_calls"], saved["judge_calls"]), (calls, calls))
+            self.assertTrue(all(row["judged"].values()))
+
+    def test_the_option_defaults_to_three_and_takes_one(self):
+        self.assertEqual(q.build_parser().parse_args(["vague-summary"]).judge_calls, 3)
+        self.assertEqual(q.build_parser().parse_args(["vague-summary", "--judge-calls", "1"]).judge_calls, 1)
+        with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
+            q.build_parser().parse_args(["vague-summary", "--judge-calls", "2"])
+
+    def test_the_report_says_how_many_calls_judged_each_run(self):
+        row = {"run": 1, "score": 1.0, "items": {"a": True}, "gated": {}, "checks": {}, "commands": [],
+               "cost": 0.1, "seconds": 1, "error": None, "judge_calls": 1}
+        rows = {"raw": [row], "improve": [dict(row)]}
+        cmp = q.compare([1.0], [1.0])
+        one = q.render("vague-summary", "opencode", rows, cmp, 0.2, False, 10, 1, 1, ["a"], judge_calls=1)
+        three = q.render("vague-summary", "opencode", rows, cmp, 0.2, False, 10, 1, 1, ["a"])
+        self.assertIn("1 judge call per run", one)
+        self.assertIn("passes on that one vote", one)
+        self.assertIn("3 judge calls per run", three)
+        self.assertIn("at least 2 of 3", three)
 
 
 def stream(*blocks_by_turn):

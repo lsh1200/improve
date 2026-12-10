@@ -153,7 +153,7 @@ python tests/eval_cards.py evals/parts --runs 3 -j 2   # the 10 multi-part promp
 python tests/eval_latency.py --runs 10       # median and worst time and tokens from /improve to the card
 ```
 
-The quality loop's sessions cost nothing on the free model; the cost is the Opus judge calls, capped by `--max-cost-usd`. It runs 2 sessions at once and gives a rate-limited run up after about 15 minutes. `--backend plugin-eval` runs the same case through `claude plugin eval` instead: Claude models only (Claude credits), a sandboxed shell on macOS (none on native Windows), and a judge that sees the final message without the commands the run executed.
+The quality loop's sessions cost nothing on the free model; the cost is the Opus judge calls, capped by `--max-cost-usd`. Each run gets 3 tool-free judge calls and an item passes on 2 of them; `--judge-calls 1` makes one call, which decides alone, for about a third of the cost. It runs 2 sessions at once and gives a rate-limited run up after about 15 minutes. `--backend plugin-eval` runs the same case through `claude plugin eval` instead: Claude models only (Claude credits), a sandboxed shell on macOS (none on native Windows), and a judge that sees the final message without the commands the run executed.
 
 ## History
 
