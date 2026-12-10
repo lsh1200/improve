@@ -54,13 +54,13 @@ def is_card(text):
 
 
 def has_done_check(text):
-    """The run ends with `Done means check` whose criteria are all met, each with what was observed: at least one
-    `- met: <criterion> — <evidence>` line, every met line carrying its evidence, and no `- not proven` line (a check
-    holding only unproven criteria says the work was not shown done)."""
+    """The run ends with `Done means check` whose criteria are all met: at least one `- met:` line, each naming
+    something observed (a figure, code, a file, what a command showed), and no `- not proven` line. A check holding
+    only unproven criteria says the work was not shown done."""
     tail = text[DONE_CHECK.search(text).start():] if DONE_CHECK.search(text) else ""
     lines = [m.group(0) for m in DONE_LINE.finditer(tail)]
     met = [l for l in lines if l.startswith("- met:")]
-    return bool(met) and len(met) == len(lines) and all(_observed(l) for l in met)
+    return bool(met) and len(met) == len(lines) and all(OBSERVED.search(l[len("- met:"):]) for l in met)
 
 
 def raw_prompt(message):

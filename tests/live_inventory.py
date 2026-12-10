@@ -300,6 +300,9 @@ def _shell_body_read(command, folder, cwd=None, env=None):
             continue
         if prog in ("ls", "find"):
             continue
+        paths = [p for p in paths if os.path.lexists(p)]  # trying a SKILL.md that is not there reads nothing
+        if not paths:
+            continue
         files = [p for p in paths if p.is_file()]
         if len(files) != len(paths) or not _bounded_read(prog, args, files):
             return True

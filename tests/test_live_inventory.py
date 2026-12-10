@@ -723,6 +723,13 @@ class CodexShellChecks(unittest.TestCase):
         ok = self.steps(f"/bin/zsh -lc \"sed -n '{li.FRONTMATTER_SED}' \\\"{self.skill}\\\"\"")
         self.assertEqual(li.body_reads(ok, self.folder), [])
 
+    def test_trying_a_skill_md_that_is_not_there_reads_nothing(self):
+        (self.folder / "notes").mkdir()
+        missing = self.folder / "notes" / "SKILL.md"
+        self.assertEqual(li.body_reads(self.steps(f"/bin/zsh -lc \"sed -n '{li.FRONTMATTER_SED}' \\\"{missing}\\\"\""),
+                                       self.folder), [])
+        self.assertEqual(len(li.body_reads(self.steps(f"/bin/zsh -lc 'cat {self.folder / 'notes'}'"), self.folder)), 1)
+
     def test_the_documented_command_prints_only_the_frontmatter(self):
         out = subprocess.run(["sed", "-n", li.FRONTMATTER_SED, str(self.skill)], capture_output=True, text=True)
         self.assertEqual(out.stdout, "---\nname: a\ndescription: d\n---\n")
