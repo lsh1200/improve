@@ -2,7 +2,7 @@
 
 ## Language
 
-Write every part of the card in the prompt's main language: Why, Assumed, Looked up, You want, the rewrite, Bold, and the fixed lines (their Chinese wording is below). Keep code names, paths, commands and skill names exactly as written. The labels stay in English, word for word as the card layout writes them (with an ASCII colon where they have one; `Rewrite` and `Bold` stand alone on their line), in every language, because replies and checks find the card by them: the header, every section name the card layout shows (`Why:`, `Assumed:`, `Looked up:`, `You want:`, `Rewrite`, `Words:` and the rest), the reply line, and the five skeleton labels `Goal:`, `Known:`, `Constraints:`, `Done means:`, `Proof to show:`. Only the words after a label are translated.
+Write every part of the card in the prompt's main language: Why, Assumed, Looked up, You want, the rewrite, Bold, and this file's fixed lines (their Chinese wording is below). Keep code names, paths, commands and skill names exactly as written. The labels stay in English, word for word as the card layout writes them (with an ASCII colon where they have one; `Rewrite` and `Bold` stand alone on their line), in every language, because replies and checks find the card by them: the header, every section name the card layout shows (`Why:`, `Assumed:`, `Looked up:`, `You want:`, `Rewrite`, `Words:` and the rest), the reply line, and the five skeleton labels `Goal:`, `Known:`, `Constraints:`, `Done means:`, `Proof to show:`. Only the words after a label are translated. The reply line has none: copy it exactly as SKILL.md writes it.
 
 > Before: `> 完成标准：python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
 > After: `> Done means: python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
@@ -17,7 +17,7 @@ The rewrite is plain sentences under five English labels, each label starting a 
 - `Done means:` checks that pass or fail on something observable. Read-only work has them too. "It compiles", "should work" and a time limit never count. A check says what must be true, never what to show.
 - `Proof to show:` the outputs to paste into the report (command output, before/after, the diff), named in a few words. Apart from the fixed Be empirical line, it is the only place that says "show".
 
-Every part has at least one sentence. Say what must be true, never numbered steps for how to get there.
+Every label has at least one sentence, Known and Constraints included. Say what must be true, never numbered steps for how to get there.
 
 > Before: 1. Open export.py. 2. Find the date code. 3. Change it to ISO format.
 > After: Goal: export.py writes every date as ISO 8601 (2026-03-04). … Done means: `python export.py jan.csv` shows only ISO dates and test_export.py passes.
@@ -28,7 +28,7 @@ Use these words, translated into the prompt's language (the Chinese wording is g
 
 - Where something can be run or read, before `Done means:`: "Be empirical: base each claim on something you ran or read, and show it." Leave it out for pure writing or taste.
 - When Done means is a number, after it: "Explain the number: how many runs and their spread, whether the data was real, and that before and after ran under the same conditions." Leave it out when the work goes to `pstack:benchmark-checklist`.
-- Every rewrite that changes code, features, refactors and speed-ups included, before `Done means:` (leave it out for read-only work, throwaway scripts and prototypes): "Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after."
+- Every rewrite that changes or may change code, features, refactors and speed-ups included, before `Done means:` (leave it out for read-only work, throwaway scripts and prototypes): "Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after."
   - An urgent hotfix is labelled a stopgap, with a note on where the real fix belongs.
   - When the same fault shows up in 2 or more places, also ask for a check that makes it impossible (a lint rule, a type, or code that can't express it), with no comments explaining workarounds.
 - A guess at why something happens, from the user or from what they pasted (each guess someone makes in a pasted chat counts), goes on the rewrite's last line, after `Proof to show:`, and nowhere else: not in the Goal, and not confirmed or ruled out in Known, even when your look-ups point elsewhere, because the executor checks it after its own trace. Without such a guess there is no lead line. A claim the task is checking is the Goal, and what your own look-ups found goes in Known as a fact; neither is a lead. The line: "Possible lead, check after you've traced it yourself: …". It stays last when the user runs the Bold version too, because the Bold sentences go in before it.
@@ -93,7 +93,7 @@ When the prompt is already strong, keep its own sentences and add only the parts
 
 ## Words
 
-A term is the field's name for a concept (cache, invalidation), never a label the program prints or a name from the code. Shape 1 always uses the field's terms. Any other shape uses them only when the prompt says in everyday words something that has a name, and never a term the prompt already uses. At most 6 on the card; shape 1's Adds ask the executor for 5 to 8 terms in its own answer, which is a different list. Write each term into the rewrite word for word, then copy the terms the rewrite uses onto a `Words:` line after it: `Words: term (plain meaning) · term (plain meaning)`.
+A term is the field's name for a concept (cache, invalidation), never a label the program prints or a name from the code. Shape 1 always uses the field's terms. Any other shape uses them only when the prompt says in everyday words something that has a name, and never a term the prompt already uses. At most 6 on the card; shape 1's Adds ask the executor for 5 to 8 terms in its own answer, which is a different list. Write each term into the rewrite word for word, then copy onto a `Words:` line after it only the terms the rewrite contains word for word: `Words: term (plain meaning) · term (plain meaning)`.
 
 > Before (prompt): "make it remember the last answer". After (rewrite): "add a cache whose cache key is the file's hash …", and on the card: `Words: cache (a saved answer reused next time) · cache key (what decides it's the same input)`.
 

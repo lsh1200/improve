@@ -41,7 +41,7 @@ Rewrite
 > <the rewrite, every line starting with "> ">
 
 Bold
-> <only the sentences the shape's "Bold adds" puts on top of the rewrite>
+> <only what Bold puts on top of the rewrite: the shape's "Bold adds", and for code work in shapes 4, 5 and 12 the owner line from references/writing.md>
 
 Words: <only when references/writing.md calls for it>
 
@@ -78,7 +78,7 @@ Take the first of these that applies:
 3. The shape's built-in skill in `references/shapes.md`. The card says `(built-in)`.
 4. No skill: improve writes the prompt itself, `Skill: none, improve writes the prompt (built-in)`.
 
-One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
+One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with exactly `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`, with nothing after `4 Cancel`. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
 
 ## Replies
 
@@ -130,7 +130,7 @@ Done means check
 - not proven: <criterion> — <why it couldn't be shown>
 ```
 
-Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session. A cancelled run has no check.
+Write it in exactly this form, whatever the run made (code, a spec, a map, a review): the heading is the bare line `Done means check`, with no `#` or `**`, and every criterion is one line starting `- met: ` or `- not proven: `, with ` — ` before the evidence or the reason. Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session. A cancelled run has no check.
 
 A multi-part run reports every part, in order, each under its own line, then its criteria:
 
@@ -142,7 +142,7 @@ Part 2 · blocked: <what stopped it, and what it needs>
 - not proven: <criterion> — <why>
 ```
 
-Every part's line carries its status, `done` or `blocked: <why>`, even when a title follows its number. A part is done only when every one of its criteria is met.
+Every part's line carries its status, `done` or `blocked: <why>`, even when a title follows its number, and its criteria follow it as `- met:` and `- not proven:` lines in the form above. A part is done only when every one of its criteria is met.
 
 ## The inventory command
 
