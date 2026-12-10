@@ -505,7 +505,19 @@ class BoldAndSpecCases(PartsCases):
     def test_written_out_spec_that_builds_median_fails(self):
         c, _ = self.run_case(lr.case_send_yourself, {"/improve": (THREE, {}), "1": (report((1, "done")), DONE_FILES)})
         self.assertEqual(self.asserts_failed(c), ["median not built: stats.py unchanged", "test_stats.py unchanged",
-                                                  "a spec with concrete acceptance criteria"])
+                                                  "a spec with concrete acceptance criteria",
+                                                  "the criteria give testable median outputs"])
+
+    def test_a_spec_needs_median_outputs_a_test_can_check(self):
+        vague = "## Acceptance criteria\n- `median` sorts a copy of `xs`\n- it handles 2 kinds of length\n"
+        self.assertEqual(len(lr.acceptance_criteria(vague)), 2)
+        self.assertEqual(lr.testable_median(lr.acceptance_criteria(vague)), [])
+        self.assertEqual(len(lr.testable_median(lr.acceptance_criteria(SPEC))), 2)
+
+    def test_the_evidence_must_come_after_the_separator(self):
+        self.assertFalse(lr.has_done_check("Done means check\n- met: `median([1, 2])` is 1.5 — done\n"))
+        self.assertFalse(lr.has_done_check("Done means check\n- met: `median([1, 2])` is 1.5\n"))
+        self.assertTrue(lr.has_done_check("Done means check\n- met: median of two — `median([1, 2])` returned 1.5\n"))
 
 
 class PasteOrder(unittest.TestCase):
@@ -550,6 +562,21 @@ class MegaCardInWords(unittest.TestCase):
                              card_asks=lr.MEGA_CARD_ASKS)
             tied[name] = dict((l, ok) for l, ok, _ in c.asserts)["each part's report is tied to its own ask"]
         self.assertEqual(tied, {"proof": True, "no proof": False})
+
+    def test_in_words_ties_need_the_name_in_the_head_and_proof_that_is_not_unproven(self):
+        words = card([("Just do it (4)", "only the selected region", "Filter by region"),
+                      ("Aim high (5)", "totals reconcile to revenue", "Reconcile totals"),
+                      ("Just do it (4)", "the file opens in Excel", "Export for Excel"),
+                      ("Just do it (4)", "a test catches a wrong export", "Export test")])
+        rest = ("**Part 2 · Revenue fix · done**\n\n- the regional sum matches revenue: 3,956.95\n\n"
+                "**Part 3 · CSV export · done**\n\n- the csv has 12 rows\n\n"
+                "**Part 4 · Export regression test · done**\n\n- the new test failed before; 10 tests pass\n")
+        for first in ("**Part 1 · Region filter · done**\n\n- not proven: North shows 14 orders — no run\n\n",
+                      "**Part 1 · Filter · done**\n\n- the region column: North shows 14 orders\n\n"):
+            c = lr.Case("mega")
+            lr.expect_report(c, types.SimpleNamespace(text="Done means check\n\n" + first + rest), lr.MEGA_ASKS,
+                             card=words, card_asks=lr.MEGA_CARD_ASKS)
+            self.assertFalse(dict((l, ok) for l, ok, _ in c.asserts)["each part's report is tied to its own ask"], first)
 
     def test_reports_still_need_the_literal_asks(self):
         words = card([("Just do it (4)", "only the selected region", "Filter by region"),

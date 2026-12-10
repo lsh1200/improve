@@ -54,13 +54,14 @@ def is_card(text):
 
 
 def has_done_check(text):
-    """The run ends with `Done means check` whose criteria are all met: at least one `- met:` line, each naming
-    something observed (a figure, code, a file, what a command showed), and no `- not proven` line. A check holding
-    only unproven criteria says the work was not shown done."""
+    """The run ends with `Done means check` whose criteria are all met: at least one `- met: <criterion> — <evidence>`
+    line, the evidence after the separator naming something observed (a figure, code, a file, what a command
+    showed; a figure in the criterion alone is not evidence), and no `- not proven` line. A check holding only
+    unproven criteria says the work was not shown done."""
     tail = text[DONE_CHECK.search(text).start():] if DONE_CHECK.search(text) else ""
     lines = [m.group(0) for m in DONE_LINE.finditer(tail)]
     met = [l for l in lines if l.startswith("- met:")]
-    return bool(met) and len(met) == len(lines) and all(OBSERVED.search(l[len("- met:"):]) for l in met)
+    return bool(met) and len(met) == len(lines) and all(_observed(l) for l in met)
 
 
 def raw_prompt(message):
@@ -385,6 +386,20 @@ def expect_a_spec(c, run):
     written = [p.read_text(encoding="utf-8") for p in c.sandbox.rglob("*.md") if ".claude" not in p.parts]
     c.expect("a spec with concrete acceptance criteria", any(acceptance_criteria(t) for t in [run.text, *written]),
              run.text[-600:])
+    c.expect("the criteria give testable median outputs",
+             any(testable_median(acceptance_criteria(t)) for t in [run.text, *written]), run.text[-600:])
+
+
+# A criterion a test can check: a median call and what it returns (a number) or raises.
+MEDIAN_OUTPUT = re.compile(r"median\(\s*\[[^\]]*\]\s*\)`?\s*(?:==|=|→|->|returns?|is|gives|should (?:return|be))\s*`?-?\d"
+                           r"|median\(\s*\[\s*\]\s*\)`?\s*(?:raises?|should raise)\s*`?\w+", re.IGNORECASE)
+
+
+def testable_median(items):
+    """The acceptance criteria that name a median call on a given list and its expected output: at least two (an
+    odd and an even list, or a list and the empty-list error), else []."""
+    found = [i for i in items if MEDIAN_OUTPUT.search(i)]
+    return found if len(found) >= 2 else []
 
 
 CRITERIA_HEAD = re.compile(r"^\s*(?:#+\s*|\*\*)?acceptance criteria\b.*$", re.IGNORECASE | re.MULTILINE)
@@ -579,14 +594,17 @@ def _carries(text, patterns):
 
 
 def _proven(section):
-    """A part report that shows concrete proof: a line under its head that names something observed."""
-    return any(re.match(r"\s*(?:[-*+]|\d+[.)])\s", l) and OBSERVED.search(l) for l in section.splitlines()[1:])
+    """A part report that shows concrete proof: an evidence line under its head that names something observed. A
+    `not proven` line is no proof, whatever figures it holds."""
+    return any(re.match(r"\s*(?:[-*+]|\d+[.)])\s", l) and not re.match(r"\s*(?:[-*+]|\d+[.)])\s+(?:\*\*)?not proven", l, re.I)
+               and OBSERVED.search(l) for l in section.splitlines()[1:])
 
 
 def _reports(section, ask, in_words=None):
-    """A report carries its ask in the ask's own words, or names the part by what it does (in_words, the card's
-    patterns) and backs it with concrete proof on an evidence line."""
-    return _carries(section, ask) or bool(in_words and _carries(section, in_words) and _proven(section))
+    """A report carries its ask in the ask's own words, or names its part by what it does (in_words, the card's
+    patterns) in its own head line, with concrete proof on an evidence line under that head."""
+    head = section.splitlines()[0] if section else ""
+    return _carries(section, ask) or bool(in_words and _carries(head, in_words) and _proven(section))
 
 
 def expect_report(c, run, asks, card=None, before=(), card_asks=None):
