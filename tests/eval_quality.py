@@ -648,7 +648,7 @@ def judge_vote(prompt, names, ledger):
 
 
 def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_budget=SESSION_BUDGET_USD,
-               judge_calls=JUDGE_CALLS):
+               judge_calls=JUDGE_CALLS, session_timeout_s=None):
     """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
     the cap was reached before it started."""
     meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
@@ -669,7 +669,7 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
             extra = {"allow_dirs": beside}
             if (sandbox.parent / "improve-data").is_dir():  # qs-cost-report seeds ../improve-data
                 extra["improve_data_dir"] = sandbox.parent / "improve-data"
-        opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
+        opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=session_timeout_s or int(meta.get("timeout_seconds", 900)),
                               transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
         row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model,
                "session_cost": 0.0, "judge_cost": 0.0, "judge_calls": judge_calls}
@@ -681,6 +681,9 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
             row.update(cost=step.cost_usd, session_cost=step.cost_usd, seconds=step.wall_s,
                        error="session error" if step.is_error else None)
             final = step.text
+        except subprocess.TimeoutExpired:  # a slow model ran out of time: what it did so far is judged as the run
+            row.update(seconds=opts.timeout_s, error=f"session timed out after {opts.timeout_s} s")
+            final = ""
         except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
             row["error"], final, started = repr(e)[:300], "", False
     finally:
@@ -716,7 +719,7 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
 
 
 def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None, session_budget=SESSION_BUDGET_USD,
-               judge_calls=JUDGE_CALLS):
+               judge_calls=JUDGE_CALLS, session_timeout_s=None):
     """Both arms through a session driver. Returns (rows, cost, partial)."""
     out = as_root(out)
     driver = drivers.load(agent)
@@ -727,7 +730,7 @@ def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None, 
     jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out, ledger, pause,
-                                                      session_budget, judge_calls), jobs))
+                                                      session_budget, judge_calls, session_timeout_s), jobs))
     rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
     partial = any(r is None or r["error"] for r in done) or ledger.refused > 0
     return rows, ledger.spent, partial
@@ -820,6 +823,9 @@ def build_parser():
     parser.add_argument("--judge-calls", type=int, choices=(1, JUDGE_CALLS), default=JUDGE_CALLS,
                         help="tool-free Opus calls per run (default 3, an item passes on 2 of 3; 1: on that one "
                              "vote). Driver backends only; plugin eval keeps its own judging")
+    parser.add_argument("--session-timeout-s", type=int,
+                        help="seconds each session may run, in place of the case's timeout_seconds (a slow local "
+                             "model needs more); a session that runs out is judged on what it did")
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
     parser.add_argument("--session-budget-usd", type=float, default=SESSION_BUDGET_USD,
                         help="most one paid session may spend, reserved from the cap while it runs (default "
@@ -856,7 +862,8 @@ def main(argv=None):
         print(f"{args.backend} · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
         rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out,
                                          agent=args.backend, model=args.model,
-                                         session_budget=args.session_budget_usd, judge_calls=args.judge_calls)
+                                         session_budget=args.session_budget_usd, judge_calls=args.judge_calls,
+                                         session_timeout_s=args.session_timeout_s)
     else:
         got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out)
         if isinstance(got, str):

@@ -840,3 +840,46 @@ class EvidenceAndFailures(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TimedOutSession(unittest.TestCase):
+    # A slow local model can run out of time mid-work; what it did is still a result: its transcript and project are
+    # judged, the row says it timed out, and the report is partial.
+    def test_a_timed_out_session_is_judged_on_what_it_did(self):
+        driver = q.drivers.load("opencode")
+        made = []
+
+        def start(message, sandbox, opts):
+            opts.transcript('{"type": "text", "part": {"type": "text", "text": "Working on it."}}')
+            raise subprocess.TimeoutExpired(["opencode"], opts.timeout_s)
+
+        def vote(prompt, names, ledger):
+            made.append(prompt)
+            return {n: False for n in names}, 0.1, None
+        items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+        with mock.patch.object(driver, "start", start), mock.patch.object(q, "judge_vote", vote), home_tmp() as d:
+            row = q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate(),
+                               judge_calls=1, session_timeout_s=42)
+        self.assertEqual(len(made), 1)
+        self.assertIn("Working on it.", made[0])
+        self.assertEqual(row["error"], "session timed out after 42 s")
+        self.assertEqual(row["seconds"], 42)
+
+    def test_the_session_timeout_option_overrides_the_case(self):
+        self.assertIsNone(q.build_parser().parse_args(["vague-summary"]).session_timeout_s)
+        self.assertEqual(q.build_parser().parse_args(["vague-summary", "--session-timeout-s", "2400"])
+                         .session_timeout_s, 2400)
+        driver = q.drivers.load("opencode")
+        seen = []
+
+        def start(message, sandbox, opts):
+            seen.append(opts.timeout_s)
+            return fake_step(0.0)
+        items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+        with mock.patch.object(driver, "start", start), mock.patch.object(q, "judge_vote", fake_vote(0.1)), \
+                home_tmp() as d:
+            q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate(),
+                         judge_calls=1)
+            q.driver_run(driver, "vague-summary", "raw", 2, items, q.Path(d), q.Ledger(5), q.drivers.Gate(),
+                         judge_calls=1, session_timeout_s=2400)
+        self.assertEqual(seen, [900, 2400])
