@@ -63,6 +63,17 @@ $claude_dir by hand, then remove that lock folder and try again." >&2
 # The folder's real location, following a symbolic link to it (or to a folder above it).
 real_dir() { (cd "$1" && pwd -P); }
 
+# Every entry's device:inode under a folder, the folder included, links not followed; any read error fails.
+# Python, not stat(1): BSD stat takes -f and GNU stat -c, so neither form works on both macOS and Linux.
+dev_inodes() {
+  python3 -c 'import os, sys
+def fail(e): raise e
+for root, dirs, files in os.walk(sys.argv[1], onerror=fail):
+    for name in dirs + files:
+        s = os.lstat(os.path.join(root, name)); print(f"{s.st_dev}:{s.st_ino}")
+s = os.lstat(sys.argv[1]); print(f"{s.st_dev}:{s.st_ino}")' "$1"
+}
+
 # True when no file of the copy shares storage (device and inode) with a file of the original, and neither folder is
 # inside the other once links are followed.
 independent() {
@@ -72,8 +83,7 @@ independent() {
   case "$a/" in "$b/"*) return 1 ;; esac
   [ ! -L "$2" ] || return 1
   local shared
-  shared="$( { (cd "$a" && find . -exec stat -f '%d:%i' {} +) | LC_ALL=C sort -u; \
-               (cd "$b" && find . -exec stat -f '%d:%i' {} +) | LC_ALL=C sort -u; } | LC_ALL=C sort | uniq -d)" \
+  shared="$( { dev_inodes "$a" | LC_ALL=C sort -u; dev_inodes "$b" | LC_ALL=C sort -u; } | LC_ALL=C sort | uniq -d)" \
     || return 1
   [ -z "$shared" ]
 }
