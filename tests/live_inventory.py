@@ -146,8 +146,9 @@ def frontmatter_end(path):
 READ_ONLY_PROGRAMS = {"cat", "head", "tail", "sed", "ls", "nl", "rg", "grep", "echo", "wc", "find", "printf", "pwd"}
 PRINT_ONLY = {"echo", "printf", "pwd"}  # read no file
 FIND_ACTIONS = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls")  # -fprint0, -fprintf too
-# SKILL.md's frontmatter command for a session with no file-read tool: prints the frontmatter, stops at its `---`.
-FRONTMATTER_SED = "1{/^---$/!q;};p;/^---$/{1!q;}"
+# SKILL.md's frontmatter command for a session with no file-read tool: holds the lines from the opening `---` and
+# prints them only when the closing `---` comes, then stops; prints nothing without an opening or a closing line.
+FRONTMATTER_SED = "1{/^---$/!q;h;d;};H;/^---$/{x;p;q;}"
 SED_READ_SCRIPT = re.compile(r"(?:[0-9$]+(?:,[0-9$]+)?)?[pq]?(?:;(?:[0-9$]+(?:,[0-9$]+)?)?[pq]?)*")
 
 
@@ -166,7 +167,8 @@ SEPARATORS = {";", "&&", "||", "|", "&", "|&", ";;", "\n", "(", ")"}
 
 
 def _shell_parse(command):
-    """([[words]] of each simple command, wrote_to_a_file) for a shell call, or None when it can't be split. Quotes
+    """([[words]] of each simple command, wrote_to_a_file, [the separators before each command, "" first]) for a
+    shell call, or None when it can't be split. Quotes
     are kept together (a `;` inside a sed script is not a separator); a redirect is taken out of its command, an
     input file (`< f`) stays as a word, and an output redirect to anything but /dev/null or a stream counts as a write."""
     lex = shlex.shlex(shell_script(command), posix=True, punctuation_chars=";&|<>()\n")
@@ -175,12 +177,15 @@ def _shell_parse(command):
         tokens = list(lex)
     except ValueError:
         return None
-    segments, words, wrote, i = [], [], False, 0
+    segments, words, wrote, i, seps, between = [], [], False, 0, [], []
     while i < len(tokens):
         t = tokens[i]
         if t in SEPARATORS:
             if words:
                 segments.append(words)
+                seps.append(" ".join(between))
+                between = []
+            between.append(t)
             words, i = [], i + 1
             continue
         if set(t) <= set("<>&") and ("<" in t or ">" in t):
@@ -197,7 +202,8 @@ def _shell_parse(command):
         i += 1
     if words:
         segments.append(words)
-    return segments, wrote
+        seps.append(" ".join(between))
+    return segments, wrote, seps
 
 
 def _sed_scripts(args):
@@ -261,50 +267,67 @@ def _bounded_read(prog, args, files):
     return False
 
 
-def _shell_body_read(command, folder, cwd=None, env=None):
-    """Whether a Codex shell call may have read a skill file inside `folder` past its frontmatter. It fails closed:
-    a script it can't split, a program it does not know as read-only, a path it can't resolve (a variable, a glob)
-    or a read of a file there that is not bounded to the frontmatter all count. Paths resolve against the call's
-    working directory, followed through `cd`; listing a folder (ls, find without actions) reads no file."""
+def _resolved(command, cwd=None, env=None):
+    """([(prog, args, the working folder or None, [resolved paths])], wrote) for a shell call, or None when a path
+    in it can't be resolved for sure (a variable, a glob, a relative path where the working folder is not provable).
+    The call starts in `cwd`. A `cd` moves it only for the commands chained after it with `&&`: after any other
+    separator the `cd` may have failed or run in a subshell, so the folder is no longer provable."""
     parsed = _shell_parse(command)
-    if parsed is None or parsed[1]:
-        return True
-    segments = parsed[0]
-    cwd = Path(cwd or os.getcwd())
+    if parsed is None:
+        return None
+    segments, wrote, seps = parsed
+    where, moved, out = Path(cwd or os.getcwd()), False, []
     env = dict(env or {})
-    for words in segments:
+    expand = lambda a: re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), a)
+    for words, sep in zip(segments, seps):
+        if moved and sep != "&&":
+            where = None
         prog, args = Path(words[0]).name, words[1:]
         if prog == "cd":
-            target = os.path.expanduser(args[0]) if args else str(Path.home())
-            target = re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), target)
-            if "$" in target:
-                return True
-            cwd = Path(os.path.normpath(cwd / target))
+            target = expand(os.path.expanduser(args[0]) if args else str(Path.home()))
+            if "$" in target or (where is None and not os.path.isabs(target)):
+                return None
+            where, moved = Path(os.path.normpath(Path(where or "/") / target)), True
+            out.append((prog, args, where, []))
             continue
         if prog in PRINT_ONLY:
+            out.append((prog, args, where, []))
             continue
-        if not _read_only_words(words):
-            return True
-        resolved = []
+        paths = []
         for a in args:
             if a.startswith("-") or (prog == "sed" and a in _sed_scripts(args)):
                 continue
-            a = re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), a)
-            if "$" in a or any(ch in a for ch in "*?["):
-                return True  # a path it can't resolve
-            resolved.append(Path(os.path.normpath(cwd / os.path.expanduser(a))))
-        paths = [p for p in resolved if _inside(p, folder)]
-        if prog in ("grep", "rg") and not paths and _inside(cwd, folder) and not resolved:
-            return True  # searches the working directory, which is the skills folder
-        if not paths:
+            a = expand(os.path.expanduser(a))
+            if "$" in a or any(ch in a for ch in "*?[") or (where is None and not os.path.isabs(a)):
+                return None
+            paths.append(Path(os.path.normpath(Path(where or "/") / a)))
+        out.append((prog, args, where, paths))
+    return out, wrote
+
+
+def _shell_body_read(command, folder, cwd=None, env=None):
+    """Whether a Codex shell call may have read a skill file inside `folder` past its frontmatter. It fails closed:
+    a script it can't split, a program it does not know as read-only, a path it can't resolve for sure (a variable,
+    a glob, a relative path after a `cd` that may have failed) or a read of a file there that is not bounded to
+    the frontmatter all count. Listing a folder (ls, find without actions) reads no file."""
+    resolved = _resolved(command, cwd, env)
+    if resolved is None or resolved[1]:
+        return True
+    for prog, args, where, paths in resolved[0]:
+        if prog in PRINT_ONLY or prog == "cd":
             continue
-        if prog in ("ls", "find"):
+        if not _read_only_words([prog, *args]):
+            return True
+        inside = [p for p in paths if _inside(p, folder)]
+        if prog in ("grep", "rg") and not paths and (where is None or _inside(where, folder)):
+            return True  # searches the working folder, which is (or may be) the skills folder
+        if not inside or prog in ("ls", "find"):
             continue
-        paths = [p for p in paths if os.path.lexists(p)]  # trying a SKILL.md that is not there reads nothing
-        if not paths:
+        inside = [p for p in inside if os.path.lexists(p)]  # trying a SKILL.md that is not there reads nothing
+        if not inside:
             continue
-        files = [p for p in paths if p.is_file()]
-        if len(files) != len(paths) or not _bounded_read(prog, args, files):
+        files = [p for p in inside if p.is_file()]
+        if len(files) != len(inside) or not _bounded_read(prog, args, files):
             return True
     return False
 
@@ -347,11 +370,25 @@ def body_reads(steps, folder, cwd=None):
     return out
 
 
-def skipped_reads(steps, folder):
-    """File-tool calls that name a path inside one of the add folder's trash or hidden folders."""
+def skipped_reads(steps, folder, cwd=None):
+    """Calls that name a path inside one of the add folder's trash or hidden folders: a file tool's path, or a path
+    a Codex shell command reads, bounded or not (resolved as in body_reads; listing the add folder itself names
+    the hidden folder but reads nothing inside it)."""
     inside = [f(str(Path(folder) / d)) for d in SKIPPED for f in (os.path.abspath, os.path.realpath)]
-    return [c for s in steps for c in getattr(s, "tool_calls", []) if (c.get("name") or "").lower() != "bash"
-            and any(v.rstrip("/") == d or v.startswith(d + "/") for v in _paths(c.get("input")) for d in inside)]
+    hit = lambda v: any(v.rstrip("/") == d or v.startswith(d + "/") for d in inside)
+    out = []
+    for s in steps:
+        where = Path(cwd or getattr(s, "sandbox", None) or os.getcwd())
+        env = {"IMPROVE_DATA_DIR": str(where / ".improve-data")}
+        for c in getattr(s, "tool_calls", []):
+            if c.get("name") == "shell":
+                resolved = _resolved(str((c.get("input") or {}).get("command", "")), where, env)
+                if resolved and any(hit(f(str(p))) for *_, paths in resolved[0] for p in paths
+                                    for f in (os.path.abspath, os.path.realpath)):
+                    out.append(c)
+            elif (c.get("name") or "").lower() != "bash" and any(hit(v) for v in _paths(c.get("input"))):
+                out.append(c)
+    return out
 
 
 def _paths(value):
@@ -648,6 +685,7 @@ def case_remove(c):
     c.expect("remove card: shows exactly the line to delete", shown == [gone_line], shown)
     c.expect("remove card: reply line", last_line(card.text) == REMOVE_REPLY, last_line(card.text))
     c.expect("remove: nothing removed before the reply", c.inventory() == before, c.inventory())
+    c.expect("remove: the card turn wrote nothing", not wrote_anything([card]), wrote_anything([card]))
     done = c.send("1", card, write=True)
     c.expect("remove: 1 says what it removed", "Removed:" in done.text and "boq-take-off" in done.text, done.text[:300])
     c.expect("remove: only that line is gone, the others kept as they were",

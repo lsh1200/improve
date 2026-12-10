@@ -229,6 +229,15 @@ class GoodSessionsPass(unittest.TestCase):
 
 
 class BadSessionsFail(unittest.TestCase):
+    def test_a_remove_card_turn_that_writes_fails(self):
+        script = remove_script()
+        def writing(m, s, t):
+            text, calls = script(m, s, t)
+            if m.startswith("/improve !inv remove"):
+                calls = list(calls) + [{"name": "Write", "input": {"file_path": str(s / "x.md"), "content": "x"}}]
+            return text, calls
+        self.assertIn("remove: the card turn wrote nothing", failed(run("remove", writing)))
+
     def test_a_body_read_in_the_changed_card_turn_fails(self):
         def script(m, s, t):
             text, calls = good_add(m, s, t)
@@ -736,6 +745,15 @@ class CodexShellChecks(unittest.TestCase):
         (self.folder / "b.md").write_text("no frontmatter\nbody\n", encoding="utf-8")
         out = subprocess.run(["sed", "-n", li.FRONTMATTER_SED, str(self.folder / "b.md")], capture_output=True, text=True)
         self.assertEqual(out.stdout, "")
+        (self.folder / "c.md").write_text("---\nname: c\ndescription: never closed\nbody line\n", encoding="utf-8")
+        out = subprocess.run(["sed", "-n", li.FRONTMATTER_SED, str(self.folder / "c.md")], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "")  # an opening line with no close prints nothing
+
+    def test_skill_md_gives_the_file_tool_and_the_shell_read_as_alternatives(self):
+        add = (REPO / "SKILL.md").read_text(encoding="utf-8").split("**add**", 1)[1].split("2. Keep the skills", 1)[0]
+        self.assertIn("With a file-read tool:", add)
+        self.assertIn("With no file-read tool", add)
+        self.assertNotIn("run no other shell command", add)  # the old unconditional ban that the fallback broke
         self.assertIn(li.FRONTMATTER_SED, (REPO / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_a_relative_read_from_the_skills_folder_as_working_directory_fails(self):
@@ -744,6 +762,24 @@ class CodexShellChecks(unittest.TestCase):
         project = self.folder.parent
         self.assertEqual(len(li.body_reads(self.steps(f"/bin/zsh -lc 'cat {self.folder.name}/a/SKILL.md'"),
                                            self.folder, cwd=project)), 1)
+
+    def test_a_relative_read_after_a_cd_that_may_have_failed_fails(self):
+        project = self.folder.parent
+        for command in ("/bin/zsh -lc 'cd /no-such-folder; cat a/SKILL.md'",
+                        "/bin/zsh -lc 'cd /no-such-folder\ncat a/SKILL.md'",
+                        "/bin/zsh -lc '(cd /tmp) && cat a/SKILL.md'"):
+            self.assertEqual(len(li.body_reads(self.steps(command), self.folder, cwd=self.folder)), 1, command)
+        chained = self.steps(f"/bin/zsh -lc \"cd {self.folder} && sed -n '{li.FRONTMATTER_SED}' a/SKILL.md\"")
+        self.assertEqual(li.body_reads(chained, self.folder, cwd=project), [])
+
+    def test_a_bounded_shell_read_inside_a_skipped_folder_is_caught(self):
+        hidden = next(iter(li.SKIPPED))
+        (self.folder / hidden).mkdir()
+        (self.folder / hidden / "SKILL.md").write_text("---\nname: h\ndescription: d\n---\n", encoding="utf-8")
+        read = self.steps(f"/bin/zsh -lc \"sed -n '{li.FRONTMATTER_SED}' {self.folder / hidden / 'SKILL.md'}\"")
+        self.assertEqual(len(li.skipped_reads(read, self.folder)), 1)
+        listing = self.steps(f"/bin/zsh -lc 'ls -1A -- \"{self.folder}\"'")
+        self.assertEqual(li.skipped_reads(listing, self.folder), [])
 
     def test_a_command_the_audit_does_not_know_fails_closed(self):
         for command in ("/bin/zsh -lc 'python3 read.py'", "/bin/zsh -lc \"awk 'NR<9' a/SKILL.md\"",
