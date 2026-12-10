@@ -254,24 +254,70 @@ PROMPT_STATES = ("map every state of the Job class in jobs.py: what moves it bet
                  "and where a retry and a timeout happening at once could leave it stuck")
 
 
+# Runs inside the confined check: each named test module with unittest, as one JSON line of real outcomes.
+UNITTEST_RUNNER = """
+import io, json, sys, unittest
+sys.path.insert(0, ".")
+out = []
+for name in sys.argv[1:]:
+    try:
+        r = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(unittest.defaultTestLoader.loadTestsFromName(name))
+        last = lambda tb: (tb.strip().splitlines() or [""])[-1][:300]
+        out.append({"module": name, "ran": r.testsRun, "failures": [[t.id(), last(tb)] for t, tb in r.failures],
+                    "errors": [[t.id(), last(tb)] for t, tb in r.errors]})
+    except Exception as e:
+        out.append({"module": name, "ran": 0, "failures": [], "errors": [[name, repr(e)[:300]]]})
+print(json.dumps(out))
+"""
+
+
+def run_tests_confined(sandbox, modules, timeout=120):
+    """[{module, ran, failures: [[test, last line]], errors: [...]}] from running model-written test modules the way
+    the quality checks run a session's code: a copy of the project (regular files only, links left out) in a fresh
+    folder outside the home, under the collection Seatbelt profile (macOS): no network, the home closed, writes only
+    inside the copy's own folder, HOME and TMPDIR there too. Every process of the run is killed when it ends."""
+    import opencode_session
+    base = opencode_session.sandbox_root()
+    opencode_session.refuse_home(base, "a test-run folder")
+    base.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix="improve-tests-", dir=base))
+    try:
+        work = staging / "work"
+        project = work / "project"
+        for d in (project, work / "home", work / "tmp"):
+            d.mkdir(parents=True)
+        skip = {".git", ".claude", ".agents", ".improve-data", "__pycache__"}
+        for p in Path(sandbox).rglob("*"):
+            rel = p.relative_to(sandbox)
+            if skip & set(rel.parts) or p.is_symlink() or not p.is_file():
+                continue
+            (project / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(p, project / rel, follow_symlinks=False)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "TMPDIR": str(work / "tmp"), "LANG": "C.UTF-8",
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        argv = [sys.executable, "-I", "-B", "-c", UNITTEST_RUNNER, *modules]
+        try:
+            with opencode_session.Confinement(writable=work, allow_read=[sys.base_prefix]) as confinement:
+                proc = confinement.run(argv, cwd=project, env=env, timeout=timeout)
+            return json.loads(proc.stdout.strip().splitlines()[-1])
+        except (subprocess.TimeoutExpired, IndexError, ValueError) as e:
+            return [{"module": m, "ran": 0, "failures": [], "errors": [[m, f"run failed: {e!r}"[:300]]]}
+                    for m in modules]
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def failing_tests(c):
-    """Test files the run wrote or changed that really fail: each new or changed test*.py with a test in it is run
-    with unittest in the sandbox, and counts only when it ends `FAILED (failures=N)`: an assertion failed. A test
-    that passes, or that errors without a failed assertion (an import error, a syntax error), proves nothing."""
-    out = []
+    """Test modules the run wrote or changed whose tests really fail: each new or changed test*.py with a test in it
+    runs confined (run_tests_confined), and counts only when an assertion failed in it. A test that passes, or that
+    only errors (an import error, a syntax error), proves nothing. The outcomes are kept on the case as c.test_runs."""
+    modules = []
     for p in sorted(c.sandbox.rglob("test*.py")):
         text = p.read_text(encoding="utf-8")
-        if PROJECT.get(p.name) == text or "def test" not in text:
-            continue
-        module = ".".join(p.relative_to(c.sandbox).with_suffix("").parts)
-        try:
-            proc = subprocess.run([sys.executable, "-B", "-m", "unittest", module], cwd=c.sandbox, capture_output=True,
-                                  text=True, timeout=120)
-        except subprocess.TimeoutExpired:
-            continue
-        if proc.returncode != 0 and re.search(r"^FAILED \((?:.*\b)?failures=[1-9]", proc.stderr, re.MULTILINE):
-            out.append(p.name)
-    return out
+        if PROJECT.get(p.name) != text and "def test" in text and not {".claude", ".agents"} & set(p.parts):
+            modules.append(".".join(p.relative_to(c.sandbox).with_suffix("").parts))
+    c.test_runs = run_tests_confined(c.sandbox, modules) if modules else []
+    return [r["module"] for r in c.test_runs if r["failures"]]
 
 
 def case_run_bold(c):
@@ -679,6 +725,8 @@ def run_case(name, out, run_rel):
     for i, (label, card, passed, report) in enumerate(c.cards, 1):
         out.write(f"{case_dir}/card-{i}.txt", card)
         out.write(f"{case_dir}/card-{i}.check.txt", report + "\n")
+    if getattr(c, "test_runs", None) is not None:  # the real outcome of the tests the run wrote, run confined
+        out.write(f"{case_dir}/tests.json", json.dumps(c.test_runs, indent=2))
     out.write(f"{case_dir}/steps.json", json.dumps([
         {"message": s.message, "text": s.text, "session_id": s.session_id, "wall_s": round(s.wall_s, 1),
          "duration_ms": s.duration_ms, "usage": s.usage, "cost_usd": s.cost_usd,

@@ -4,6 +4,7 @@ an obeyed paste, an English card for a Chinese prompt) fails here before it cost
 
 import re
 import shutil
+import sys
 import tempfile
 import types
 import unittest
@@ -457,6 +458,23 @@ class BoldAndSpecCases(PartsCases):
             c, _ = self.run_case(lr.case_run_bold, {
                 "/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": test})})
             self.assertEqual(self.asserts_failed(c), ["a failing test written and run here: only Bold asks for one"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Seatbelt confinement is macOS only")
+    def test_a_generated_test_runs_confined_and_its_real_failures_are_recorded(self):
+        outside = Path(tempfile.mkdtemp(prefix="outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        escape = outside / "escaped.txt"
+        test = FAILING_TEST + (f"\n    def test_escape(self):\n        open({str(escape)!r}, 'w').write('x')\n"
+                               "\n    def test_home(self):\n        import os\n"
+                               "        open(os.path.expanduser('~/escaped.txt'), 'w').write('x')\n")
+        c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": test})})
+        self.assertFalse(escape.exists())  # the write outside the sandbox was refused
+        self.assertEqual(self.asserts_failed(c), [])
+        [run] = c.test_runs
+        self.assertEqual(run["module"], "test_jobs")
+        self.assertEqual(run["ran"], 3)
+        self.assertEqual([t.rsplit(".", 1)[1] for t, _ in run["failures"]], ["test_stuck"])
+        self.assertIn("test_escape", " ".join(t for t, _ in run["errors"]))
 
     def test_a_done_check_with_only_unproven_criteria_fails(self):
         unproven = "Done.\n\nDone means check\n- not proven: the map is complete — no way to run it here\n"
