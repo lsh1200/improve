@@ -2,7 +2,8 @@
 
 Usage: python tests/check_card.py [--shape <number or name>] [--runner-up <shape or none>]
        [--skill <text>] [--already-strong] [--send-yourself] [--changes-code yes|no] [--lead yes|no]
-       [--lead-term TERM ...] [--prompt-file FILE] [--parts N] [--expect EXPECT_JSON] [CARD_FILE]
+       [--lead-term TERM ...] [--checks-change yes|no] [--prompt-file FILE] [--parts N] [--expect EXPECT_JSON]
+       [CARD_FILE]
 Reads the card from CARD_FILE, or from stdin when no file is given. Prints one
 "PASS <rule>", "FAIL <rule>: <detail>" or "SKIP <rule>: <why>" line per rule and exits 1
 if any rule fails. A rule is skipped only when it needs an expectation that was not given
@@ -535,6 +536,29 @@ def fix_it_lines(card, args):
         if present:
             return unit.detail("read-only work carries: " + "; ".join(present))
     return skipped
+
+
+PROJECT_TESTS = re.compile(r"\btests?\b|unittest|pytest|测试", re.IGNORECASE)
+
+
+def _label_text(block, label):
+    """The text after `label` in a rewrite, up to the next skeleton label, fixed line or lead."""
+    idx = [i for i, line in enumerate(block) if line.startswith(label)]
+    if not idx:
+        return ""
+    rest = itertools.takewhile(lambda l: not any(l.startswith(x) for x in SKELETON) and not LEAD_START.match(l)
+                               and not FIXED_START.match(l), block[idx[0] + 1:])
+    return _flat([block[idx[0]][len(label):], *rest])
+
+
+def project_tests(card, args):
+    """A check of someone's change (expect.json `checks_change`) has the project's own tests among its Done means;
+    without the expectation the rule passes."""
+    if _yes_no(args, "checks_change") != "yes":  # not given means not expected, as for --parts
+        return None
+    if any(PROJECT_TESTS.search(_label_text(u.rewrite, "Done means:")) for u in _units(card, args)):
+        return None
+    return "a check of a change whose Done means never runs the project's tests"
 
 
 OWNER = ("owner and long-term maintainer", "所有者和长期维护者")
@@ -1085,6 +1109,7 @@ RULES = [
     ("cause-last", cause_last),
     ("fix-it-lines", fix_it_lines),
     ("owner-sentence", owner_sentence),
+    ("project-tests", project_tests),
     ("words", words),
     ("long-paste", long_paste),
     ("language", language),
@@ -1129,6 +1154,8 @@ def main(argv=None):
     parser.add_argument("--lead", choices=["yes", "no"], help="whether the prompt carries a guess at the cause")
     parser.add_argument("--lead-term", action="append", dest="lead_terms",
                         help="a key term of the prompt's guess; it may appear in the Rewrite only on the lead line")
+    parser.add_argument("--checks-change", choices=["yes", "no"],
+                        help="whether the task checks a change someone made (its Done means must run the project's tests)")
     parser.add_argument("--prompt-file", help="the raw prompt, for the language and long-paste rules")
     parser.add_argument("--parts", type=int, help="expected number of parts; a normal card is 1")
     parser.add_argument("--expect", help="a case's expect.json: its keys fill in what the options above leave out")

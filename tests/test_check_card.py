@@ -1190,3 +1190,61 @@ class SplitIsCountedStrictly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+CHANGE_CHECK_CARD = """\
+/improve · Check the number (11) · runner-up: none · Skill: pstack:benchmark-checklist not installed, fallback line used (built-in)
+
+Why: a measured figure to check. Assumed: the claim is about bench.py. Looked up: csvsummary/load.py, bench.py.
+
+You want: to know whether the csv.reader switch really made the summary 10x faster.
+
+Rewrite
+> Goal: the 10x speedup of the summary from the uncommitted csv.reader switch is confirmed or corrected with measured numbers.
+> Known: the pre-change load_orders is in git history (HEAD).
+> Constraints: report a failed check with its numbers and stop, because whether to change load.py is the user's call.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: the claim is marked confirmed or wrong against the measured before and after ratio of `python bench.py`.
+> Explain the number: what limits it, how many runs and their spread, and whether before and after ran under the same conditions.
+> Proof to show: the before and after timings.
+
+Bold
+> Re-run the measurement properly: alternate before and after in fresh processes.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+"""
+
+WITH_TESTS = CHANGE_CHECK_CARD.replace(
+    "ratio of `python bench.py`.",
+    "ratio of `python bench.py`, and `python -m unittest discover -s tests -t .` on the changed code fails no test "
+    "that did not fail before the change.")
+
+
+class ProjectTestsOnAChange(unittest.TestCase):
+    # Ticket 22 quality set, claimed-speedup: 2 of 3 improve runs built their own before/after comparison and never
+    # ran the project's tests on the changed code, because the card's Done means never asked for them.
+    def test_a_check_of_a_change_without_the_projects_tests_fails(self):
+        code, verdicts, out = run_checker(CHANGE_CHECK_CARD, "--shape", "11", "--checks-change", "yes")
+        self.assertEqual(verdicts.get("project-tests"), "FAIL", out)
+
+    def test_the_projects_tests_in_done_means_pass(self):
+        code, verdicts, out = run_checker(WITH_TESTS, "--shape", "11", "--checks-change", "yes")
+        self.assertEqual(verdicts.get("project-tests"), "PASS", out)
+        self.assertEqual(code, 0, out)
+
+    def test_tests_named_outside_done_means_do_not_count(self):
+        card = CHANGE_CHECK_CARD.replace("is in git history (HEAD).", "is in git history (HEAD); tests/ holds unittest tests.")
+        code, verdicts, out = run_checker(card, "--shape", "11", "--checks-change", "yes")
+        self.assertEqual(verdicts.get("project-tests"), "FAIL", out)
+
+    def test_not_a_check_of_a_change_or_no_expectation_passes(self):
+        code, verdicts, out = run_checker(CHANGE_CHECK_CARD, "--shape", "11", "--checks-change", "no")
+        self.assertEqual(verdicts.get("project-tests"), "PASS", out)
+        code, verdicts, out = run_checker(CHANGE_CHECK_CARD, "--shape", "11")
+        self.assertEqual(verdicts.get("project-tests"), "PASS", out)
+
+    def test_the_card_cases_that_check_a_change_expect_it(self):
+        import json
+        for case in ("w-claimed-number", "s11-3x-faster"):
+            with open(os.path.join(CASES_DIR, case, "expect.json"), encoding="utf-8") as f:
+                self.assertIs(json.load(f).get("checks_change"), True, case)
