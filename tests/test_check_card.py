@@ -1243,6 +1243,26 @@ class ProjectTestsOnAChange(unittest.TestCase):
         code, verdicts, out = run_checker(CHANGE_CHECK_CARD, "--shape", "11")
         self.assertEqual(verdicts.get("project-tests"), "PASS", out)
 
+    def done_means(self, text):
+        card = CHANGE_CHECK_CARD.replace("ratio of `python bench.py`.", "ratio of `python bench.py`. " + text)
+        return run_checker(card, "--shape", "11", "--checks-change", "yes")
+
+    def test_skipping_the_tests_or_running_them_only_before_the_change_fails(self):
+        # Codex review of 521431b: both passed because the rule only looked for the word "tests".
+        for text in ("Skip the project's tests; the timings are enough.",
+                     "The tests in tests/ pass on the committed version.",
+                     "There is no need to run the unittest suite on the changed code."):
+            code, verdicts, out = self.done_means(text)
+            self.assertEqual(verdicts.get("project-tests"), "FAIL", text + "\n" + out)
+
+    def test_the_suite_through_its_own_entry_point_on_the_changed_version_passes(self):
+        for text in ("`make check` passes on the changed code.",
+                     "`npm test` on the changed version fails no test that failed before.",
+                     "After the change, `pytest -q` passes.",
+                     "The project's test suite passes with the uncommitted change in place."):
+            code, verdicts, out = self.done_means(text)
+            self.assertEqual(verdicts.get("project-tests"), "PASS", text + "\n" + out)
+
     def test_the_card_cases_that_check_a_change_expect_it(self):
         import json
         for case in ("w-claimed-number", "s11-3x-faster"):

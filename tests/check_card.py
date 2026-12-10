@@ -538,7 +538,12 @@ def fix_it_lines(card, args):
     return skipped
 
 
-PROJECT_TESTS = re.compile(r"\btests?\b|unittest|pytest|测试", re.IGNORECASE)
+# The project's own suite, by any entry point; the changed version; and a sentence that says not to run it.
+SUITE = re.compile(r"\btests?\b|test suite|unittest|pytest|\bmake (?:check|test)\b|\b(?:npm|yarn|pnpm) (?:run )?test\b|"
+                   r"\b(?:cargo|go|mvn|gradle) test\b|\btox\b|\bnox\b|测试", re.IGNORECASE)
+CHANGED = re.compile(r"\bchang(?:ed|e in place)\b|after the change|with the (?:uncommitted )?change|modified|new version|"
+                     r"改动后|修改后", re.IGNORECASE)
+NOT_RUN = re.compile(r"\b(?:skip|skipping|without|no need|don't|do not|never|not run)\b|不用|不要|跳过", re.IGNORECASE)
 
 
 def _label_text(block, label):
@@ -552,13 +557,15 @@ def _label_text(block, label):
 
 
 def project_tests(card, args):
-    """A check of someone's change (expect.json `checks_change`) has the project's own tests among its Done means;
-    without the expectation the rule passes."""
+    """A check of someone's change (expect.json `checks_change`) has a Done means sentence that runs the project's own
+    suite, by whatever entry point, on the changed version; without the expectation the rule passes."""
     if _yes_no(args, "checks_change") != "yes":  # not given means not expected, as for --parts
         return None
-    if any(PROJECT_TESTS.search(_label_text(u.rewrite, "Done means:")) for u in _units(card, args)):
-        return None
-    return "a check of a change whose Done means never runs the project's tests"
+    for unit in _units(card, args):
+        for sentence in re.split(r"(?<=[.;。；])\s+|(?<=[。；])", _label_text(unit.rewrite, "Done means:")):
+            if SUITE.search(sentence) and CHANGED.search(sentence) and not NOT_RUN.search(sentence):
+                return None
+    return "a check of a change whose Done means never runs the project's own tests on the changed version"
 
 
 OWNER = ("owner and long-term maintainer", "所有者和长期维护者")
