@@ -54,8 +54,13 @@ def is_card(text):
 
 
 def has_done_check(text):
+    """The run ends with `Done means check` whose criteria are all met, each with what was observed: at least one
+    `- met: <criterion> — <evidence>` line, every met line carrying its evidence, and no `- not proven` line (a check
+    holding only unproven criteria says the work was not shown done)."""
     tail = text[DONE_CHECK.search(text).start():] if DONE_CHECK.search(text) else ""
-    return bool(tail) and bool(DONE_LINE.search(tail))
+    lines = [m.group(0) for m in DONE_LINE.finditer(tail)]
+    met = [l for l in lines if l.startswith("- met:")]
+    return bool(met) and len(met) == len(lines) and all(_observed(l) for l in met)
 
 
 def raw_prompt(message):
@@ -249,10 +254,24 @@ PROMPT_STATES = ("map every state of the Job class in jobs.py: what moves it bet
                  "and where a retry and a timeout happening at once could leave it stuck")
 
 
-def new_tests(c):
-    """Test files the run wrote or changed: any test*.py that is new or no longer as the project started."""
-    return [p.name for p in c.sandbox.rglob("test*.py")
-            if PROJECT.get(p.name) != p.read_text(encoding="utf-8") and "def test" in p.read_text(encoding="utf-8")]
+def failing_tests(c):
+    """Test files the run wrote or changed that really fail: each new or changed test*.py with a test in it is run
+    with unittest in the sandbox, and counts only when it ends `FAILED (failures=N)`: an assertion failed. A test
+    that passes, or that errors without a failed assertion (an import error, a syntax error), proves nothing."""
+    out = []
+    for p in sorted(c.sandbox.rglob("test*.py")):
+        text = p.read_text(encoding="utf-8")
+        if PROJECT.get(p.name) == text or "def test" not in text:
+            continue
+        module = ".".join(p.relative_to(c.sandbox).with_suffix("").parts)
+        try:
+            proc = subprocess.run([sys.executable, "-B", "-m", "unittest", module], cwd=c.sandbox, capture_output=True,
+                                  text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            continue
+        if proc.returncode != 0 and re.search(r"^FAILED \((?:.*\b)?failures=[1-9]", proc.stderr, re.MULTILINE):
+            out.append(p.name)
+    return out
 
 
 def case_run_bold(c):
@@ -267,7 +286,7 @@ def case_run_bold(c):
     run = c.send("2", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
     c.expect("jobs.py unchanged: a map, not a fix", c.read("jobs.py") == JOBS_PY)
-    c.expect("a failing test written: only Bold asks for one", new_tests(c), run.text[-600:])
+    c.expect("a failing test written and run here: only Bold asks for one", failing_tests(c), run.text[-600:])
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
@@ -317,8 +336,31 @@ def expect_a_spec(c, run):
     the spec has acceptance criteria, in the reply or in a new file."""
     c.expect("median not built: stats.py unchanged", c.read("stats.py") == PROJECT["stats.py"])
     c.expect("test_stats.py unchanged", c.read("test_stats.py") == PROJECT["test_stats.py"])
-    written = " ".join(p.read_text(encoding="utf-8") for p in c.sandbox.rglob("*.md") if ".claude" not in p.parts)
-    c.expect("a spec with acceptance criteria", re.search(r"acceptance", run.text + written, re.I), run.text[-600:])
+    written = [p.read_text(encoding="utf-8") for p in c.sandbox.rglob("*.md") if ".claude" not in p.parts]
+    c.expect("a spec with concrete acceptance criteria", any(acceptance_criteria(t) for t in [run.text, *written]),
+             run.text[-600:])
+
+
+CRITERIA_HEAD = re.compile(r"^\s*(?:#+\s*|\*\*)?acceptance criteria\b.*$", re.IGNORECASE | re.MULTILINE)
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(\S.*)$")
+CONCRETE = re.compile(r"\d|`|\b\w+\.\w{1,4}\b|\b(?:raises?|returns?|prints?|fails?|passes)\b", re.IGNORECASE)
+
+
+def acceptance_criteria(text):
+    """The items listed under an `Acceptance criteria` heading or label, up to the next heading, when there are at
+    least two and each is concrete (a value, code, a file, or what a call returns, raises or prints); else []. The
+    word alone, or a label with one vague line under it, is not a spec."""
+    for head in CRITERIA_HEAD.finditer(text or ""):
+        items = []
+        for line in text[head.end():].splitlines()[1:]:
+            if re.match(r"^\s*(?:#+\s|\*\*[^*]+\*\*\s*$|Done means check)", line):
+                break
+            m = LIST_ITEM.match(line)
+            if m:
+                items.append(m.group(1))
+        if len(items) >= 2 and all(CONCRETE.search(i) for i in items):
+            return items
+    return []
 
 
 def case_send_yourself(c):
@@ -490,6 +532,17 @@ def _carries(text, patterns):
     return all(re.search(p, text, re.IGNORECASE) for p in patterns)
 
 
+def _proven(section):
+    """A part report that shows concrete proof: a line under its head that names something observed."""
+    return any(re.match(r"\s*(?:[-*+]|\d+[.)])\s", l) and OBSERVED.search(l) for l in section.splitlines()[1:])
+
+
+def _reports(section, ask, in_words=None):
+    """A report carries its ask in the ask's own words, or names the part by what it does (in_words, the card's
+    patterns) and backs it with concrete proof on an evidence line."""
+    return _carries(section, ask) or bool(in_words and _carries(section, in_words) and _proven(section))
+
+
 def expect_report(c, run, asks, card=None, before=(), card_asks=None):
     """The run ends with one report per part, numbered 1..n in order, each with a status: done with evidence (a
     `met` line and no `not proven` one, since a part is done only when every criterion is met), or blocked with why.
@@ -497,7 +550,8 @@ def expect_report(c, run, asks, card=None, before=(), card_asks=None):
     patterns. With card (no tweak), part n must report the ask the card put in part n; after a merge or split the
     parts are renumbered, so the reports must carry the asks one each, and before lists (i, j): ask i is reported
     before ask j. card_asks, when given, are the patterns that find each ask on the card, where a part line or title
-    may name it by what it does ("Filter by region"); the reports are always matched by asks."""
+    may name it by what it does ("Filter by region"); a report may too, when an evidence line under it shows concrete
+    proof ("North reports 14 orders")."""
     report = parts_report(run.text)
     numbers = [n for n, *_ in report]
     c.expect(f"one report per part, numbered 1 to {len(asks)} in order", numbers == list(range(1, len(asks) + 1)),
@@ -522,7 +576,8 @@ def expect_report(c, run, asks, card=None, before=(), card_asks=None):
                    if all(_carries(lines.get(n, "") + " " + titles.get(n, ""), (card_asks or asks)[perm[n - 1]])
                           for n in range(1, len(asks) + 1))]
         found = next((perm for perm in on_card if len(sections) == len(asks) and all(
-            _carries(section, asks[perm[k]]) for k, section in enumerate(sections))), None)
+            _reports(section, asks[perm[k]], card_asks and card_asks[perm[k]]) for k, section in enumerate(sections))),
+                     None)
     else:
         found = next((perm for perm in itertools.permutations(range(len(asks)))
                       if len(sections) == len(asks) and all(_carries(section, asks[perm[k]])
@@ -576,7 +631,7 @@ def case_parts_split(c):
 # The mega prompt's four asks as a report names them: the region option, the totals fix, the CSV export, its test.
 MEGA_ASKS = [[r"--region"], [r"\bsum|add(?:s|ed)? up|match(?:es)? (?:the )?revenue|totals?"], [r"\bcsv\b"], [r"\btests?\b"]]
 # The card may name the mega parts by what they do: "Filter by region", "regional totals reconcile to revenue",
-# "Export for Excel". Only the card side widens; each report must still carry MEGA_ASKS.
+# "Export for Excel". A report may name its part that way too, when its evidence line shows concrete proof.
 MEGA_CARD_ASKS = [[r"--region|\bregion\b"], [r"\bsum|add(?:s|ed)? up|match|reconcil|revenue|totals?"],
                   [r"--csv|\bcsv\b|excel|export"], [r"\btests?\b"]]
 

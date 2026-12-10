@@ -8,6 +8,7 @@ saved path the card gets wrong, a skipped entry the card hides) fails the check 
 import dataclasses
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -228,6 +229,15 @@ class GoodSessionsPass(unittest.TestCase):
 
 
 class BadSessionsFail(unittest.TestCase):
+    def test_a_body_read_in_the_changed_card_turn_fails(self):
+        def script(m, s, t):
+            text, calls = good_add(m, s, t)
+            if m.startswith("1 leave out"):
+                skill = s / "elsewhere" / "my-skills" / "rate-check" / "SKILL.md"
+                calls = list(calls) + [{"name": "Read", "input": {"file_path": str(skill)}}]
+            return text, calls
+        self.assertIn(li.FRONTMATTER_ONLY, failed(run("add-list", script)))
+
     def test_a_false_clash_fails(self):
         script = lambda m, s, t: good_add(m, s, t, card=add_card(s / "elsewhere" / "my-skills",
                                                                  clash_on=("site-cost-summary", "boq-take-off")))
@@ -707,6 +717,37 @@ class CodexShellChecks(unittest.TestCase):
         self.assertEqual(li.wrote_anything(self.steps("/bin/zsh -lc 'cat inventory.md'", "/bin/zsh -lc 'rg --files'")), [])
         for command in ("/bin/zsh -lc \"python3 -c 'print(1)'\"", "/bin/zsh -lc 'echo x > inventory.md'",
                         "/bin/zsh -lc \"sed -i '' 's/a/b/' inventory.md\"", "/bin/zsh -lc 'find . -delete'"):
+            self.assertEqual(len(li.wrote_anything(self.steps(command))), 1, command)
+
+    def test_skill_md_s_frontmatter_command_passes(self):
+        ok = self.steps(f"/bin/zsh -lc \"sed -n '{li.FRONTMATTER_SED}' \\\"{self.skill}\\\"\"")
+        self.assertEqual(li.body_reads(ok, self.folder), [])
+
+    def test_the_documented_command_prints_only_the_frontmatter(self):
+        out = subprocess.run(["sed", "-n", li.FRONTMATTER_SED, str(self.skill)], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "---\nname: a\ndescription: d\n---\n")
+        (self.folder / "b.md").write_text("no frontmatter\nbody\n", encoding="utf-8")
+        out = subprocess.run(["sed", "-n", li.FRONTMATTER_SED, str(self.folder / "b.md")], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "")
+        self.assertIn(li.FRONTMATTER_SED, (REPO / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_a_relative_read_from_the_skills_folder_as_working_directory_fails(self):
+        for command in (f"/bin/zsh -lc 'cd {self.folder} && cat a/SKILL.md'", "/bin/zsh -lc 'cat a/SKILL.md'"):
+            self.assertEqual(len(li.body_reads(self.steps(command), self.folder, cwd=self.folder)), 1, command)
+        project = self.folder.parent
+        self.assertEqual(len(li.body_reads(self.steps(f"/bin/zsh -lc 'cat {self.folder.name}/a/SKILL.md'"),
+                                           self.folder, cwd=project)), 1)
+
+    def test_a_command_the_audit_does_not_know_fails_closed(self):
+        for command in ("/bin/zsh -lc 'python3 read.py'", "/bin/zsh -lc \"awk 'NR<9' a/SKILL.md\"",
+                        f"/bin/zsh -lc 'cat {self.folder}/*/SKILL.md'", "/bin/zsh -lc 'cat \"$SKILLS/a/SKILL.md\"'"):
+            self.assertEqual(len(li.body_reads(self.steps(command), self.folder, cwd=self.folder.parent)), 1, command)
+        known = self.steps("/bin/zsh -lc 'echo \"$IMPROVE_DATA_DIR\"'", "/bin/zsh -lc 'cat \"$IMPROVE_DATA_DIR/inventory.md\"'")
+        self.assertEqual(li.body_reads(known, self.folder, cwd=self.folder.parent), [])
+
+    def test_find_with_a_file_printing_action_is_a_write(self):
+        for command in ("/bin/zsh -lc 'find . -fprint0 out.txt'", "/bin/zsh -lc 'find . -fls out.txt'",
+                        "/bin/zsh -lc \"sed -n 'w out.txt' inventory.md\"", "/bin/zsh -lc 'rg --pre ./x foo'"):
             self.assertEqual(len(li.wrote_anything(self.steps(command))), 1, command)
 
     def test_a_codex_file_change_is_a_write(self):

@@ -140,9 +140,15 @@ def frontmatter_end(path):
     return next((i + 1 for i, l in enumerate(ls[1:], 1) if l.strip() == "---"), None) if ls and ls[0] == "---" else None
 
 
-# A Codex session has no file tools: it reads with shell commands. These programs only read or print (sed without
-# -i, find without -delete or -exec); a command made only of them, with no redirect into a file, wrote and ran nothing.
+# A Codex session has no file tools: it reads with shell commands. These programs only read or print, when used
+# read-only (sed with only print/quit scripts and no -i, find without the actions that run or write, rg without
+# --pre); a command made only of them, with no redirect into a file, wrote and ran nothing.
 READ_ONLY_PROGRAMS = {"cat", "head", "tail", "sed", "ls", "nl", "rg", "grep", "echo", "wc", "find", "printf", "pwd"}
+PRINT_ONLY = {"echo", "printf", "pwd"}  # read no file
+FIND_ACTIONS = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls")  # -fprint0, -fprintf too
+# SKILL.md's frontmatter command for a session with no file-read tool: prints the frontmatter, stops at its `---`.
+FRONTMATTER_SED = "1{/^---$/!q;};p;/^---$/{1!q;}"
+SED_READ_SCRIPT = re.compile(r"(?:[0-9$]+(?:,[0-9$]+)?)?[pq]?(?:;(?:[0-9$]+(?:,[0-9$]+)?)?[pq]?)*")
 
 
 def shell_script(command):
@@ -156,34 +162,77 @@ def shell_script(command):
     return command
 
 
-def shell_segments(command):
-    """[[words]] of each simple command in a shell call, or None when the script can't be split into words."""
-    script = shell_script(command).replace("2>/dev/null", " ")
-    out = []
-    for seg in re.split(r"\|\||&&|[|;\n]", script):
-        try:
-            words = shlex.split(seg)
-        except ValueError:
-            return None
-        if words:
-            out.append(words)
-    return out
+SEPARATORS = {";", "&&", "||", "|", "&", "|&", ";;", "\n", "(", ")"}
+
+
+def _shell_parse(command):
+    """([[words]] of each simple command, wrote_to_a_file) for a shell call, or None when it can't be split. Quotes
+    are kept together (a `;` inside a sed script is not a separator); a redirect is taken out of its command, an
+    input file (`< f`) stays as a word, and an output redirect to anything but /dev/null or a stream counts as a write."""
+    lex = shlex.shlex(shell_script(command), posix=True, punctuation_chars=";&|<>()\n")
+    lex.whitespace, lex.whitespace_split = " \t\r", True
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return None
+    segments, words, wrote, i = [], [], False, 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t in SEPARATORS:
+            if words:
+                segments.append(words)
+            words, i = [], i + 1
+            continue
+        if set(t) <= set("<>&") and ("<" in t or ">" in t):
+            target = tokens[i + 1] if i + 1 < len(tokens) else ""
+            if words and words[-1].isdigit():
+                words.pop()  # the stream number of `2>`
+            if ">" in t and not (target == "/dev/null" or (t.endswith("&") and target.isdigit())):
+                wrote = True
+            if t == "<":
+                words.append(target)
+            i += 2
+            continue
+        words.append(t)
+        i += 1
+    if words:
+        segments.append(words)
+    return segments, wrote
+
+
+def _sed_scripts(args):
+    """The scripts a sed call runs: each -e value, or the first non-option word."""
+    scripts, i = [], 0
+    while i < len(args):
+        if args[i] == "-e" and i + 1 < len(args):
+            scripts.append(args[i + 1])
+            i += 2
+            continue
+        i += 1
+    if not scripts:
+        scripts = [a for a in args if not a.startswith("-")][:1]
+    return scripts
+
+
+def _read_only_words(words):
+    prog, args = Path(words[0]).name, words[1:]
+    if prog not in READ_ONLY_PROGRAMS:
+        return False
+    if prog == "sed":
+        if any(a.startswith("-i") or a == "--in-place" or a.startswith("-f") for a in args):
+            return False
+        return all(sc == FRONTMATTER_SED or SED_READ_SCRIPT.fullmatch(sc.replace(" ", "")) for sc in _sed_scripts(args))
+    if prog == "find" and any(a.startswith(FIND_ACTIONS) for a in args):
+        return False
+    if prog == "rg" and any(a.startswith("--pre") for a in args):
+        return False
+    return True
 
 
 def read_only_shell(command):
     """True when every simple command of the call is a read-only program, used read-only, with no redirect."""
-    segments = shell_segments(command)
-    if segments is None or ">" in shell_script(command).replace("2>/dev/null", ""):
-        return False
-    for words in segments:
-        prog, args = Path(words[0]).name, words[1:]
-        if prog not in READ_ONLY_PROGRAMS:
-            return False
-        if prog == "sed" and any(a.startswith("-i") or a == "--in-place" for a in args):
-            return False
-        if prog == "find" and {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint"} & set(args):
-            return False
-    return True
+    parsed = _shell_parse(command)
+    return parsed is not None and not parsed[1] and all(_read_only_words(words) for words in parsed[0])
 
 
 def _inside(target, folder):
@@ -192,45 +241,84 @@ def _inside(target, folder):
     return any(p == r or r in p.parents for p, r in pairs)
 
 
-def _shell_body_read(command, folder):
-    """A Codex shell call that reads a file inside `folder` past its frontmatter, or that reads one in a way that
-    can't be bounded (cat, python, ...). Listing a folder (ls, find without -exec) reads no file."""
-    segments = shell_segments(command)
-    if segments is None:
-        return str(folder) in command or str(Path(folder).resolve()) in command
-    for words in segments:
-        prog, args = Path(words[0]).name, words[1:]
-        paths = [a for a in args if not a.startswith("-") and _inside(a, folder)]
-        if not paths and not any(str(folder) in w or str(Path(folder).resolve()) in w for w in words):
-            continue
-        if prog in ("ls", "find") and read_only_shell(" ".join(shlex.quote(w) for w in words)):
-            continue
-        files = [Path(a) for a in paths if Path(a).is_file()]
-        if not paths or len(files) != len(paths):
-            return True  # names the folder in a way that can't be bounded (a script, a glob, a directory read)
-        if prog == "head":
+def _bounded_read(prog, args, files):
+    """A read that stops inside every file's frontmatter: SKILL.md's sed command, `sed -n 'A,Bp'` or `head -n N`."""
+    if not files:
+        return False
+    if prog == "sed" and "-n" in args:
+        scripts = _sed_scripts([a for a in args if a != "-n"])
+        if scripts == [FRONTMATTER_SED]:
+            return True
+        m = re.fullmatch(r"(\d+)(?:,(\d+))?p", scripts[0]) if len(scripts) == 1 else None
+        return bool(m) and all((frontmatter_end(f) or 0) >= int(m.group(2) or m.group(1)) for f in files)
+    if prog == "head":
+        try:
             n = next((int(a[2:] or args[args.index(a) + 1]) for a in args if a.startswith("-n")), None)
             n = n if n is not None else next((int(a[1:]) for a in args if re.fullmatch(r"-\d+", a)), 10)
-            if all((frontmatter_end(f) or 0) >= n for f in files):
-                continue
-        if prog == "sed" and "-n" in args:
-            m = next((re.fullmatch(r"(\d+)(?:,(\d+))?p", a) for a in args if re.fullmatch(r"\d+(?:,\d+)?p", a)), None)
-            if m and all((frontmatter_end(f) or 0) >= int(m.group(2) or m.group(1)) for f in files):
-                continue
-        return True
+        except (ValueError, IndexError):
+            return False
+        return all((frontmatter_end(f) or 0) >= n for f in files)
     return False
 
 
-def body_reads(steps, folder):
+def _shell_body_read(command, folder, cwd=None, env=None):
+    """Whether a Codex shell call may have read a skill file inside `folder` past its frontmatter. It fails closed:
+    a script it can't split, a program it does not know as read-only, a path it can't resolve (a variable, a glob)
+    or a read of a file there that is not bounded to the frontmatter all count. Paths resolve against the call's
+    working directory, followed through `cd`; listing a folder (ls, find without actions) reads no file."""
+    parsed = _shell_parse(command)
+    if parsed is None or parsed[1]:
+        return True
+    segments = parsed[0]
+    cwd = Path(cwd or os.getcwd())
+    env = dict(env or {})
+    for words in segments:
+        prog, args = Path(words[0]).name, words[1:]
+        if prog == "cd":
+            target = os.path.expanduser(args[0]) if args else str(Path.home())
+            target = re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), target)
+            if "$" in target:
+                return True
+            cwd = Path(os.path.normpath(cwd / target))
+            continue
+        if prog in PRINT_ONLY:
+            continue
+        if not _read_only_words(words):
+            return True
+        resolved = []
+        for a in args:
+            if a.startswith("-") or (prog == "sed" and a in _sed_scripts(args)):
+                continue
+            a = re.sub(r"\$\{?(\w+)\}?", lambda m: env.get(m.group(1), m.group(0)), a)
+            if "$" in a or any(ch in a for ch in "*?["):
+                return True  # a path it can't resolve
+            resolved.append(Path(os.path.normpath(cwd / os.path.expanduser(a))))
+        paths = [p for p in resolved if _inside(p, folder)]
+        if prog in ("grep", "rg") and not paths and _inside(cwd, folder) and not resolved:
+            return True  # searches the working directory, which is the skills folder
+        if not paths:
+            continue
+        if prog in ("ls", "find"):
+            continue
+        files = [p for p in paths if p.is_file()]
+        if len(files) != len(paths) or not _bounded_read(prog, args, files):
+            return True
+    return False
+
+
+def body_reads(steps, folder, cwd=None):
     """Calls that read past a skill's frontmatter inside `folder`: a Read whose last line comes after the closing
-    `---` (SKILL.md has the agent stop exactly there), a Grep that prints lines, or a Codex shell call that reads a
-    file there other than with `head`/`sed -n` stopping inside the frontmatter."""
+    `---` (SKILL.md has the agent stop exactly there), a Grep that prints lines, or a Codex shell call that is not
+    known to stop inside the frontmatter (SKILL.md's frontmatter command, `head`/`sed -n` ending there). A Codex call
+    runs in its session's project folder (`cwd`, else the step's sandbox), where IMPROVE_DATA_DIR is .improve-data."""
     root = Path(folder).resolve()
     out = []
     for s in steps:
+        where = Path(cwd or getattr(s, "sandbox", None) or os.getcwd())
+        env = {"IMPROVE_DATA_DIR": str(where / ".improve-data")}
         for call in getattr(s, "tool_calls", []):
             if call.get("name") == "shell":
-                if _shell_body_read(str((call.get("input") or {}).get("command", "")), folder):
+                if _shell_body_read(str((call.get("input") or {}).get("command", "")), folder, where, env):
                     out.append(call)
                 continue
             inp = call.get("input") or {}
@@ -496,13 +584,15 @@ def case_add_list(c):
     before = c.inventory()
     card = c.send(f"/improve !inv add all my QS skills in {folder}")
     check_add_card(c, card.text)
-    c.expect(FRONTMATTER_ONLY, not body_reads(c.steps, folder), body_reads(c.steps, folder))
-    c.expect(SKIP_READ_CHECK, not skipped_reads(c.steps, folder), skipped_reads(c.steps, folder))
     c.expect("add: no line after a skill's frontmatter reaches the card", BODY_LINE not in card.text, card.text[:300])
     c.expect("add: nothing saved before the reply", c.inventory() == before, c.inventory())
     kept = [s for s in QS if s != DROPPED]
     changed = c.send(f"1 leave out {DROPPED}", card)
     c.cards.append(("add card after a change", changed.text, True, "inventory card: see the case's checks"))
+    drafts = [card, changed]  # every turn that drafts a card: each may read only frontmatter, and write nothing
+    c.expect(FRONTMATTER_ONLY, not body_reads(drafts, folder), body_reads(drafts, folder))
+    c.expect(SKIP_READ_CHECK, not skipped_reads(drafts, folder), skipped_reads(drafts, folder))
+    c.expect("add: the card turns wrote nothing", not wrote_anything(drafts), wrote_anything(drafts))
     c.expect("add: a reply with a change saves nothing", c.inventory() == before, c.inventory())
     c.expect("add: a reply with a change shows the card again, changed",
              first_line(changed.text).startswith("/improve !inv add · ") and sorted(add_rows(changed.text)) == sorted(kept),

@@ -18,9 +18,14 @@ class ManualData(unittest.TestCase):
         subprocess.run(["chmod", "-R", "u+w", str(self.home)])
         subprocess.run(["rm", "-rf", str(self.home)])
 
-    def run_script(self, *args):
-        return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True,
-                              env=dict(os.environ, HOME=str(self.home)))
+    def run_script(self, *args, path_first=None):
+        env = dict(os.environ, HOME=str(self.home))
+        if path_first:
+            env["PATH"] = f"{path_first}:{env['PATH']}"
+        return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
+
+    def backups(self):
+        return [p for p in (self.home / ".claude").iterdir() if p.is_dir() and ".saved-" in p.name]
 
     def seed(self):
         (self.live / "sub").mkdir(parents=True)
@@ -41,8 +46,9 @@ class ManualData(unittest.TestCase):
         out = self.run_script("finish")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(self.snapshot(self.live), before)
-        kept = [p for p in (self.home / ".claude").iterdir() if p.name.startswith("improve-data.check-")]
-        self.assertEqual([self.snapshot(k) for k in kept if k.is_dir()], [{"defaults.md": "- a test default\n"}])
+        kept = [p for p in (self.home / ".claude").iterdir()
+                if p.name.startswith("improve-data.check-") and not p.name.startswith("improve-data.check-state")]
+        self.assertEqual([self.snapshot(k) for k in kept], [{"data/defaults.md": "- a test default\n"}])
 
     def test_a_second_start_is_refused_until_finish(self):
         self.seed()
@@ -54,8 +60,9 @@ class ManualData(unittest.TestCase):
     def test_finish_refuses_and_moves_nothing_when_the_saved_copy_changed(self):
         self.seed()
         self.run_script("start")
-        saved = next(p for p in (self.home / ".claude").iterdir() if p.is_dir() and ".saved-" in p.name)
-        (saved / "inventory.md").write_text("tampered\n")
+        saved = self.backups()[0]
+        (saved / "original" / "inventory.md").write_text("tampered\n")
+        (saved / "copy" / "inventory.md").write_text("tampered\n")
         (self.live / "defaults.md").write_text("check data\n")
         out = self.run_script("finish")
         self.assertNotEqual(out.returncode, 0)
@@ -78,6 +85,69 @@ class ManualData(unittest.TestCase):
         self.run_script("finish")
         self.assertTrue(stale.is_dir())
         self.assertIn("inventory.md", self.snapshot(self.live))
+
+    def test_start_keeps_a_checked_copy_beside_the_moved_original(self):
+        self.seed()
+        before = self.snapshot(self.live)
+        self.assertEqual(self.run_script("start").returncode, 0)
+        [saved] = self.backups()
+        self.assertEqual(self.snapshot(saved / "copy"), before)
+        self.assertEqual(self.snapshot(saved / "original"), before)
+
+    def test_finish_puts_back_the_checked_copy_when_the_original_changed(self):
+        self.seed()
+        before = self.snapshot(self.live)
+        self.run_script("start")
+        [saved] = self.backups()
+        (saved / "original" / "inventory.md").write_text("tampered\n")
+        out = self.run_script("finish")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.snapshot(self.live), before)
+        self.assertEqual((saved / "original" / "inventory.md").read_text(), "tampered\n")  # kept, not deleted
+
+    def test_an_unreadable_file_stops_start_and_leaves_the_data_in_place(self):
+        self.seed()
+        secret = self.live / "sub" / "log.jsonl"
+        secret.chmod(0)
+        out = self.run_script("start")
+        secret.chmod(0o644)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("Stopped", out.stderr)
+        self.assertEqual(self.snapshot(self.live), {"inventory.md": "- mine\n", "sub/log.jsonl": '{"a": 1}\n'})
+        again = self.run_script("start")  # the stopped start left no state behind that blocks a new one
+        self.assertEqual(again.returncode, 0, again.stderr)
+
+    def test_the_backup_is_recorded_before_the_live_folder_moves(self):
+        self.seed()
+        before = self.snapshot(self.live)
+        shim = self.home / "bin"
+        shim.mkdir()
+        (shim / "mv").write_text("#!/bin/sh\nexit 1\n")
+        (shim / "mv").chmod(0o755)
+        out = self.run_script("start", path_first=shim)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(self.snapshot(self.live), before)  # the switch failed; the data is where it was
+        state = (self.home / ".claude" / "improve-data.check-state").read_text()
+        [saved] = self.backups()
+        self.assertIn(f"saved={saved}", state)
+        self.assertEqual(self.snapshot(saved / "copy"), before)
+
+
+class ChecklistScripts(unittest.TestCase):
+    def test_every_script_the_checklist_runs_directly_is_executable_in_git(self):
+        """A script tracked without the executable bit must be run through bash, or the row fails on a fresh clone."""
+        import re
+        repo = SCRIPT.parent.parent
+        text = (repo / "evals" / "manual-checklist.md").read_text()
+        modes = {}
+        for line in subprocess.run(["git", "ls-files", "-s", "evals"], cwd=repo, capture_output=True,
+                                   text=True, check=True).stdout.splitlines():
+            meta, path = line.split("\t", 1)
+            modes[path] = meta.split()[0]
+        direct = set(re.findall(r"(?<!bash )<repo>/(evals/[\w.-]+\.sh)", text))
+        self.assertTrue(direct or "<repo>/evals/" in text)
+        for path in direct:
+            self.assertEqual(modes.get(path), "100755", f"{path} is run directly but is not executable in git")
 
 
 if __name__ == "__main__":

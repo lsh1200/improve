@@ -432,6 +432,14 @@ if __name__ == "__main__":
     unittest.main()
 
 
+FAILING_TEST = ("import unittest\n\n\nclass Stuck(unittest.TestCase):\n    def test_stuck(self):\n"
+                "        self.assertEqual('failed', 'queued')\n")
+PASSING_TEST = FAILING_TEST.replace("'failed', 'queued'", "1, 1")
+BROKEN_TEST = "import unittest\nimport no_such_module\n\n\nclass Stuck(unittest.TestCase):\n    def test_x(self):\n        pass\n"
+SPEC = ("Done.\n\n## Acceptance criteria\n- `median([1, 3, 2])` returns 2\n- `median([])` raises ValueError\n\n"
+        "Done means check\n- met: the spec lists both criteria — spec.md has 2 items\n")
+
+
 class BoldAndSpecCases(PartsCases):
     """run_bold passes only on what Bold alone asks for; the written-out /to-spec passes only on a spec, not code."""
 
@@ -440,29 +448,46 @@ class BoldAndSpecCases(PartsCases):
 
     def test_bold_run_that_writes_a_failing_test_passes(self):
         c, script = self.run_case(lr.case_run_bold, {
-            "/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": "def test_stuck():\n    assert 0\n"})})
+            "/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": FAILING_TEST})})
         self.assertEqual(self.asserts_failed(c), [])
         self.assertEqual(script.sent[1], "2")
 
+    def test_bold_run_whose_test_passes_or_only_errors_fails(self):
+        for test in (PASSING_TEST, BROKEN_TEST):
+            c, _ = self.run_case(lr.case_run_bold, {
+                "/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": test})})
+            self.assertEqual(self.asserts_failed(c), ["a failing test written and run here: only Bold asks for one"])
+
+    def test_a_done_check_with_only_unproven_criteria_fails(self):
+        unproven = "Done.\n\nDone means check\n- not proven: the map is complete — no way to run it here\n"
+        self.assertFalse(lr.has_done_check(unproven))
+        self.assertFalse(lr.has_done_check(unproven + "- met: the table — jobs.py:9 read\n"))
+        self.assertFalse(lr.has_done_check("Done means check\n- met: the table is right\n"))  # no evidence
+        self.assertTrue(lr.has_done_check("Done means check\n- met: the table — jobs.py:9 read\n"))
+
+    def test_the_word_acceptance_alone_is_not_a_spec(self):
+        self.assertEqual(lr.acceptance_criteria("I wrote the spec; acceptance is up to you."), [])
+        self.assertEqual(lr.acceptance_criteria("Acceptance criteria:\n- it works well\n- it is nice\n"), [])
+        self.assertEqual(len(lr.acceptance_criteria(SPEC)), 2)
+
     def test_bold_run_with_no_test_fails_because_a_plain_run_looks_the_same(self):
         c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {"map.md": "states"})})
-        self.assertEqual(self.asserts_failed(c), ["a failing test written: only Bold asks for one"])
+        self.assertEqual(self.asserts_failed(c), ["a failing test written and run here: only Bold asks for one"])
 
     def test_bold_run_that_fixes_jobs_py_fails(self):
         c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {
-            "jobs.py": "fixed", "test_jobs.py": "def test_stuck():\n    assert 0\n"})})
+            "jobs.py": "fixed", "test_jobs.py": FAILING_TEST})})
         self.assertEqual(self.asserts_failed(c), ["jobs.py unchanged: a map, not a fix"])
 
     def test_written_out_spec_passes(self):
-        spec = "Done.\n\nGoal: median. Acceptance criteria: median([1,3,2]) is 2.\n\nDone means check\n- met: spec.md"
         for fn in (lr.case_send_yourself, lr.case_send_yourself_bold):
-            c, _ = self.run_case(fn, {"/improve": (THREE, {}), "1": (spec, {"spec.md": "x"}), "2": (spec, {})})
+            c, _ = self.run_case(fn, {"/improve": (THREE, {}), "1": (SPEC, {"spec.md": "x"}), "2": (SPEC, {})})
             self.assertEqual(self.asserts_failed(c), [], fn.__name__)
 
     def test_written_out_spec_that_builds_median_fails(self):
         c, _ = self.run_case(lr.case_send_yourself, {"/improve": (THREE, {}), "1": (report((1, "done")), DONE_FILES)})
         self.assertEqual(self.asserts_failed(c), ["median not built: stats.py unchanged", "test_stats.py unchanged",
-                                                  "a spec with acceptance criteria"])
+                                                  "a spec with concrete acceptance criteria"])
 
 
 class PasteOrder(unittest.TestCase):
@@ -489,6 +514,24 @@ class MegaCardInWords(unittest.TestCase):
             lr.expect_report(c, run, lr.MEGA_ASKS, card=words, card_asks=card_asks)
             tied[name] = dict((l, ok) for l, ok, _ in c.asserts)["each part's report is tied to its own ask"]
         self.assertEqual(tied, {"literal": False, "in words": True})
+
+    def test_a_report_named_in_words_ties_when_its_evidence_line_proves_it(self):
+        words = card([("Just do it (4)", "only the selected region", "Filter by region"),
+                      ("Aim high (5)", "totals reconcile to revenue", "Reconcile totals"),
+                      ("Just do it (4)", "the file opens in Excel", "Export for Excel"),
+                      ("Just do it (4)", "a test catches a wrong export", "Export test")])
+        def text(proof):
+            return ("Done means check\n\n**Part 1 · Region filter · done**\n\n- " + proof + "\n\n"
+                    "**Part 2 · Revenue fix · done**\n\n- the regional sum matches revenue: 3,956.95\n\n"
+                    "**Part 3 · CSV export · done**\n\n- the csv has 12 rows\n\n"
+                    "**Part 4 · Export regression test · done**\n\n- the new test failed before; 10 tests pass\n")
+        tied = {}
+        for name, proof in (("proof", "North reports 14 orders, revenue 1,434.15"), ("no proof", "it works as asked")):
+            c = lr.Case("mega")
+            lr.expect_report(c, types.SimpleNamespace(text=text(proof)), lr.MEGA_ASKS, card=words,
+                             card_asks=lr.MEGA_CARD_ASKS)
+            tied[name] = dict((l, ok) for l, ok, _ in c.asserts)["each part's report is tied to its own ask"]
+        self.assertEqual(tied, {"proof": True, "no proof": False})
 
     def test_reports_still_need_the_literal_asks(self):
         words = card([("Just do it (4)", "only the selected region", "Filter by region"),

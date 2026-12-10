@@ -13,7 +13,7 @@ this checklist deletes anything.
 
 | Row | Do | You should see |
 |---|---|---|
-| S1 | In a terminal: `mkdir ~/improve-check-$(date +%H%M%S) && cd "$_" && <repo>/evals/copy-practice.sh && git init -q && git add -A && git commit -qm start` | No error. This folder is the practice copy for this app; open it in the app. |
+| S1 | In a terminal: `mkdir ~/improve-check-$(date +%H%M%S) && cd "$_" && bash <repo>/evals/copy-practice.sh && git init -q && git add -A && git commit -qm start` | No error. This folder is the practice copy for this app; open it in the app. |
 | S2 | **Orca, if you start `claude` yourself in an Orca terminal:** in that terminal run `export IMPROVE_DATA_DIR="$(mktemp -d)"`, then start `claude` there. **Otherwise (Claude desktop, or an Orca agent you don't start yourself):** run `<repo>/evals/manual-data.sh start` in any terminal. | With `IMPROVE_DATA_DIR`: no output. With the script: `Your data is safe in … (N files, checked).` (or `You had no improve data folder`) and `improve now starts from an empty data folder`. If it says `Stopped`, stop here. |
 | S3 | Make sure the v1 copy of improve is the one loaded (not an older one in `~/.claude/skills/improve`), then type `/improve` | Exactly `Usage: /improve [!go] <prompt>`. Any other text means an old copy loaded; fix that first. |
 | S4 | Type `/improve !inv list` | `Your inventory (<path>)` with `- none yet`, where `<path>` is the empty data folder from S2. |
