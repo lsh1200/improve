@@ -1,0 +1,82 @@
+/improve · 6 parts
+
+Why: The seven asks split into six parts. `--json` and `--csv` are merged because both need the summary as data, and `build_summary` returns a finished string today (report.py:8-22), so that refactor is one step shared by both. The other five each ship alone and each has its own check. The dedupe ask is shape 5 because "fast" is a speed-up with no figure yet. Assumed: the dedupe target is 10× on `bench.py`'s default 40000 rows, measured before and after. The `--csv` layout is my pick (one header row, then rows for regions, products and totals). `--json` and `--csv` carry the same numbers as the text summary, with `--region`, `--since` and `--top` applied. `--top` ranks products by revenue. `--region` matches the name exactly. Looked up: README.md, bench.py, csvsummary/cli.py, load.py, report.py, stats.py, tests/test_load.py. `data/` holds orders.csv, which I did not open.
+
+You want: Add the region, since-date, top-N, JSON and CSV options to csvsummary, show the average order beside the median, and make the 40k-row dedupe fast.
+
+1 · Aim high (5) · Skill: pstack:poteto-mode not installed, fallback line used (built-in) · Done means: bench.py at least 10× faster, same summary text
+2 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--since` drops older orders and rejects a bad date
+3 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--region NAME` summarises one region and rejects an unknown name
+4 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: "Average order" line sits directly after "Median order"
+5 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--top N` lists the N largest products, largest first
+6 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: `--json` and `--csv FILE` match the text summary's numbers
+
+Rewrite
+> Order: Part 6 needs the average from part 4 and the `--top` limit from part 5, so run it last. Parts 1 to 5 are independent of each other and may run in parallel.
+> Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+>
+> Part 1 · dedupe speed
+> Goal: `dedupe_orders` in csvsummary/load.py takes time that grows linearly with the row count, so `python bench.py` (default 40000 rows) runs at least 10× faster than before.
+> Known: `dedupe_orders` (load.py:19-27) tests `order["order_id"] not in seen` against a list, so each row scans every id kept so far. bench.py writes 40000 unique ids (B0 to B39999), so the scan never stops early and this is the worst case.
+> Constraints: keep the function name and signature, because cli.py and tests/test_load.py import it.
+> Aim high target: dedupe no longer dominates the bench. Compare two or three approaches (a set of seen ids, a dict, a single pass) and keep the fastest that passes the tests.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python bench.py` takes at least 10× less time than before the change; `python -m unittest discover -s tests -t .` passes; `python -m csvsummary data/orders.csv` prints the same text as before.
+> Explain the number: how many runs and their spread, whether the data was real, and that before and after ran under the same conditions.
+> Proof to show: before and after bench timings, the test output, the summary diff.
+>
+> Part 2 · --since filter
+> Goal: `python -m csvsummary --since YYYY-MM-DD data/orders.csv` counts and totals only orders dated on or after that day.
+> Known: load.py:11 keeps `date` as a stripped string, and bench.py writes dates as `2026-11-DD`, so once the input is validated a string comparison orders dates correctly.
+> Constraints: the filter runs before the summary is built, so the median and average use only the kept orders.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: the Orders line equals a separate count of deduplicated rows dated on or after that day; a malformed date such as 2026/11/15 exits with a nonzero status and an error message; without `--since` the output is unchanged.
+> Proof to show: the command output and the separate count.
+>
+> Part 3 · --region filter
+> Goal: `python -m csvsummary --region North data/orders.csv` summarises only orders whose region is North.
+> Known: load.py:12 keeps `region` unstripped while every other text field is stripped, so a region with a trailing space won't match `North`. report.py:5 fixes REGIONS to four names, so the By region section only shows those.
+> Constraints: with `--region`, the By product section lists only that region's products.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: the Orders and Revenue lines for `--region North` equal totals computed separately for North rows; `--region Nowhere` exits with a nonzero status and lists the valid names; without `--region` the output is unchanged.
+> Proof to show: the command output and the separate totals.
+>
+> Part 4 · average beside median
+> Goal: the summary prints `Average order: X.XX` directly after `Median order: X.XX`, where X is total revenue divided by the order count.
+> Known: report.py:14 prints the median line. stats.py:21-22 makes `median` return 0.0 for an empty list, so the average must print 0.00 with no orders instead of dividing by zero.
+> Constraints: the median line keeps its wording and value.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m csvsummary data/orders.csv` prints the Average line directly after the Median line, and it equals revenue divided by Orders from the same output; an empty input prints 0.00 with no exception.
+> Proof to show: the command output and the test output.
+>
+> Part 5 · --top N
+> Goal: `--top N` limits the By product section to the N products with the largest revenue, largest first.
+> Known: report.py:19-21 lists every product sorted by name. The per-product revenue is already in `by_product` from stats.totals_by.
+> Constraints: `--top` does not limit the By region section.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `--top 3` prints three product lines in descending revenue that match the three largest in the full listing; an N larger than the product count prints every product; N of 0 or text exits with an error.
+> Proof to show: the command output and the test output.
+>
+> Part 6 · --json and --csv FILE
+> Goal: `--json` prints the summary as JSON, and `--csv FILE` writes it to FILE, both built from one summary data structure that the text output also uses.
+> Known: build_summary (report.py:8-22) returns a finished string, so neither format can read its numbers today, and cli.py:13 prints that string.
+> Constraints: the JSON and CSV carry the same numbers as the text summary, with `--region`, `--since` and `--top` applied. The CSV layout is up to you: one header row, then one row per region, product and total.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `--json` output parses and its numbers match the text output; `--csv out.csv` writes a file whose numbers match the text output; without the new flags the text output is unchanged; `python -m unittest discover -s tests -t .` passes with a test for each new format.
+> Proof to show: the JSON output, the CSV file, the test output.
+
+Bold
+> Part 1: also make the file parse as fast as the dedupe, in the same bench run; a full redesign of load.py is allowed. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 2: aim for the best version: a bad date gets a clear error, and the boundary day has a test. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 3: also match region names regardless of surrounding spaces, with a test for each. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 4: also add a test for a single-order input, where average and median are equal. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 5: also add a test for N of 0, a negative N and text. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 6: also add one test that checks the JSON, the CSV and the text output against the same numbers, so any drift fails. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

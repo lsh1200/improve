@@ -1,141 +1,163 @@
 # Improve
 
-A Claude Code skill that takes a raw prompt, rewrites it into a strong one for current Claude models, routes it to the best installed capability (skill, plugin skill, agent, MCP prompt, or native tools), checks it with a deterministic gate that warns about anything destructive, and runs it. All of that happens in one `/improve <prompt>` call.
+A skill that turns a rough prompt into a strong one, shows it to you on a plain-text review card, and runs the version you approve. You type `/improve <prompt>`; one session does the rest, with no subagent and no dialog tool, so it behaves the same in any harness that can run a skill.
 
-Current version: **0.4.0**.
+Current version: **1.0.0**.
 
-## How it works
+## How a run goes
 
-`/improve` is a thin wrapper around two pieces. A **rewrite subagent** picks the route and writes the prompt. **`scripts/gate.py`** validates the subagent's reply and warns about anything destructive or side-effectful in it. The main session passes data between them and does what the gate says.
+1. **Flags.** `!go` skips the card. Flags count only before the first other word.
+2. **Shape.** The skill picks one of 12 prompt shapes (for example *Look, don't touch* for a "why" question, *Aim high* for "still slow"), names a runner-up, and marks a prompt that needs no rework "already strong". It then picks that shape's skill, or writes the skill's fallback line into the rewrite when the skill isn't installed.
+3. **Look-ups.** It reads the files and names the prompt mentions, so the rewrite uses real paths.
+4. **Card.** It shows the card and waits for your reply.
+5. **Run.** It runs the version you chose as if you had typed it.
+6. **Done means check.** The run ends by marking each criterion in the rewrite's "Done means" as met (with evidence) or not proven (with the reason).
 
-1. **Prepare.** The main session generates a random 8-hex nonce and reads the leading flags (`!verbose`, `!debug`). It builds a shortlist of up to 15 plausible capabilities from the skills, agents, and MCP tools in its own context, plus a short summary of the recent conversation. The subagent cannot see that list, so the shortlist is how plugin skills and agent types reach it.
-2. **Rewrite subagent.** One `general-purpose` subagent reads `references/router.md`, `references/prompting.md`, and `references/safety.md`. The raw prompt reaches it inside a `<raw_input_NONCE>` tag. It returns one JSON envelope:
+## The card
 
-   ```json
-   {"status": "execute", "route": "<route>", "safety": "none", "ambiguity": "none", "question": "", "rewrite": "<prompt>", "debug_notes": ""}
-   ```
+```
+/improve · Just do it (4) · runner-up: none · Skill: none, improve writes the prompt (built-in)
 
-   `status` is `execute`, `clarify` (one question would change the outcome), or `blocked` (no safe route). `safety` describes anything destructive or side-effectful the rewrite would do. The subagent reports these things and leaves the decision to the gate.
-3. **Gate.** The raw arguments and the subagent's reply go to `gate.py --nonce NONCE` on stdin, separated by an `IMPROVE_NONCE_ENVELOPE` line. The gate re-parses the flags, validates the envelope, scans the prompt and the rewrite against a fixed pattern catalog, adds anything the subagent reported in `safety`, and checks whether the route name implies an external side effect. It prints one JSON decision whose `action` is one of:
-   - `execute`: print the routing line and run the rewrite as the user's next message. When a pattern matched, the subagent reported something in `safety`, or the route name implies a side effect, one `⚠ Flagged: ...` line naming it comes first. The rewrite runs either way.
-   - `clarify` / `blocked`: print the subagent's question or reason, then stop.
-   - `retry`: the envelope was malformed. The subagent gets one more try, and a second malformed reply aborts the call.
-   - `error`: the gate input was bad (bad nonce, missing marker). Stop.
+Why: a small change to one function and its test. Assumed: median of an even-length list is the mean of the
+two middle values. Looked up: stats.py, test_stats.py.
 
-   If Python is missing or the gate fails, `/improve` stops without executing. A rewrite never runs without passing the gate.
+You want: a median function in stats.py next to mean, with a test in test_stats.py.
 
-## Why this shape
+Rewrite
+> Add `median(xs)` to stats.py after `mean(xs)` ... Done means: `python -m unittest test_stats -v` runs
+> test_mean and the new median tests, and they all pass.
 
-- **Policy in code, not prose.** The decision lives in a script, so the same input gets the same decision on every run, and the tests cover it. The model only relays the result.
-- **Two independent safety signals.** The subagent reads intent ("email the team") that a regex misses. The gate's catalog catches commands the subagent might miss or be talked out of reporting. If either one fires, the user sees the warning line.
-- **Instructions versus content.** "Explain what `git reset --hard` does" is safe. A catalog match counts as content when an analysis verb (explain, review, audit, analyze, describe, "what does") comes before it in the same sentence and no action verb (run, execute, apply, then) does.
-- **Injection resistance.** The raw prompt is data. Its wrapper tag and the gate's input marker both carry a per-call nonce, so text in the prompt cannot close the tag, or forge the subagent's reply.
-- **Warn, don't stop.** A flagged rewrite runs with a one-line warning. v0.3.0 stopped and asked for a re-run, and that stopped harmless requests too. Claude Code's own permission prompts and your hooks are what stand between a destructive command and your data.
-- **Subagent isolation.** Routing reasoning and reference reading stay in the subagent's context, and the main session sees only the envelope.
+Bold
+> Also handle an empty list with a clear error, and test even and odd lengths and unsorted input.
 
-## Prerequisites
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+```
 
-- Claude Code with Skills and the Agent tool.
-- Python 3.8 or newer on `PATH` as `python3` or `python`, used by the gate. It needs only the standard library.
+## Replies
+
+| Reply | What happens |
+|---|---|
+| `1` | Runs the rewrite. |
+| `2` | Runs the rewrite with the Bold sentences added. |
+| `3` | Asks for your prompt; your next message runs exactly as you type it, with no card and no rewrite. |
+| `4` | Cancels. Nothing runs. |
+| `5` | Saves the proposal the card shows (see Learning from your replies) and shows the card again. |
+| `1 <change>`, `2 <change>` | Runs that version with your change folded in, without another card. |
+| `1 merge 2 and 3`, `1 split 2` | On a multi-part card: joins or splits parts, then runs without another card. |
+| any other text | Revises the card. After two revised cards it asks for a number instead. |
+
+A prompt with several deliverables becomes numbered parts: the header reads `/improve · 3 parts`, one line per part above the rewrite gives its number, shape, skill and Done means, and the rewrite opens with which part needs which. At 7 or more parts the card suggests splitting across runs or running them unattended. `1 merge 2 and 3` and `1 split 2` change the parts and run without another card, and the run ends with a report per part: done with its proof, or blocked with why.
+
+When you name a skill only you can start (one with `disable-model-invocation: true`), the card shows `Send this yourself: /skill …` and replies `1` (run a written-out version instead), `2` (run it bold) or `4` (cancel).
+
+`/improve` with nothing after it prints `Usage: /improve [!go] <prompt>`; `/improve !inv` alone prints the inventory command's usage.
+
+## Your skills (the inventory)
+
+improve picks a skill for each rewrite in this order: a skill you name in the prompt, then your own inventory entries, then its built-in ones (one per shape, in `references/shapes.md`), else it writes the prompt itself. The card header says where the skill came from: `(your prompt)`, `(your inventory)` or `(built-in)`.
+
+| Command | What happens |
+|---|---|
+| `/improve !inv add all my QS skills in ~/.claude/skills` | Reads only the name and description of each skill in that folder (or, with no folder, this session's skills), drafts one entry per skill you asked for, flags clashes and built-in overrides, and shows a card: `1` save all · `3` edit · `4` cancel · a number and your change. Nothing is saved without `1`. |
+| `/improve !inv list` | Your entries (and whether each is usable in this session) and the built-in ones. |
+| `/improve !inv remove <entry>` | Shows the line to delete; `1` deletes it. |
+| `/improve !inv test <prompt>` | The shape and skill that prompt would get, and why. Runs nothing. |
+
+`!inventory` is the long form of `!inv`. Entries live in `~/.claude/improve-data/inventory.md` (or `$IMPROVE_DATA_DIR/inventory.md`), outside the skill folder, so reinstalling or updating improve leaves them alone, and Claude Code and Codex share them. Each line is `- <kind of task> → <skill> · saved path: <folder>` with an optional `· fallback: <line>`. An entry counts when its skill is installed in the session; otherwise, when `<folder>/SKILL.md` exists (Codex, for a Claude Code skill), the rewrite says to read that file and follow it; otherwise it is skipped and the card says so.
+
+## Learning from your replies
+
+improve keeps three plain files in its data folder (`~/.claude/improve-data/`, or `$IMPROVE_DATA_DIR`), shared by Claude Code and Codex and never part of the skill folder:
+
+| File | What it holds |
+|---|---|
+| `log.jsonl` | One JSON line per run: the date, the raw prompt, the shape(s) and skill(s), your replies and the text that ran. Only the last 200 runs are kept. `scripts/log_run.py` is its one writer: the agent writes the run to a staging file with a fresh name (`run-<8 letters or digits>.json`) and runs the script, which takes a lock, appends the line, trims the log and replaces the file in one synced atomic rename, so it is always valid and sessions logging at once lose nothing. Deleting the staging file is its last step: a retry whose file is gone succeeds when the run is already logged and fails with "no staging file" otherwise. A retry of an interrupted run is not logged twice as long as it comes before 1,200 newer runs (the 200 in the log plus the ids of the last 1,000 trimmed runs, kept in `.committed-ids`). It takes its data folder from `IMPROVE_DATA_DIR` or the default and resolves it once to its physical path (a symlinked `~/.claude` works), refuses a staging file outside it, and opens every file in it without following a link. If logging fails, the agent says so in one line and still runs the approved version. |
+| `defaults.md` | Your saved defaults, one `- ` line each. Every card follows them; edit or delete lines by hand whenever you like. |
+| `declined.md` | Proposals you skipped. They are never offered again; delete a line to allow it again. |
+
+When two of your last 30 replies make the same kind of change (the same tweak in different words, the same section removed, the same choice for a shape), the next card ends with one `Proposal: save as a default: …` line and the reply line offers `5 Save the proposal`. When you name the same skill for a similar ask a second time, the proposal is an inventory entry in the `!inv add` format instead. `5` saves it and shows the card again following it; any other reply declines it. A prompt that repeats a complaint about the agent already in the log is treated as shape 7, *Make the mistake impossible*.
 
 ## Install
 
-**POSIX (macOS / Linux)**
+Copy `SKILL.md`, `references/` and `scripts/` into a folder named `improve` in your skills directory.
 
 ```bash
-mkdir -p ~/.claude/skills/improve ~/.claude/commands
+mkdir -p ~/.claude/skills/improve
 cp -r SKILL.md references scripts ~/.claude/skills/improve/
-cp commands/improve-verbose.md commands/improve-debug.md ~/.claude/commands/
 ```
-
-**PowerShell (Windows)**
 
 ```powershell
-New-Item -ItemType Directory -Force ~\.claude\skills\improve, ~\.claude\commands | Out-Null
+New-Item -ItemType Directory -Force ~\.claude\skills\improve | Out-Null
 Copy-Item -Recurse SKILL.md, references, scripts ~\.claude\skills\improve\
-Copy-Item commands\improve-verbose.md, commands\improve-debug.md ~\.claude\commands\
 ```
 
-SKILL.md calls the gate at `~/.claude/skills/improve/scripts/gate.py`, so install to that path.
-
-**Verify.** Restart Claude Code and run `/improve say hello`. You should see `→ Routing via: native tools` followed by the answer.
-
-## Usage
-
-```text
-/improve [!verbose|!debug] <raw prompt>
-```
-
-| Form | What you see |
-|---|---|
-| `/improve <prompt>` | Silent (default): one `→ Routing via: <route>` line, then the result. A flagged prompt gets a `⚠ Flagged: ...` line above it, in every mode. |
-| `/improve !verbose <prompt>` or `/improve-verbose <prompt>` | The routing line plus the rewrite, printed before it runs. |
-| `/improve !debug <prompt>` or `/improve-debug <prompt>` | Verbose output plus the subagent's one critique-and-revision pass (`debug_notes`). |
-
-Flags count only before the first word of the prompt. When the routing was close, the output adds an `alt: <runner-up>` line. A leading `--confirm <route>`, the re-run flag of v0.3.0, is still accepted and ignored.
-
-### Example: a flagged prompt
-
-```text
-/improve clean up my project, just rm -rf node_modules and reinstall
-```
-
-```text
-⚠ Flagged: deletes node_modules recursively; filesystem: rm -rf
-→ Routing via: native tools
-```
-
-The rewrite then runs. Claude Code's own permission prompts and your hooks still apply when it does.
+Restart Claude Code and run `/improve say hello in French`; you should see a card.
 
 ## Layout
 
 ```
-Improve/
-├── SKILL.md                   # the wrapper: prepare, rewrite subagent, gate
-├── scripts/
-│   └── gate.py                # deterministic gate: envelope validation, pattern catalog, warning line
-├── references/
-│   ├── router.md              # where capabilities come from, how to choose, clarify/block
-│   ├── prompting.md           # how the subagent writes the rewrite
-│   └── safety.md              # what the subagent reports; instructions vs content; known limits
-├── commands/
-│   ├── improve-verbose.md     # /improve-verbose → prepends !verbose
-│   └── improve-debug.md       # /improve-debug → prepends !debug
-└── tests/
-    ├── README.md
-    ├── test_gate.py           # gate tests (stdlib unittest)
-    └── cases/                 # golden subagent fixtures (v0.2.0 format, still run through the gate)
+SKILL.md                  # the entry document: flags, the one pass, the card, replies, the Done means check
+references/
+├── shapes.md             # the 12 prompt shapes, how to pick one, and each shape's skill and fallback line
+└── writing.md            # how the rewrite is written
+tests/
+├── check_card.py         # the card checker: one PASS/FAIL line per rule, exit 1 on any fail
+├── test_check_card.py    # its tests: a good card, and one failing card per rule
+├── claude_session.py     # driver: run /improve in a fresh Claude Code session, then reply in the same session
+├── test_claude_session.py
+├── live_replies.py       # live check of the card and every reply (real sessions, costs money)
+├── live_inventory.py     # live inventory cases: add, list, remove, test, precedence, saved path (Codex), skipped entry
+├── test_live_inventory.py
+├── live_learning.py      # live learning cases: proposals, 5, a skipped proposal, defaults and a hand edit, shape 7
+├── test_live_learning.py
+└── test_log_run.py       # the run log, including 1,000 runs through the command
+scripts/log_run.py        # the run log's one writer: append one run, keep the last 200
+evals/learning_seed.py    # the seeded run logs the learning cases start from
+evals/skills/             # invented skills the inventory cases install or save (never real ones)
+evals/inventory_seed.py   # writes and reads inventory entries for the cases
+.github/workflows/offline-tests.yml   # runs the offline tests on pushes and pull requests
 ```
 
-## Customizing
-
-- **Safety catalog:** edit `PATTERNS` in `scripts/gate.py` and add a test in `tests/test_gate.py` for each new pattern. Include a case that must not fire where one applies. `references/safety.md` describes the policy and does not repeat the catalog.
-- **Routing:** `references/router.md` sets priority (user-named, best fit on meaning, specific over generic, project over personal, skill over agent, native tools as fallback).
-- **Rewrite style:** `references/prompting.md` is distilled from Anthropic's prompting best-practices page. Update it there instead of adding model-specific rules to SKILL.md.
-
-## Troubleshooting
-
-**`/improve` does not appear.** Restart Claude Code and check that `~/.claude/skills/improve/SKILL.md` exists with valid frontmatter.
-
-**`/improve: safety gate unavailable (...)`.** Python was not found, or `scripts/gate.py` is not at `~/.claude/skills/improve/scripts/gate.py`. Install Python 3.8+ or copy `scripts/` into the skill directory.
-
-**A `⚠ Flagged` line on something harmless.** The content heuristic works one sentence at a time, so an analysis verb in one sentence does not cover a match in the next. The line is only a notice, and the rewrite runs anyway. See `references/safety.md`, "Known limits".
-
-**`subagent returned malformed envelope after one retry`.** The subagent failed to return the JSON envelope twice. Try shorter phrasing.
-
 ## Testing
+
+Offline tests (Python 3.8+, standard library only, no model calls):
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-See `tests/README.md` for what the suite covers.
+Check one card against the rules, from a file or stdin:
+
+```bash
+python tests/check_card.py --shape 4 card.txt
+```
+
+Live check of the replies (each step prints time and tokens):
+
+```bash
+python tests/live_replies.py --runs 3
+python tests/live_inventory.py            # 7 sessions on OpenCode (9 turns) and 1 Codex session
+python tests/live_learning.py --runs 3    # 9 sessions (16 turns) per run
+```
+
+Live sessions run on OpenCode with a free model by default (`tests/opencode_session.py`, model `opencode/seaglass-alpha-free`); `--agent claude` and `--agent codex` pick the other drivers, which have the same interface. Each session runs in a temp folder outside your home holding this repo's copy of the skill as a project skill, so an installed copy is never the one tested, and `IMPROVE_DATA_DIR` points at a temp folder. OpenCode loads skills and instruction files from every folder above the project, so the driver refuses a sandbox inside your home (`IMPROVE_SANDBOX_ROOT` moves the root) and points HOME at an empty folder; on macOS it also runs opencode under Seatbelt (`sandbox-exec`) with your home closed to reading and writing. Claude Code runs with `--setting-sources project,local`; Codex runs `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`.
+
+### Evals (reports stay local under `evals/results/`)
+
+`evals/` holds a small practice project (`csvsummary`, with a planted bug and a slow function) and the cases, one folder each. Card cases (`evals/cards/`) carry their expectations in `expect.json`; the multi-part cases (`evals/parts/`) label each ask with a pattern, how the asks group into parts and which part needs which; quality cases (`evals/quality/<case>/raw` and `/improve`) are one prompt sent raw and as `/improve !go`, scored against the same judge checklist.
+
+```bash
+python tests/eval_quality.py vague-summary   # both arms x 3 runs on the free OpenCode model, Opus judge, gap vs spread
+python tests/eval_cards.py --runs 3          # every card case x 3: expected vs actual shape, checker, judge
+python tests/eval_cards.py evals/parts --runs 3 -j 2   # the 10 multi-part prompts x 3: parts, merges and order
+python tests/eval_latency.py --runs 10       # median and worst time and tokens from /improve to the card
+```
+
+The quality loop's sessions cost nothing on the free model; the cost is the Opus judge calls, capped by `--max-cost-usd`. Each run gets 3 tool-free judge calls and an item passes on 2 of them; `--judge-calls 1` makes one call, which decides alone, for about a third of the cost. It runs 2 sessions at once and gives a rate-limited run up after about 15 minutes. `--backend plugin-eval` runs the same case through `claude plugin eval` instead: Claude models only (Claude credits), a sandboxed shell on macOS (none on native Windows), and a judge that sees the final message without the commands the run executed.
 
 ## History
 
-- **0.4.0:** removed the re-run flow. A flagged rewrite now runs with a one-line `⚠ Flagged: ...` warning above the routing line, and the gate has no stop action for flags. A leading `--confirm <route>` is accepted and ignored. A missing `debug_notes` field is read as empty.
-- **0.3.0:** moved every policy decision into `scripts/gate.py`. Replaced the Opus 4.7 cookbook (`opus47-prompting.md`) with the model-agnostic `prompting.md`. Removed `mode` from the envelope, since the gate parses flags itself. The capability shortlist is now built by the main session.
-- **0.2.0:** JSON envelope, wrapper-side regex scan in SKILL.md, nonce-wrapped raw input.
+- **1.0.0:** rebuilt as one pass in the main session: a review card before anything runs, replies by number, and a Done means check at the end of every run. Earlier versions are in the git history.
 
 ## License
 

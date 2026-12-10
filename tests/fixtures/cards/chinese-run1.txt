@@ -1,0 +1,21 @@
+/improve · Just do it (4) · already strong · runner-up: none
+
+Why: 这是一个只有一条路径的 bug，没有命中"重复、慢、重写"等信号，按 4 处理。提示里已有目标、通过标准和要加的测试，所以标为 already strong。Assumed: 没有给出要运行的导出文件，检查用构造的订单数据完成；去重是你的猜测，我还没有验证。Looked up: csvsummary/load.py、csvsummary/report.py、csvsummary/stats.py、tests/test_load.py（只读，没有运行任何命令）。
+
+You want: 让 csvsummary 输出的 "By region" 各行加起来等于 Revenue 总收入，找到真正出错的地方修掉，并加一个修复前失败、修复后通过的测试。你怀疑是去重删掉了真实订单。
+
+Rewrite
+> Goal: csvsummary 输出的 "By region" 各行（North、South、East、West）之和等于 Revenue 行的总收入。
+> Known: report.py:17-18 只打印 REGIONS 里写死的四个地区名，所以 region 不是这四个精确字符串的订单会计入 Revenue 和 Orders，却不出现在任何地区行里。load.py:12 没有对 region 调用 strip()，而 order_id、date、product 都调用了（load.py:10、11、13），所以 "North " 这类带空格的值会漏掉。dedupe_orders（load.py:19-27）只按 order_id 去重，并且在任何合计之前执行，Revenue 行和地区行用的是同一份列表，所以去重本身不会让两者对不上。tests/test_load.py:24 的 test_dedupe_keeps_first_of_each_id 断言了现在"每个 order_id 保留第一条"的规则。
+> Constraints: 不要通过删掉订单，或让 Revenue 行去迎合地区行来让数字对上：财务同时读这两行，每笔订单的收入都要落在某一行里（可以是一个名字写清楚含义的新行）。
+> 要以实证为据：每个结论都要基于你运行或读到的东西，并展示出来。
+> 先复现问题，再在它最初出错的地方修复，而不是在它表现出来的地方。不要用守卫、重试或 catch 掩盖它，除非那种状态确实可能合法出现。修复所有存在同一错误的地方，按正确修复的需要进行重构，超出部分列为后续事项。添加一个修复前失败、修复后通过的测试。
+> Done means: tests/ 下新增的测试构造一批订单，其中 region 带空格或不在四个名字之内，断言地区行之和等于 Revenue；修复前失败，修复后通过。`python -m unittest` 全部通过。
+> Proof to show: 修复前的失败输出、修复后的测试输出，以及 diff。
+> 可能的线索，请先自己追查后再核对：你怀疑去重把真实订单删掉了。
+
+Bold
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+> 同时核对 Orders 和 "By product" 两行是否也受影响，并把最好的版本做出来，而不只是让测试通过。
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

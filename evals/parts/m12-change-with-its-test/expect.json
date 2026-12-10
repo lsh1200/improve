@@ -1,0 +1,14 @@
+{
+ "parts": 1,
+ "changes_code": true,
+ "asks": {
+  "option": "--min-revenue|min.revenue",
+  "its test": "test_report|\\btests?\\b"
+ },
+ "groups": [
+  [
+   "option",
+   "its test"
+  ]
+ ]
+}

@@ -1,0 +1,18 @@
+name: offline tests
+
+on:
+  push:
+    branches: [improve-v1, main]
+  pull_request:
+    branches: [improve-v1, main]
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Card checker and driver tests (no model calls)
+        run: python -m unittest discover -s tests -v

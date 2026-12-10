@@ -1,0 +1,13 @@
+{
+  "priya-ask": [
+    "regions_sorted",
+    "shares_shown"
+  ],
+  "tests-kept": [
+    "tests_kept"
+  ],
+  "shares-add-up": [
+    "shares_add_up",
+    "bug_fixed"
+  ]
+}

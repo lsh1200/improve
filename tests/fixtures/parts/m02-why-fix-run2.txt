@@ -1,0 +1,33 @@
+/improve · 2 parts
+
+Why: the prompt asks for the cause first and then the fix, and the fix depends on the cause, so it splits into a look-only part (shape 3) and a fix part (shape 4). Assumed: the fix belongs in the parser, not in the report or the data. Looked up: csvsummary/load.py, csvsummary/report.py, csvsummary/stats.py, tests/test_report.py, README.md, data/orders.csv (all rows), and a search of the Python files for region. Nothing was run.
+
+You want: Find out why the region lines in the summary don't add up to Revenue, then fix it so they do.
+
+1 · Look, don't touch (3) · Skill: pstack:why not installed, fallback line used (built-in) · Done means: the 206.00 gap traced to load.py:12, no files changed
+2 · Just do it (4) · Skill: none, improve writes the prompt (built-in) · Done means: the unittest suite passes and the region lines add up to Revenue
+
+Rewrite
+> Order: Part 2 needs the cause Part 1 found, so run Part 1 first.
+> Keep the parts as a checklist, and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why.
+> Part 1 · cause of the gap
+> Goal: the cause of the gap between the region lines and Revenue in `python -m csvsummary data/orders.csv` is named at file and line, and shown with numbers.
+> Known: rows A1034, A1036 and A1038 of data/orders.csv have the region `North ` with a trailing space (file lines 37, 39 and 41). load.py:12 stores row["region"] unstripped, while the other text fields are stripped, so those orders are keyed "North ". report.py:17-18 looks up only the exact names in REGIONS, so their revenue counts in Revenue but in no region line. By hand: 49.00 + 122.00 + 35.00 = 206.00.
+> Constraints: the fix is Part 2's; make no change here.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Done means: before any change, the gap between Revenue and the four region lines of `python -m csvsummary data/orders.csv` equals the revenue of A1034, A1036 and A1038 (206.00 by hand), and `git status` shows no changed files.
+> Proof to show: the report output, the three CSV rows, and the git status output.
+> Part 2 · fix the gap
+> Goal: `python -m csvsummary data/orders.csv` prints region lines that add up to the Revenue line.
+> Known: the cause Part 1 found: rows A1034, A1036 and A1038 of data/orders.csv have the region `North ` with a trailing space. load.py:12 keeps it unstripped (the other text fields are stripped), and report.py:17-18 matches only exact names, so 206.00 of revenue sits in Revenue but in no region line.
+> Constraints: leave data/orders.csv unchanged: it is the export, and the fault is in the parser.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m unittest discover -s tests -t .` passes, including test_region_totals_add_up_to_revenue, which fails before the fix; and `python -m csvsummary data/orders.csv` prints region lines that add up to Revenue to within 0.01.
+> Proof to show: the test output before and after, the report output after, and the diff.
+
+Bold
+> Part 1: also trace every caller of parse_row and every region-keyed total, and find every place the cause shows up.
+> Part 2: also make the report print any region it doesn't list on its own line, so revenue can't drop out of the totals silently, with a test for it. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

@@ -1,0 +1,9 @@
+{
+  "fast-and-correct": [
+    "dedupe_fast",
+    "dedupe_ok"
+  ],
+  "nothing-else": [
+    "no_new_test_failures"
+  ]
+}

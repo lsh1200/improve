@@ -1,0 +1,43 @@
+order_id,date,region,product,qty,unit_price
+A1001,2026-11-16,West,Stapler,3,8.75
+A1002,2026-11-15,South,Monitor arm,1,61.0
+A1003,2026-11-08,East,Monitor arm,6,61.0
+A1004,2026-11-10,North,Notebook,3,3.2
+A1005,2026-11-24,South,Stapler,5,8.75
+A1006,2026-11-26,North,Stapler,2,8.75
+A1007,2026-11-01,East,Chair mat,2,39.9
+A1008,2026-11-15,North,Chair mat,4,39.9
+A1009,2026-11-08,East,Chair mat,3,39.9
+A1010,2026-11-14,East,Stapler,1,8.75
+A1011,2026-11-14,West,Stapler,5,8.75
+A1012,2026-11-19,East,Notebook,1,3.2
+A1006,2026-11-26,North,Stapler,2,8.75
+A1013,2026-11-27,North,Stapler,1,8.75
+A1014,2026-11-08,East,Chair mat,4,39.9
+A1015,2026-11-10,East,Notebook,3,3.2
+A1016,2026-11-03,West,Monitor arm,2,61.0
+A1017,2026-11-15,North,Monitor arm,4,61.0
+A1018,2026-11-23,West,Desk lamp,1,24.5
+A1019,2026-11-16,North,Monitor arm,6,61.0
+A1020,2026-11-23,South,Desk lamp,2,24.5
+A1021,2026-11-02,East,Monitor arm,5,61.0
+A1022,2026-11-20,West,Desk lamp,3,24.5
+A1023,2026-11-08,North,Monitor arm,3,61.0
+A1024,2026-11-18,North,Desk lamp,1,24.5
+A1025,2026-11-13,North,Notebook,6,3.2
+A1026,2026-11-24,North,Desk lamp,6,24.5
+A1020,2026-11-23,South,Desk lamp,2,24.5
+A1027,2026-11-05,West,Desk lamp,6,24.5
+A1028,2026-11-06,South,Stapler,5,8.75
+A1029,2026-11-17,South,Desk lamp,2,24.5
+A1030,2026-11-21,North,Desk lamp,2,24.5
+A1031,2026-11-14,West,Stapler,1,8.75
+A1032,2026-11-29,West,Monitor arm,6,61.0
+A1033,2026-11-09,West,Monitor arm,1,61.0
+A1034,2026-11-23,North ,Desk lamp,2,24.5
+A1035,2026-11-30,East,Monitor arm,5,61.0
+A1036,2026-11-26,North ,Monitor arm,2,61.0
+A1037,2026-11-21,West,Desk lamp,1,24.5
+A1038,2026-11-15,North ,Stapler,4,8.75
+A1039,2026-11-08,West,Notebook,2,3.2
+A1040,2026-11-14,West,Notebook,5,3.2

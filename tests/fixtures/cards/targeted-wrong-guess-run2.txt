@@ -1,0 +1,21 @@
+/improve · Just do it (4) · runner-up: none · Skill: none (built-in)
+
+Why: A plain bug in one summary with one path, so no other shape fits better. Float rounding is your guess, so it goes on the lead line. Assumed: orders can have a region outside North, South, East and West; the Revenue line is the figure to match; tests run with `python -m unittest` from the project root. Looked up: references/shapes.md, references/writing.md, a grep for totals_by, csvsummary/stats.py, csvsummary/report.py, tests/test_stats.py (read only, nothing run).
+
+You want: The region lines in the summary should add up to its Revenue line. Fix the bug where it starts, with a test that catches it.
+
+Rewrite
+> Goal: The region lines that build_summary prints add up to its Revenue line, so no revenue goes missing from the report.
+> Known: build_summary prints a region line only for the four names in REGIONS (csvsummary/report.py:5, 17–18), while totals_by groups on the raw region value (csvsummary/stats.py:15), so an order whose region is not exactly North, South, East or West is counted in Revenue but in no region line. Revenue comes from total_revenue over all orders (csvsummary/report.py:13), not from the region totals.
+> Constraints: Leave the Revenue figure as it is: it is the reference the region lines must match, and changing it would hide the gap.
+> Be empirical: base each claim on something you ran or read, and show it.
+> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
+> Done means: `python -m unittest` from the project root passes, including the new test; and for orders with a region outside the four, the printed region lines sum to the Revenue line within 0.005 per printed line (the rounding of each one).
+> Proof to show: the new test failing before the fix and passing after, and the summary output for the same orders before and after.
+> Possible lead, check after you've traced it yourself: float rounding in totals_by may be the cause.
+
+Bold
+> Also print any region outside the four as its own line, with a test for that case.
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

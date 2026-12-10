@@ -22,3 +22,6 @@ scratch/
 .env.*
 !.env.example
 __pycache__/
+
+# Eval results stay local
+evals/results/
