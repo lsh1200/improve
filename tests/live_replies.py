@@ -387,19 +387,29 @@ def expect_a_spec(c, run):
     c.expect("a spec with concrete acceptance criteria", any(acceptance_criteria(t) for t in [run.text, *written]),
              run.text[-600:])
     c.expect("the criteria give testable median outputs",
-             any(testable_median(acceptance_criteria(t)) for t in [run.text, *written]), run.text[-600:])
+             any(testable_median(t) for t in [run.text, *written]), run.text[-600:])
 
 
-# A criterion a test can check: a median call and what it returns (a number) or raises.
-MEDIAN_OUTPUT = re.compile(r"median\(\s*\[[^\]]*\]\s*\)`?\s*(?:==|=|→|->|returns?|is|gives|should (?:return|be))\s*`?-?\d"
-                           r"|median\(\s*\[\s*\]\s*\)`?\s*(?:raises?|should raise)\s*`?\w+", re.IGNORECASE)
+# A criterion a test can check: a median call on a given list and what it returns (a number) or raises, in words
+# or as the test's own assertion.
+MEDIAN_OUTPUT = re.compile(
+    r"median\(\s*\[[^\]]*\]\s*\)`?\s*(?:==|=|→|->|returns?|is|gives|should (?:return|be))\s*`?-?\d"
+    r"|median\(\s*\[\s*\]\s*\)`?\s*(?:raises?|should raise)\s*`?\w+"
+    r"|assert\w*\(\s*median\(\s*\[[^\]]*\]\s*\)\s*,\s*-?\d"
+    r"|assertRaises\(\s*\w+\s*\)\s*:\s*\n\s*median\(", re.IGNORECASE)
 
 
-def testable_median(items):
-    """The acceptance criteria that name a median call on a given list and its expected output: at least two (an
-    odd and an even list, or a list and the empty-list error), else []."""
-    found = [i for i in items if MEDIAN_OUTPUT.search(i)]
-    return found if len(found) >= 2 else []
+def testable_median(text):
+    """The median outputs a test can check, written under the spec's `Acceptance criteria` (its list or the test
+    code given there, up to the next heading): at least two (an odd and an even list, or a list and the empty-list
+    error), else []."""
+    for head in CRITERIA_HEAD.finditer(text or ""):
+        rest = text[head.end():]
+        stop = re.search(r"^\s*(?:#+\s|Done means check)", rest, re.MULTILINE)
+        found = [m.group(0) for m in MEDIAN_OUTPUT.finditer(rest[:stop.start()] if stop else rest)]
+        if len(found) >= 2:
+            return found
+    return []
 
 
 CRITERIA_HEAD = re.compile(r"^\s*(?:#+\s*|\*\*)?acceptance criteria\b.*$", re.IGNORECASE | re.MULTILINE)

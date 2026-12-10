@@ -511,8 +511,11 @@ class BoldAndSpecCases(PartsCases):
     def test_a_spec_needs_median_outputs_a_test_can_check(self):
         vague = "## Acceptance criteria\n- `median` sorts a copy of `xs`\n- it handles 2 kinds of length\n"
         self.assertEqual(len(lr.acceptance_criteria(vague)), 2)
-        self.assertEqual(lr.testable_median(lr.acceptance_criteria(vague)), [])
-        self.assertEqual(len(lr.testable_median(lr.acceptance_criteria(SPEC))), 2)
+        self.assertEqual(lr.testable_median(vague), [])
+        self.assertEqual(len(lr.testable_median(SPEC)), 2)
+        in_code = ("## Acceptance criteria\n- odd and even lengths\n- empty raises\n\n```python\n"
+                   "self.assertEqual(median([9, 1, 2]), 2)\nself.assertEqual(median([9, 1, 4, 3]), 3.5)\n```\n")
+        self.assertEqual(len(lr.testable_median(in_code)), 2)
 
     def test_the_evidence_must_come_after_the_separator(self):
         self.assertFalse(lr.has_done_check("Done means check\n- met: `median([1, 2])` is 1.5 — done\n"))
