@@ -6,6 +6,9 @@ Step must carry the same fields from Codex's own JSONL, and a reply must go to t
 
 import json
 import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -103,6 +106,46 @@ class OutputLines(unittest.TestCase):
                            ensure_ascii=False)
         out = "\n".join([EVENTS[1], event, EVENTS[-1]]) + "\n"
         self.assertEqual(cx.parse_jsonl(cx.output_lines(out))["text"], "a\u2028b\x85c")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
+class LiveCodexCannotReadHenrysData(unittest.TestCase):
+    """A live Codex session runs under a Seatbelt profile that denies reading ~/.claude/improve-data and
+    ~/.claude/skills, the skills' symlinked folders included."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="improve-home-")).resolve()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        claude = self.home / ".claude"
+        (claude / "improve-data").mkdir(parents=True)
+        (claude / "improve-data" / "log.md").write_text("private", encoding="utf-8")
+        (claude / "skills" / "mine").mkdir(parents=True)
+        (claude / "skills" / "mine" / "SKILL.md").write_text("private", encoding="utf-8")
+        elsewhere = self.home / "sources" / "linked"
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "SKILL.md").write_text("private", encoding="utf-8")
+        (claude / "skills" / "linked").symlink_to(elsewhere)
+        (self.home / "open.txt").write_text("fine", encoding="utf-8")
+
+    def cat(self, path):
+        argv = cx.read_guard(["/bin/cat", str(path)], home=self.home)
+        return subprocess.run(argv, capture_output=True, text=True)
+
+    def test_data_and_skills_are_unreadable(self):
+        for rel in (".claude/improve-data/log.md", ".claude/skills/mine/SKILL.md", ".claude/skills/linked/SKILL.md",
+                    "sources/linked/SKILL.md"):
+            with self.subTest(rel=rel):
+                run = self.cat(self.home / rel)
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertNotIn("private", run.stdout)
+
+    def test_other_files_stay_readable(self):
+        self.assertEqual(self.cat(self.home / "open.txt").stdout, "fine")
+
+    def test_the_driver_wraps_codex_in_the_guard(self):
+        argv = cx.read_guard(["codex", "exec"], home=self.home)
+        self.assertEqual(argv[0], "/usr/bin/sandbox-exec")
+        self.assertEqual(argv[-2:], ["codex", "exec"])
 
 
 if __name__ == "__main__":

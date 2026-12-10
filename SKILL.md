@@ -78,7 +78,7 @@ Take the first of these that applies:
 3. The shape's built-in skill in `references/shapes.md`. The card says `(built-in)`.
 4. No skill: improve writes the prompt itself, `Skill: none, improve writes the prompt (built-in)`.
 
-One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with exactly `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`, with nothing after `4 Cancel`. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
+One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with exactly `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`, adding ` · 5 Save the proposal` only when the card shows a proposal. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
 
 ## Replies
 
@@ -130,7 +130,7 @@ Done means check
 - not proven: <criterion> — <why it couldn't be shown>
 ```
 
-Write it in exactly this form, whatever the run made (code, a spec, a map, a review): the heading is the bare line `Done means check`, with no `#` or `**`, and every criterion is one line starting `- met: ` or `- not proven: `, with ` — ` before the evidence or the reason. Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session. A cancelled run has no check.
+Write it in exactly this form, whatever the run made (code, a spec, a map, a review): the heading is the bare line `Done means check`, with no `#` or `**`, and every criterion is one line starting `- met: ` or `- not proven: `, with ` — ` before the evidence or the reason. Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session: name what you observed and where (the command and its output, the file:line read). A cancelled run has no check.
 
 A multi-part run reports every part, in order, each under its own line, then its criteria:
 
@@ -150,7 +150,7 @@ Every part's line carries its status, `done` or `blocked: <why>`, even when a ti
 
 **add** (for example "add all my QS skills in ~/.claude/skills"):
 1. Find the skills: with a folder given, list the folder's own entries by running exactly `ls -1A -- "<folder>"` as a command of its own, with the folder written out as a literal absolute path inside the double quotes (no `~`, no variable), since many skill folders are symlinks the file tools do not follow. Skip every entry whose name starts with `.` and every trash folder (`trash`, `Trash`, `.Trash`). For each other entry, read only the frontmatter block of `<folder>/<entry>/SKILL.md`, by that path, symlink or not: from its first `---` line to the closing `---` and not one line further. Do it in one of two ways:
-   - With a file-read tool: Read lines 1 to 3 (`limit` 3), then one line at a time (`offset` the next line, `limit` 1) until you have read the line that is exactly `---`.
+   - With a file-read tool: Read line 1; unless it is exactly `---`, there is no block. Then read one line at a time (`offset` the next line, `limit` 1) until a line that is exactly `---` or the end of the file.
    - With no file-read tool (Codex reads with the shell): run exactly `sed -n '1{/^---$/!q;h;d;};H;/^---$/{x;p;q;}' "<folder>/<entry>/SKILL.md"`, one command per file. It prints the block only once its closing `---` is found, and nothing when there is none.
 
    For the skills, run no shell command but that listing and, with no file-read tool, those reads. Take the name and description from that block. An entry whose SKILL.md is missing or can't be read, or has no name and description, goes on the Not read line. Without a folder, use this session's skill list. Search no other folder.
@@ -187,7 +187,7 @@ Built-in (references/shapes.md)
 - <shape name> (<number>) → <skill> · fallback: <the fallback line>
 ```
 
-Find each entry's status with the file tools only (the session's skill list, then a Read of `<saved path>/SKILL.md` that stops at the closing `---` as in add), never a shell command; with no file-read tool, use add's frontmatter command instead of the Read. Write `- none yet` when there are no entries, and list all 12 shapes under Built-in.
+Find each entry's status as add reads a skill: the session's skill list first, then the frontmatter of `<saved path>/SKILL.md` read the same way, with no other shell command. Write `- none yet` when there are no entries, and list all 12 shapes under Built-in.
 
 **remove <words>:** find the saved entry the words point to and show:
 

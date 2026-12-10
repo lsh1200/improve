@@ -14,7 +14,7 @@ Split before choosing shapes; each part then gets its own shape and skill.
 6. At 7 or more parts, the card carries the split suggestion.
 7. The user adjusts the split with `merge` and `split` in a numbered reply.
 
-A prompt that asks why something is wrong and then asks for the fix is two parts in order whenever the cause has evidence to gather first (a line to find, a gap to measure, a value to trace): first the cause at file:line with proof (shape 3), then the fix with a test that fails before and passes after. The one exception is an ask to make a figure better, such as faster or smaller, whose why only asks where the cost goes: Aim high measures that before changing anything, so it stays one part. The exception never covers a why about a wrong result, a crash or a mismatch; that is a diagnosis ask and keeps its own part, even beside a speed ask. Within one part, the row that looks before changing wins only when it is unclear whether the user wants a change in this run.
+A prompt that asks why something is wrong and then asks for the fix is two parts in order whenever the cause has evidence to gather first (a line to find, a gap to measure, a value to trace): first the cause (shape 3), whose Done means names the first responsible file:line with proof, then the fix with a test that fails before and passes after. The one exception is an ask to make a figure better, such as faster or smaller, whose why only asks where the cost goes: Aim high measures that before changing anything, so it stays one part. The exception never covers a why about a wrong result, a crash or a mismatch; that is a diagnosis ask and keeps its own part, even beside a speed ask. Within one part, the row that looks before changing wins only when it is unclear whether the user wants a change in this run.
 
 When the prompt asks you to write a big prompt with several deliverables, give that prompt the same parts.
 
@@ -28,7 +28,7 @@ The table picks the shape of one part. Asks that Several parts keeps apart are s
 | 2 | A result still isn't good enough after a try | "still slow", "still wrong", "again not fast enough" | a first ask to make it faster (row 11) | 5 |
 | 3 | Wants to know what happened | "what changed", "where are we", "back from lunch" | how something works (row 6) | 8 |
 | 4 | A figure someone claims was measured | "3x faster", "memory went from 800MB to 200MB" | a target to hit (row 11); a worry about numbers with no figure given; a figure that only says how big a bug is, unless checking that figure is itself the ask | 11 |
-| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask stated plainly beside the paste (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
+| 5 | A long paste or tangled context, ask buried | a pasted chat or notes, then "do what we said in there" | an ask beside the paste that names the whole action itself, even when the paste fills in details (the ask decides the shape; the paste is its context); a short vague ask with nothing pasted (Just do it, with the guesses under Assumed) | 2 |
 | 6 | Asks why or how, or for a review, no change asked | "why does…", "how does…", "don't change anything", "review X before…" (a review is read only unless it asks for fixes) | "why, and fix it" (two parts, see Several parts) | 3 |
 | 7 | States, retries, timeouts, things at once | "retries", "twice at the same time", "resume after a crash" | a plain bug with one path | 9 |
 | 8 | Reuse a workflow | "save this as a skill", "every time", "make it reusable" | a one-off task | 10 |
@@ -44,7 +44,7 @@ Runner-up: the highest other row the prompt carries whose shape differs from the
 
 Already strong: when the table picks shape 4 and the prompt already has a clear goal, a pass/fail done check and the context the work needs, mark it `already strong`; its rewrite keeps the prompt's sentences with a light tightening and still carries the fixed lines `writing.md` requires for its work, and its card still has shape 4's Bold.
 
-The done check counts only when the prompt itself names how to check the result: a command or an existing test that must pass, or an output to look at. What the change should do or produce, a new test included, is its goal, not its check. A small, clear ask without one is plain shape 4, not already strong.
+The done check counts only when the prompt itself names how to check the result: a command or an existing test that must pass, or an output to look at. What the change should do or produce, a new test included, is its goal, not its check. Within shape 4, a small, clear ask without one is plain shape 4, not already strong; this never moves an ask the table gave another shape into shape 4.
 
 ## The shapes
 

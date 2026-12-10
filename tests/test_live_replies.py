@@ -429,9 +429,6 @@ class CasesPerHarness(unittest.TestCase):
         self.assertEqual(lr.default_cases("claude"), list(lr.CASES))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 FAILING_TEST = ("import unittest\n\n\nclass Stuck(unittest.TestCase):\n    def test_stuck(self):\n"
                 "        self.assertEqual('failed', 'queued')\n")
@@ -576,3 +573,51 @@ class MegaCardInWords(unittest.TestCase):
         c = lr.Case("mega")
         lr.expect_report(c, run, lr.MEGA_ASKS, card=words, card_asks=lr.MEGA_CARD_ASKS)
         self.assertFalse(dict((l, ok) for l, ok, _ in c.asserts)["each part's report is tied to its own ask"])
+
+class HostReadsRefuseSymlinks(unittest.TestCase):
+    """The host reads files the model wrote; a symlink there must not reach a file outside the sandbox."""
+
+    def setUp(self):
+        self.sandbox = Path(tempfile.mkdtemp(prefix="improve-fake-"))
+        self.addCleanup(shutil.rmtree, self.sandbox, True)
+        outside = Path(tempfile.mkdtemp(prefix="improve-outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        self.secret = outside / "secret.md"
+        self.secret.write_text("def test_secret(): pass\n# - [ ] secret criterion that passes or fails\n", encoding="utf-8")
+        (outside / "sub").mkdir()
+        (outside / "sub" / "stats.py").write_text("secret", encoding="utf-8")
+        self.outside = outside
+
+    def test_case_read_refuses_a_symlinked_file(self):
+        (self.sandbox / "stats.py").symlink_to(self.secret)
+        c = lr.Case("read")
+        c.sandbox = self.sandbox
+        self.assertIsNone(c.read("stats.py"))
+
+    def test_case_read_refuses_a_symlinked_folder_on_the_way(self):
+        (self.sandbox / "sub").symlink_to(self.outside / "sub")
+        c = lr.Case("read")
+        c.sandbox = self.sandbox
+        self.assertIsNone(c.read("sub/stats.py"))
+
+    def test_case_read_reads_a_regular_file(self):
+        (self.sandbox / "stats.py").write_text("ok", encoding="utf-8")
+        c = lr.Case("read")
+        c.sandbox = self.sandbox
+        self.assertEqual(c.read("stats.py"), "ok")
+        self.assertIsNone(c.read("missing.py"))
+
+    def test_written_tests_skip_a_symlinked_test_file(self):
+        (self.sandbox / "test_leak.py").symlink_to(self.secret)
+        c = lr.Case("read")
+        c.sandbox = self.sandbox
+        self.assertEqual(lr.written_tests(c), [])
+
+    def test_spec_files_skip_a_symlinked_markdown_file(self):
+        (self.sandbox / "spec.md").symlink_to(self.secret)
+        (self.sandbox / "real.md").write_text("mine", encoding="utf-8")
+        self.assertEqual(lr.written_markdown(self.sandbox), ["mine"])
+
+
+if __name__ == "__main__":
+    unittest.main()

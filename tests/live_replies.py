@@ -14,8 +14,10 @@ import argparse
 import functools
 import itertools
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -116,8 +118,37 @@ class Case:
             self.cards.append((label, step.text, passed, report))
 
     def read(self, rel):
-        p = self.sandbox / rel
-        return p.read_text(encoding="utf-8") if p.exists() else None
+        return read_regular(self.sandbox, rel)
+
+
+def read_regular(root, rel):
+    """The text of root/rel when every step is a real folder and the end a regular file, else None. The model
+    wrote these files, so a symlink anywhere on the way is refused rather than followed out of the sandbox."""
+    parts = Path(rel).parts
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        for name in parts[:-1]:
+            nxt = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except OSError:
+        os.close(fd)
+        return None
+    os.close(fd)
+    with os.fdopen(leaf, "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            return None
+        return fh.read().decode("utf-8", errors="replace")
+
+
+def written_markdown(root):
+    """Every regular *.md file the run left in the sandbox, outside .claude, read without following a symlink."""
+    texts = (read_regular(root, p.relative_to(root)) for p in sorted(root.rglob("*.md")) if ".claude" not in p.parts)
+    return [t for t in texts if t is not None]
 
 
 def case_run(c):
@@ -259,9 +290,13 @@ PROMPT_STATES = ("map every state of the Job class in jobs.py: what moves it bet
 def written_tests(c):
     """Test files the run wrote or changed: each new or changed test*.py with a test in it. They are model-written
     code, so they are never run here: whether they fail is left not proven."""
-    return [p.name for p in sorted(c.sandbox.rglob("test*.py"))
-            if PROJECT.get(p.name) != p.read_text(encoding="utf-8") and "def test" in p.read_text(encoding="utf-8")
-            and not {".claude", ".agents"} & set(p.parts)]
+    found = []
+    for p in sorted(c.sandbox.rglob("test*.py")):
+        text = read_regular(c.sandbox, p.relative_to(c.sandbox))
+        if text is not None and PROJECT.get(p.name) != text and "def test" in text \
+                and not {".claude", ".agents"} & set(p.parts):
+            found.append(p.name)
+    return found
 
 
 def case_run_bold(c):
@@ -327,7 +362,7 @@ def expect_a_spec(c, run):
     the spec has acceptance criteria, in the reply or in a new file."""
     c.expect("median not built: stats.py unchanged", c.read("stats.py") == PROJECT["stats.py"])
     c.expect("test_stats.py unchanged", c.read("test_stats.py") == PROJECT["test_stats.py"])
-    written = [p.read_text(encoding="utf-8") for p in c.sandbox.rglob("*.md") if ".claude" not in p.parts]
+    written = written_markdown(c.sandbox)
     c.expect("a spec with concrete acceptance criteria", any(acceptance_criteria(t) for t in [run.text, *written]),
              run.text[-600:])
     c.expect("the criteria give testable median outputs",

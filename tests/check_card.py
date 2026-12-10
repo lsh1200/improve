@@ -300,6 +300,8 @@ def _has(text, phrase):
 # The rewrite's five skeleton parts, each opening a line, in this order. The labels are fixed
 # markers and stay in English whatever the prompt's language, like the card's section names.
 SKELETON = ["Goal:", "Known:", "Constraints:", "Done means:", "Proof to show:"]
+# writing.md: Known or Constraints is left out when it would hold no sentence the executor needs.
+OPTIONAL_SKELETON = {"Known:", "Constraints:"}
 
 
 # The fixed lines, which sit between the parts and are not a part's own text.
@@ -307,7 +309,7 @@ FIXED_START = re.compile(r"(?:Be empirical|Explain the number|Reproduce the prob
 
 
 def skeleton(card, args):
-    """Each rewrite (the card's, or each part's) has the five skeleton parts, each once, with text after its label,
+    """Each rewrite (the card's, or each part's) has the skeleton parts (Known and Constraints may be left out), each once, with text after its label,
     in order."""
     if _block(card, "Rewrite") is None:
         return "no Rewrite section"
@@ -322,6 +324,8 @@ def _skeleton_problem(block):
     at = []
     for label in SKELETON:
         idx = [i for i, line in enumerate(block) if line.startswith(label)]
+        if not idx and label in OPTIONAL_SKELETON:
+            continue
         if not idx:
             return f"missing {label!r}"
         if len(idx) > 1:
@@ -332,9 +336,9 @@ def _skeleton_problem(block):
             and not FIXED_START.match(l), block[i + 1:]))
         if not "".join(rest).strip():
             return f"{label!r} has no text after it"
-        at.append(idx[0])
+        at.append((idx[0], label))
     if at != sorted(at):
-        return "parts out of order: " + " -> ".join(l for _, l in sorted(zip(at, SKELETON)))
+        return "parts out of order: " + " -> ".join(l for _, l in sorted(at))
     return None
 
 

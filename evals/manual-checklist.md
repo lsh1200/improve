@@ -87,7 +87,7 @@ The data folder is empty at this point (rows S2 and S4), so these rows give the 
 
 | Row | Do | You should see |
 |---|---|---|
-| F1 | If you used only the scratch folder (no S2b): quit the app or close that terminal; nothing else to do. If you ran S2b: run `<repo>/evals/manual-data.sh finish`, alone. | With S2b: `Your data is back in ~/.claude/improve-data (N files, checked).` (or `You had no improve data folder before the check`) and `The check's data is kept in …`. If it says `Stopped`, your data is untouched in the folder it names: leave everything as it is and look at that folder before doing anything else. |
+| F1 | Quit the app or close that terminal first. If you ran S2b, then run `<repo>/evals/manual-data.sh finish`, alone. | With S2b: `Your data is back in ~/.claude/improve-data (N files, checked).` (or `You had no improve data folder before the check`) and `The check's data is kept in …`. If it says `Stopped`, your data is untouched in the folder it names: leave everything as it is and look at that folder before doing anything else. |
 
 ## Results
 

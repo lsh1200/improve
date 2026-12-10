@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -130,9 +131,32 @@ def parse_jsonl(lines):
             "usage": usage, "is_error": failed or not usage, "tool_calls": calls}
 
 
+def private_folders(home=None):
+    """Henry's improve data and skills, and the real folders his skill symlinks point to: no live session reads them."""
+    claude = Path(home or Path.home()) / ".claude"
+    folders = [claude / "improve-data", claude / "skills"]
+    skills = claude / "skills"
+    if skills.is_dir():
+        folders += [e for e in skills.iterdir() if e.is_symlink()]
+    return sorted({Path(os.path.realpath(p)) for p in folders})
+
+
+def read_guard(argv, home=None):
+    """`argv` under a Seatbelt profile that denies reading private_folders(), for Codex and every command it runs.
+    Without Seatbelt, refuse to start while either folder exists."""
+    claude = Path(home or Path.home()) / ".claude"
+    if sys.platform != "darwin":
+        if (claude / "improve-data").exists() or (claude / "skills").exists():
+            raise RuntimeError("no OS read guard here: refusing a live Codex session while ~/.claude/improve-data "
+                               "or ~/.claude/skills exists")
+        return list(argv)
+    denied = "".join(f'(subpath "{p}")' for p in private_folders(home))
+    return ["/usr/bin/sandbox-exec", "-p", f"(version 1)(allow default)(deny file-read* {denied})"] + list(argv)
+
+
 # Codex's own sandbox (`-c sandbox_mode`, which `exec resume` also takes; it has no --sandbox flag) for every command the model runs (Seatbelt on macOS): writes only inside the workspace (the
 # sandbox), not even in $TMPDIR or /tmp, and no network. It does not confine reads: a command can still read any file
-# the user can, Henry's ~/.claude included; the runner's check on the commands' text is the only guard on reads here.
+# the user can, except what read_guard denies.
 SANDBOX_ARGS = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=false",
                 "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                 "-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
@@ -161,7 +185,7 @@ def _run(message, sandbox, options, resume=False):
     env = dict(os.environ, HOME=home, USERPROFILE=home, CODEX_HOME=str(Path.home() / ".codex"),
                IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
     began = time.monotonic()
-    proc = subprocess.run([_codex()] + command(message, options, resume), cwd=sandbox, env=env, input=message,
+    proc = subprocess.run(read_guard([_codex()] + command(message, options, resume)), cwd=sandbox, env=env, input=message,
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began

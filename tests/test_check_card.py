@@ -456,8 +456,20 @@ class WritingRules(unittest.TestCase):
 
     # skeleton
     def test_skeleton_part_missing(self):
+        card = re.sub(r"> Done means:.*\n", "", GOOD_CARD)
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assertEqual(self.run_with(card, "--shape", "4")[1].get("skeleton"), "FAIL")
+
+    def test_known_or_constraints_may_be_left_out(self):
+        # writing.md: leave out Known or Constraints when it would hold no sentence the executor needs.
         card = GOOD_CARD.replace("> Constraints: without the flag the output stays exactly as it is now.\n", "")
-        self.assert_only_rule_fails(card, "skeleton", "--shape", "4")
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assertEqual(self.run_with(card, "--shape", "4")[1].get("skeleton"), "PASS")
+
+    def test_empty_known_label_fails(self):
+        card = re.sub(r"> Known:.*\n", "> Known:\n", GOOD_CARD)
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assertEqual(self.run_with(card, "--shape", "4")[1].get("skeleton"), "FAIL")
 
     def test_skeleton_out_of_order(self):
         card = GOOD_CARD.replace("> Goal: cli.py takes", "> Proof to show: the diff.\n> Goal: cli.py takes")
@@ -989,7 +1001,8 @@ class MultiPart(unittest.TestCase):
         self.assertEqual(set(self.failing(card)), {"parts"})
 
     def test_skeleton_checked_per_part(self):
-        card = MULTI_CARD.replace("> Constraints: the README stays short, because it is read in a terminal.\n", "")
+        card = MULTI_CARD.replace("> Proof to show: the README diff.\n", "")
+        self.assertNotEqual(card, MULTI_CARD)
         failing = self.failing(card)
         self.assertEqual(set(failing), {"skeleton"})
         self.assertIn("part 3", failing["skeleton"])
