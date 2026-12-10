@@ -6,8 +6,6 @@ Step must carry the same fields from Codex's own JSONL, and a reply must go to t
 
 import json
 import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -108,44 +106,39 @@ class OutputLines(unittest.TestCase):
         self.assertEqual(cx.parse_jsonl(cx.output_lines(out))["text"], "a\u2028b\x85c")
 
 
-@unittest.skipUnless(sys.platform == "darwin", "Seatbelt is macOS only")
-class LiveCodexCannotReadHenrysData(unittest.TestCase):
-    """A live Codex session runs under a Seatbelt profile that denies reading ~/.claude/improve-data and
-    ~/.claude/skills, the skills' symlinked folders included."""
+class LiveCodexRefusesWhileHenrysDataExists(unittest.TestCase):
+    """Codex's sandbox does not confine reads, so no live session starts while ~/.claude/improve-data or
+    ~/.claude/skills exists."""
 
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp(prefix="improve-home-")).resolve()
+        self.home = Path(tempfile.mkdtemp(prefix="improve-home-"))
         self.addCleanup(shutil.rmtree, self.home, True)
-        claude = self.home / ".claude"
-        (claude / "improve-data").mkdir(parents=True)
-        (claude / "improve-data" / "log.md").write_text("private", encoding="utf-8")
-        (claude / "skills" / "mine").mkdir(parents=True)
-        (claude / "skills" / "mine" / "SKILL.md").write_text("private", encoding="utf-8")
-        elsewhere = self.home / "sources" / "linked"
-        elsewhere.mkdir(parents=True)
-        (elsewhere / "SKILL.md").write_text("private", encoding="utf-8")
-        (claude / "skills" / "linked").symlink_to(elsewhere)
-        (self.home / "open.txt").write_text("fine", encoding="utf-8")
+        (self.home / ".claude").mkdir()
 
-    def cat(self, path):
-        argv = cx.read_guard(["/bin/cat", str(path)], home=self.home)
-        return subprocess.run(argv, capture_output=True, text=True)
+    def test_refuses_with_improve_data(self):
+        (self.home / ".claude" / "improve-data").mkdir()
+        with self.assertRaisesRegex(RuntimeError, "improve-data"):
+            cx.refuse_private_data(self.home)
 
-    def test_data_and_skills_are_unreadable(self):
-        for rel in (".claude/improve-data/log.md", ".claude/skills/mine/SKILL.md", ".claude/skills/linked/SKILL.md",
-                    "sources/linked/SKILL.md"):
-            with self.subTest(rel=rel):
-                run = self.cat(self.home / rel)
-                self.assertNotEqual(run.returncode, 0, run.stdout)
-                self.assertNotIn("private", run.stdout)
+    def test_refuses_with_skills_even_as_a_symlink(self):
+        (self.home / ".claude" / "skills").symlink_to(self.home / "nowhere")
+        with self.assertRaisesRegex(RuntimeError, "skills"):
+            cx.refuse_private_data(self.home)
 
-    def test_other_files_stay_readable(self):
-        self.assertEqual(self.cat(self.home / "open.txt").stdout, "fine")
+    def test_starts_without_either(self):
+        cx.refuse_private_data(self.home)
 
-    def test_the_driver_wraps_codex_in_the_guard(self):
-        argv = cx.read_guard(["codex", "exec"], home=self.home)
-        self.assertEqual(argv[0], "/usr/bin/sandbox-exec")
-        self.assertEqual(argv[-2:], ["codex", "exec"])
+    def test_run_refuses_before_starting_codex(self):
+        calls = []
+        saved_run, saved_refuse = cx.subprocess.run, cx.refuse_private_data
+        cx.subprocess.run = lambda *a, **k: calls.append(a)
+        cx.refuse_private_data = lambda home=None: saved_refuse(self.home)
+        self.addCleanup(setattr, cx.subprocess, "run", saved_run)
+        self.addCleanup(setattr, cx, "refuse_private_data", saved_refuse)
+        (self.home / ".claude" / "improve-data").mkdir()
+        with self.assertRaises(RuntimeError):
+            cx._run("hi", self.home, None)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
