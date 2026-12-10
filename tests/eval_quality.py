@@ -1,11 +1,12 @@
 """The quality loop: one prompt raw against `/improve !go`, judged by Opus.
 
 Usage: python tests/eval_quality.py <case> [--backend opencode|claude|plugin-eval] [--model M] [--runs 3]
-       [--max-cost-usd 30] [--out DIR]
+       [--judge-calls 3|1] [--max-cost-usd 30] [--out DIR]
 
 <case> is a folder under evals/quality/ holding the two arms raw/ and improve/, each a prompt.md, graders/*.md
 and scaffold.sh (tests/eval_cases.py checks the format). Each run gets a fresh copy of the practice project and is
-judged against the case's checklist (each item passes on 2 of 3 Opus votes); afterwards its project
+judged against the case's checklist (each item passes on 2 of 3 Opus votes, or on one vote with
+--judge-calls 1); afterwards its project
 folder is copied (no symlink followed) and checked with evals/practice_checks.py (tests, planted bug, dedupe
 speed), inside the same sandbox the session had (collect_project). Backends:
 
@@ -58,7 +59,7 @@ BACKENDS = ("opencode", "claude", "plugin-eval")  # the first two run each arm t
 SESSION_BUDGET_USD = 5.0   # most a driver session may spend (a plugin-eval run cost about 1.4 USD)
 JUDGE_BUDGET_USD = 0.5     # most one judge vote may spend
 RATE_LIMIT_TRIES = 6       # backoff 30 s doubling: about 15 minutes of waiting, then the run is given up
-VOTES = 3
+JUDGE_CALLS = 3            # tool-free Opus calls per run; an item passes on a majority of them
 
 
 @dataclass
@@ -98,7 +99,7 @@ def compare(raw_scores, improve_scores):
 EXPLAIN = """\
 How to read these numbers
 - Score of a run: the share of the case's {k} checklist items passed. Each item is one `llm` grader; it
-  passes on at least 2 of 3 judge ({judge}) votes, unless the case's checks.json names a hidden check for it
+  {votes_rule}, unless the case's checks.json names a hidden check for it
   (evals/practice_checks.py) that came out false: then it fails, shown as "fail (check: ...)". So a run's score moves in steps of 1/{k}, and one
   item flipping between runs moves it by {step:.2f}.
 - Mean and range of an arm: over its {n} runs, each in a fresh session and a fresh copy of the practice project.
@@ -473,9 +474,9 @@ def hidden_checks(case):
 
 
 def unplanted(required):
-    """The same gates with tests_ok read as no_new_test_failures: a second score, never the official one, for the
-    cases whose approved gate asks for the whole suite green although the prompt never asks to fix the planted
-    region test (still-slow, claimed-speedup). Only Henry can change the approved gate."""
+    """The same gates with tests_ok read as no_new_test_failures: a second score, never the official one. Henry made
+    it official for still-slow and claimed-speedup (10 Dec), whose prompts never ask to fix the planted region test;
+    only Henry can change an approved gate."""
     return {k: ["no_new_test_failures" if c == "tests_ok" else c for c in v] for k, v in required.items()}
 
 
@@ -610,9 +611,15 @@ def judge_prompt(items, final, commands, project, transcript):
     return RUN_JUDGE_PROMPT.format(items="\n\n".join(blocks))
 
 
-def majority(votes, names):
-    """An item passes on at least 2 of 3 votes; a vote that never came counts as FAIL."""
-    return {n: sum(v.get(n, False) for v in votes) * 2 > VOTES for n in names}
+def majority(votes, names, calls=JUDGE_CALLS):
+    """An item passes on more than half of `calls` votes (2 of 3; 1 of 1); a vote that never came counts as FAIL."""
+    return {n: sum(v.get(n, False) for v in votes) * 2 > calls for n in names}
+
+
+def votes_rule(calls):
+    if calls == 1:
+        return f"is judged by 1 judge call per run ({MODEL}, tool-free) and passes on that one vote"
+    return f"is judged by {calls} judge calls per run ({MODEL}, tool-free) and passes on at least {calls // 2 + 1} of {calls} votes"
 
 
 def judge_vote(prompt, names, ledger):
@@ -640,7 +647,37 @@ def judge_vote(prompt, names, ledger):
     return verdicts, cost, error
 
 
-def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_budget=SESSION_BUDGET_USD):
+TIMED_OUT = "session timed out after"
+
+
+def tree_digest(folder):
+    """A hash of every file under `folder` (paths, contents, link targets; .git left out), never following a link."""
+    import hashlib
+    h = hashlib.sha256()
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d != ".git" or Path(root) != Path(folder))
+        for name in sorted(files + [d for d in dirs if os.path.islink(os.path.join(root, d))]):
+            path = Path(root) / name
+            h.update(str(path.relative_to(folder)).encode("utf-8", "surrogateescape") + b"\0")
+            if path.is_symlink():
+                h.update(b"link:" + os.readlink(path).encode("utf-8", "surrogateescape"))
+            elif path.is_file():
+                h.update(path.read_bytes())
+            h.update(b"\0")
+    return h.hexdigest()
+
+
+def rescore(row, required):
+    """A saved row's score under `required`: a timeout that left no evidence (no transcript event, no change to the
+    project) scores 0 whatever a judge said; otherwise the judge's verdicts gated by the hidden checks."""
+    if str(row.get("error") or "").startswith(TIMED_OUT) and not row.get("evidence", bool(row.get("commands"))):
+        return 0.0
+    items, _ = gate(row["judged"], row["checks"], required)
+    return sum(items.values()) / len(items) if items else 0.0
+
+
+def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_budget=SESSION_BUDGET_USD,
+               judge_calls=JUDGE_CALLS, session_timeout_s=None):
     """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
     the cap was reached before it started."""
     meta, message = eval_cases.split_frontmatter(eval_cases.read(EVALS / "quality" / case / arm_name / "prompt.md"))
@@ -655,16 +692,17 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
         keep = out.mkdir(rel)
         scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
         sandbox = driver.new_sandbox(scaffold=scaffold)
+        before = tree_digest(sandbox)
         extra = {"sandboxed_shell": True} if driver.__name__ == "claude_session" else {}
         if driver.__name__ == "opencode_session":
             beside = [p for p in sandbox.parent.iterdir() if p.name not in ("project", "home")]
             extra = {"allow_dirs": beside}
             if (sandbox.parent / "improve-data").is_dir():  # qs-cost-report seeds ../improve-data
                 extra["improve_data_dir"] = sandbox.parent / "improve-data"
-        opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=int(meta.get("timeout_seconds", 900)),
+        opts = driver.Options(max_budget_usd=round(budget, 2), timeout_s=session_timeout_s or int(meta.get("timeout_seconds", 900)),
                               transcript=lambda text: out.write(f"{rel}/trace.jsonl", text), **extra)
         row = {"run": i, "error": None, "checks": {}, "commands": [], "cost": 0.0, "seconds": 0.0, "model": opts.model,
-               "session_cost": 0.0, "judge_cost": 0.0}
+               "session_cost": 0.0, "judge_cost": 0.0, "judge_calls": judge_calls}
         started = True
         try:
             step = drivers.with_backoff(driver, driver.start, message, sandbox, opts, gate=pause,
@@ -673,6 +711,9 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
             row.update(cost=step.cost_usd, session_cost=step.cost_usd, seconds=step.wall_s,
                        error="session error" if step.is_error else None)
             final = step.text
+        except subprocess.TimeoutExpired:  # a slow model ran out of time: what it did so far is judged as the run
+            row.update(seconds=opts.timeout_s, error=f"{TIMED_OUT} {opts.timeout_s} s")
+            final = ""
         except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
             row["error"], final, started = repr(e)[:300], "", False
     finally:
@@ -681,12 +722,18 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
     events = stream_events(keep / "trace.jsonl")
     calls = shell_calls(events)
     row["commands"], row["ran"] = [c["command"] for c in calls if executed(c)], ran(calls)
+    changed = tree_digest(sandbox) != before
     row["checks"] = collect_project(sandbox, out, f"{rel}/project", case)
     driver.remove_sandbox(sandbox)
     names = list(items)
+    row["evidence"] = bool(tool_uses(events) or transcript_text(events).strip() or changed)
+    if str(row["error"] or "").startswith(TIMED_OUT) and not row["evidence"]:
+        # nothing to judge: the untouched fixture passes some hidden checks, so a judge's PASS could earn points
+        row["error"] += " with no evidence (no transcript event, no change to the project)"
+        started = False
     prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
     votes = []
-    for _ in range(VOTES if started else 0):  # nothing to judge when the session never ran: no paid judge call
+    for _ in range(judge_calls if started else 0):  # nothing to judge when the session never ran: no paid judge call
         verdicts, cost, failed = judge_vote(prompt, names, ledger)
         if verdicts is None:
             row["error"] = row["error"] or "cost cap reached while judging"
@@ -697,7 +744,7 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
             row["error"] = row["error"] or failed
             continue
         votes.append(verdicts)
-    row["judged"] = majority(votes, names)  # before the hidden checks, so a corrected check can re-gate it
+    row["judged"] = majority(votes, names, judge_calls)  # before the hidden checks, so a corrected check can re-gate it
     row["items"], row["gated"] = gate(row["judged"], row["checks"], hidden_checks(case))
     row["score"] = sum(row["items"].values()) / len(names) if names else 0.0
     if unplanted(hidden_checks(case)) != hidden_checks(case):
@@ -707,7 +754,8 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
     return row
 
 
-def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None, session_budget=SESSION_BUDGET_USD):
+def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None, session_budget=SESSION_BUDGET_USD,
+               judge_calls=JUDGE_CALLS, session_timeout_s=None):
     """Both arms through a session driver. Returns (rows, cost, partial)."""
     out = as_root(out)
     driver = drivers.load(agent)
@@ -718,7 +766,7 @@ def run_driver(case, runs, cap, concurrency, out, agent="opencode", model=None, 
     jobs = [(a, i) for i in range(1, runs + 1) for a in ARMS]
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         done = list(pool.map(lambda job: driver_run(driver, case, job[0], job[1], items, out, ledger, pause,
-                                                      session_budget), jobs))
+                                                      session_budget, judge_calls, session_timeout_s), jobs))
     rows = {a: [r for (a2, _), r in zip(jobs, done) if a2 == a and r is not None] for a in ARMS}
     partial = any(r is None or r["error"] for r in done) or ledger.refused > 0
     return rows, ledger.spent, partial
@@ -759,12 +807,13 @@ def total_cost(result):
                for c in result.get("cases", []) for runs in c.get("arms", {}).values() for run in runs)
 
 
-def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, items, inner_s=None, problems=()):
+def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, items, inner_s=None, problems=(),
+           judge_calls=JUDGE_CALLS):
     k = len(items)
     models = sorted({r.get("model", MODEL) for a in ARMS for r in rows[a]}) or [MODEL]
     effort = EFFORT if backend != "opencode" else "default"
     out = [f"Quality case `{case}` · backend **{backend}** · model {', '.join(models)} · effort {effort} · judge {MODEL} · "
-           f"{runs} runs per arm", ""]
+           f"{runs} runs per arm · {judge_calls} judge call{'s' if judge_calls != 1 else ''} per run", ""]
     head = ("| arm | run | score | " + " | ".join(items) +
             " | commands | ran tests | ran bench | tests | bug fixed | dedupe fast | cost $ | time s |")
     out += [head, "|" + "---|" * (head.count("|") - 1)]
@@ -796,7 +845,7 @@ def render(case, backend, rows, cmp, cost, partial, wall_s, runs, concurrency, i
             f"whole command" + (f" ({inner_s:.0f} s inside plugin eval)" if inner_s is not None else "") +
             f". Partial (a run or judge call not started or failed, or the cap passed): {partial}"
             + (" (" + "; ".join(problems) + ")" if problems else "") + ".", "",
-            EXPLAIN.format(k=k, step=1 / k if k else 0, judge=MODEL, n=runs, conc=concurrency,
+            EXPLAIN.format(k=k, step=1 / k if k else 0, votes_rule=votes_rule(judge_calls), n=runs, conc=concurrency,
                            backend_note=BACKEND_NOTES[backend][0], cost_note=BACKEND_NOTES[backend][1])]
     return "\n".join(out)
 
@@ -807,6 +856,12 @@ def build_parser():
     parser.add_argument("--backend", choices=BACKENDS, default="opencode")
     parser.add_argument("--model", help="model for the sessions under test (driver backends; default: the driver's)")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--judge-calls", type=int, choices=(1, JUDGE_CALLS), default=JUDGE_CALLS,
+                        help="tool-free Opus calls per run (default 3, an item passes on 2 of 3; 1: on that one "
+                             "vote). Driver backends only; plugin eval keeps its own judging")
+    parser.add_argument("--session-timeout-s", type=int,
+                        help="seconds each session may run, in place of the case's timeout_seconds (a slow local "
+                             "model needs more); a session that runs out is judged on what it did")
     parser.add_argument("--max-cost-usd", type=float, default=30.0)
     parser.add_argument("--session-budget-usd", type=float, default=SESSION_BUDGET_USD,
                         help="most one paid session may spend, reserved from the cap while it runs (default "
@@ -827,6 +882,9 @@ def main(argv=None):
     if problems:
         print("case does not follow the format:\n- " + "\n- ".join(problems))
         return 2
+    if args.backend == "plugin-eval" and args.judge_calls != JUDGE_CALLS:
+        print("--judge-calls is for the driver backends; plugin eval judges with its own votes")
+        return 2
     items = sorted(eval_cases.graders(EVALS / "quality" / args.case / "raw"))
     out, refused = output_root.verified(args.out or EVALS / "results" /
                                         time.strftime(f"quality-{args.case}-{args.backend}-%Y%m%d-%H%M%S"))
@@ -840,7 +898,8 @@ def main(argv=None):
         print(f"{args.backend} · {len(ARMS)} arms x {args.runs} runs · cap ${args.max_cost_usd:.2f}", flush=True)
         rows, cost, partial = run_driver(args.case, args.runs, args.max_cost_usd, args.concurrency, out,
                                          agent=args.backend, model=args.model,
-                                         session_budget=args.session_budget_usd)
+                                         session_budget=args.session_budget_usd, judge_calls=args.judge_calls,
+                                         session_timeout_s=args.session_timeout_s)
     else:
         got = run_plugin_eval(args.case, args.runs, args.max_cost_usd, args.concurrency, out)
         if isinstance(got, str):
@@ -853,7 +912,7 @@ def main(argv=None):
         return 1
     cmp = compare([r["score"] for r in rows["raw"]], [r["score"] for r in rows["improve"]])
     report = render(args.case, args.backend, rows, cmp, cost, partial, wall, args.runs, args.concurrency, items, inner,
-                    problems)
+                    problems, args.judge_calls)
     out.write("report.md", report + "\n")
     print(report)
     print(f"\nReport folder: {out_dir}")

@@ -322,6 +322,21 @@ class OutsideHome(unittest.TestCase):
             self.assertIn(f'(deny file-read* file-write* (subpath "{Path.home().resolve()}"))', argv[2])
             self.assertEqual(argv[3], "/usr/local/bin/opencode")
 
+    def test_a_timed_out_turn_still_saves_what_it_printed(self):
+        # Seen 2026-12-10 on local Qwen4: both measure sessions hit the 900 s limit and their transcripts were lost,
+        # so the runner had nothing to judge although one session had fixed the bug.
+        sbx = oc.new_sandbox({"a.txt": "x\n"})
+        self.addCleanup(oc.remove_sandbox, sbx)
+        saved = []
+
+        def run(confinement, argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, 5, output="\n".join(EVENTS[:1]))
+        with mock.patch.dict(os.environ, {"OPENCODE_BIN": "/usr/local/bin/opencode"}), \
+                mock.patch.object(oc.Confinement, "run", run):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                oc.start("hello", sbx, oc.Options(expand_skill=False, transcript=saved.append))
+        self.assertEqual(saved, [EVENTS[0]])
+
     def test_bash_and_opencode_resolve(self):
         self.assertTrue(Path(oc.bash()).is_file() or shutil.which(oc.bash()))
         if shutil.which("opencode") or os.environ.get("OPENCODE_BIN"):

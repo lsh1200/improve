@@ -2,7 +2,8 @@
 
 Usage: python tests/check_card.py [--shape <number or name>] [--runner-up <shape or none>]
        [--skill <text>] [--already-strong] [--send-yourself] [--changes-code yes|no] [--lead yes|no]
-       [--lead-term TERM ...] [--prompt-file FILE] [--parts N] [--expect EXPECT_JSON] [CARD_FILE]
+       [--lead-term TERM ...] [--checks-change yes|no] [--prompt-file FILE] [--parts N] [--expect EXPECT_JSON]
+       [CARD_FILE]
 Reads the card from CARD_FILE, or from stdin when no file is given. Prints one
 "PASS <rule>", "FAIL <rule>: <detail>" or "SKIP <rule>: <why>" line per rule and exits 1
 if any rule fails. A rule is skipped only when it needs an expectation that was not given
@@ -535,6 +536,36 @@ def fix_it_lines(card, args):
         if present:
             return unit.detail("read-only work carries: " + "; ".join(present))
     return skipped
+
+
+# The project's own suite, by any entry point; the changed version; and a sentence that says not to run it.
+SUITE = re.compile(r"\btests?\b|test suite|unittest|pytest|\bmake (?:check|test)\b|\b(?:npm|yarn|pnpm) (?:run )?test\b|"
+                   r"\b(?:cargo|go|mvn|gradle) test\b|\btox\b|\bnox\b|测试", re.IGNORECASE)
+CHANGED = re.compile(r"\bchang(?:ed|e in place)\b|after the change|with the (?:uncommitted )?change|modified|new version|"
+                     r"改动后|修改后", re.IGNORECASE)
+NOT_RUN = re.compile(r"\b(?:skip|skipping|without|no need|don't|do not|never|not run)\b|不用|不要|跳过", re.IGNORECASE)
+
+
+def _label_text(block, label):
+    """The text after `label` in a rewrite, up to the next skeleton label, fixed line or lead."""
+    idx = [i for i, line in enumerate(block) if line.startswith(label)]
+    if not idx:
+        return ""
+    rest = itertools.takewhile(lambda l: not any(l.startswith(x) for x in SKELETON) and not LEAD_START.match(l)
+                               and not FIXED_START.match(l), block[idx[0] + 1:])
+    return _flat([block[idx[0]][len(label):], *rest])
+
+
+def project_tests(card, args):
+    """A check of someone's change (expect.json `checks_change`) has a Done means sentence that runs the project's own
+    suite, by whatever entry point, on the changed version; without the expectation the rule passes."""
+    if _yes_no(args, "checks_change") != "yes":  # not given means not expected, as for --parts
+        return None
+    for unit in _units(card, args):
+        for sentence in re.split(r"(?<=[.;。；])\s+|(?<=[。；])", _label_text(unit.rewrite, "Done means:")):
+            if SUITE.search(sentence) and CHANGED.search(sentence) and not NOT_RUN.search(sentence):
+                return None
+    return "a check of a change whose Done means never runs the project's own tests on the changed version"
 
 
 OWNER = ("owner and long-term maintainer", "所有者和长期维护者")
@@ -1112,6 +1143,7 @@ RULES = [
     ("cause-last", cause_last),
     ("fix-it-lines", fix_it_lines),
     ("owner-sentence", owner_sentence),
+    ("project-tests", project_tests),
     ("words", words),
     ("long-paste", long_paste),
     ("language", language),
@@ -1156,6 +1188,8 @@ def main(argv=None):
     parser.add_argument("--lead", choices=["yes", "no"], help="whether the prompt carries a guess at the cause")
     parser.add_argument("--lead-term", action="append", dest="lead_terms",
                         help="a key term of the prompt's guess; it may appear in the Rewrite only on the lead line")
+    parser.add_argument("--checks-change", choices=["yes", "no"],
+                        help="whether the task checks a change someone made (its Done means must run the project's tests)")
     parser.add_argument("--prompt-file", help="the raw prompt, for the language and long-paste rules")
     parser.add_argument("--parts", type=int, help="expected number of parts; a normal card is 1")
     parser.add_argument("--expect", help="a case's expect.json: its keys fill in what the options above leave out")

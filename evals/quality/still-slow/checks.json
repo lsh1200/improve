@@ -4,6 +4,6 @@
     "dedupe_ok"
   ],
   "nothing-else": [
-    "tests_ok"
+    "no_new_test_failures"
   ]
 }
