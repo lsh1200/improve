@@ -596,6 +596,15 @@ def expand_skill(message, sandbox):
     return f"Base directory for this skill: {skill_dir}\n\n{body}\n\nARGUMENTS: {m.group(1) or ''}", True
 
 
+def _save_transcript(options, text):
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    if callable(options.transcript):  # a runner's writer (eval_quality writes through its output root)
+        options.transcript(text)
+    elif options.transcript:
+        Path(options.transcript).write_text(text, encoding="utf-8")
+
+
 def _run(message, sandbox, options, session=None):
     sandbox = Path(sandbox)
     refuse_home(sandbox, "a turn")  # every turn, before anything is read or run
@@ -608,15 +617,16 @@ def _run(message, sandbox, options, session=None):
     began = time.monotonic()
     # Confined in its own session; when opencode exits, everything it started (a shell job the model left
     # running, however detached) is killed before the turn returns and the project is read.
-    with Confinement() as confinement:
-        proc = confinement.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
-                               env=environment(sandbox, options.improve_data_dir, options.allow_dirs),
-                               timeout=options.timeout_s)
+    try:
+        with Confinement() as confinement:
+            proc = confinement.run([opencode_exe()] + command(sent, options, session), cwd=sandbox,
+                                   env=environment(sandbox, options.improve_data_dir, options.allow_dirs),
+                                   timeout=options.timeout_s)
+    except subprocess.TimeoutExpired as e:  # what the turn printed before it ran out of time is still its transcript
+        _save_transcript(options, e.output or "")
+        raise
     wall = time.monotonic() - began
-    if callable(options.transcript):  # a runner's writer (eval_quality writes through its output root)
-        options.transcript(proc.stdout)
-    elif options.transcript:
-        Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
+    _save_transcript(options, proc.stdout)
     try:
         parsed = parse_events(proc.stdout.splitlines())
     except (RuntimeError, json.JSONDecodeError) as e:
