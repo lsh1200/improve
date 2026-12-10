@@ -9,13 +9,14 @@
 #                                 the check's data folder to a new uniquely named folder (kept for you to look at or
 #                                 delete), and move yours back
 #
-# Every step checks before it moves anything, and stops without touching your data when a check fails or cannot be
+# One start or finish runs at a time (a lock across the whole transition). Every step checks before it moves anything, and stops without touching your data when a check fails or cannot be
 # made: a file that cannot be read or hashed stops the script, it never counts as a match.
 set -euo pipefail
 
 claude_dir="$HOME/.claude"
 live="$claude_dir/improve-data"
 state="$claude_dir/improve-data.check-state"
+lock="$claude_dir/improve-data.check-lock"
 
 die() { echo "Stopped: $*" >&2; exit 1; }
 
@@ -26,6 +27,7 @@ manifest() {
     cd "$1" || exit 1
     set -o pipefail
     {
+      printf 'root\n'  # always one line, so an empty folder has a manifest that can be checked
       find . -type f -exec shasum -a 256 {} + || exit 1
       find . -type d ! -name . -exec printf 'dir %s\n' {} + || exit 1
       find . -type l -exec sh -c 'for l; do t=$(readlink "$l") || exit 1; printf "link %s -> %s\n" "$l" "$t"; done' _ {} + || exit 1
@@ -37,6 +39,43 @@ matches() {  # folder, manifest file: true only when the folder can be read whol
   local now
   now="$(manifest "$1")" || return 1
   [ -s "$2" ] && [ "$now" = "$(cat "$2")" ]
+}
+
+# One start or finish at a time, for the whole transition: mkdir is atomic, so a second run is refused. The lock is
+# this script's own folder, removed when the run ends; it holds no data of yours.
+take_lock() {
+  mkdir -p "$claude_dir"
+  if ! mkdir "$lock" 2>/dev/null; then
+    local pid
+    pid="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      echo "Another start or finish is running (process $pid). Wait for it, then try again." >&2
+    else
+      echo "Stopped: a start or finish did not end cleanly and left its lock ($lock). Nothing was moved. Check \
+$claude_dir by hand, then remove that lock folder and try again." >&2
+    fi
+    exit 1
+  fi
+  printf '%s\n' "$$" > "$lock/pid"
+  trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null' EXIT
+}
+
+# The folder's real location, following a symbolic link to it (or to a folder above it).
+real_dir() { (cd "$1" && pwd -P); }
+
+# True when no file of the copy shares storage (device and inode) with a file of the original, and neither folder is
+# inside the other once links are followed.
+independent() {
+  local a b
+  a="$(real_dir "$1")" && b="$(real_dir "$2")" || return 1
+  case "$b/" in "$a/"*) return 1 ;; esac
+  case "$a/" in "$b/"*) return 1 ;; esac
+  [ ! -L "$2" ] || return 1
+  local shared
+  shared="$( { (cd "$a" && find . -exec stat -f '%d:%i' {} +) | LC_ALL=C sort -u; \
+               (cd "$b" && find . -exec stat -f '%d:%i' {} +) | LC_ALL=C sort -u; } | LC_ALL=C sort | uniq -d)" \
+    || return 1
+  [ -z "$shared" ]
 }
 
 # Before the live folder is switched, a failed step releases the state (renamed, never deleted) so a new start can run.
@@ -72,18 +111,23 @@ start() {
     echo "improve now starts from an empty data folder: $live"
     return 0
   fi
-  local backup count
+  local backup count real
   backup="$(reserve_dir "$claude_dir/improve-data.saved")"
   printf 'saved=%s\n' "$backup" >> "$state"  # recorded before anything is copied or moved
-  manifest "$live" > "$backup/manifest" \
+  real="$(real_dir "$live")" || stop_before_switch "could not open $live. Your data is still in $live, unchanged."
+  manifest "$real" > "$backup/manifest" \
     || stop_before_switch "could not read every file in $live to check it. Your data is still in $live, unchanged."
-  if [ -n "$(ls -A "$live")" ] && [ ! -s "$backup/manifest" ]; then
+  if [ -n "$(ls -A "$real")" ] && [ "$(wc -l < "$backup/manifest")" -le 1 ]; then
     stop_before_switch "the check of $live came out empty. Your data is still in $live, unchanged."
   fi
-  cp -Rp "$live" "$backup/copy" || stop_before_switch "copying $live failed. Your data is still in $live, unchanged."
+  # The copy is of the real files, even when the data folder (or ~/.claude) is a symbolic link.
+  mkdir "$backup/copy" && cp -Rp "$real/." "$backup/copy/" \
+    || stop_before_switch "copying $live failed. Your data is still in $live, unchanged."
   matches "$backup/copy" "$backup/manifest" \
     || stop_before_switch "the copy in $backup/copy does not match your data. Your data is still in $live, unchanged."
-  count="$(grep -Evc '^(dir|link) ' "$backup/manifest" || true)"
+  independent "$real" "$backup/copy" \
+    || stop_before_switch "the copy in $backup/copy shares storage with your data. Your data is still in $live, unchanged."
+  count="$(grep -Evc '^(dir|link|root)' "$backup/manifest" || true)"
   # Only now, with a checked copy in place, switch the live path.
   mv "$live" "$backup/original" \
     || die "moving $live aside failed. A checked copy is in $backup/copy. Run: evals/manual-data.sh finish"
@@ -118,7 +162,7 @@ finish() {
     [ ! -e "$live" ] || die "$live appeared again while finishing. Your data is untouched in $source."
     mv "$source" "$live" || die "moving $source back failed. Your data is untouched in $source."
     matches "$live" "$saved/manifest" || die "$live does not match after the move back; a copy is in $saved."
-    echo "Your data is back in $live ($(grep -Evc '^(dir|link) ' "$saved/manifest" || true) files, checked)."
+    echo "Your data is back in $live ($(grep -Evc '^(dir|link|root)' "$saved/manifest" || true) files, checked)."
     echo "The saved folder $saved is kept; delete it when you no longer need it."
   else
     echo "You had no improve data folder before the check; none is put back."
@@ -131,7 +175,7 @@ finish() {
 }
 
 case "${1:-}" in
-  start) start ;;
-  finish) finish ;;
+  start) take_lock; start ;;
+  finish) take_lock; finish ;;
   *) echo "Usage: evals/manual-data.sh start|finish" >&2; exit 2 ;;
 esac

@@ -25,7 +25,8 @@ class ManualData(unittest.TestCase):
         return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
 
     def backups(self):
-        return [p for p in (self.home / ".claude").iterdir() if p.is_dir() and ".saved-" in p.name]
+        claude = self.home / ".claude"
+        return [p for p in claude.iterdir() if p.is_dir() and ".saved-" in p.name] if claude.exists() else []
 
     def seed(self):
         (self.live / "sub").mkdir(parents=True)
@@ -131,6 +132,77 @@ class ManualData(unittest.TestCase):
         [saved] = self.backups()
         self.assertIn(f"saved={saved}", state)
         self.assertEqual(self.snapshot(saved / "copy"), before)
+
+    def test_a_run_holding_the_lock_makes_start_and_finish_refuse_and_move_nothing(self):
+        self.seed()
+        before = self.snapshot(self.live)
+        lock = self.home / ".claude" / "improve-data.check-lock"
+        lock.mkdir()
+        (lock / "pid").write_text(f"{os.getpid()}\n")  # a live process holds it
+        for command in ("start", "finish"):
+            out = self.run_script(command)
+            self.assertNotEqual(out.returncode, 0, command)
+            self.assertIn("Another start or finish is running", out.stderr)
+        self.assertEqual(self.snapshot(self.live), before)
+        self.assertEqual(self.backups(), [])
+
+    def test_start_and_finish_at_once_never_lose_the_data(self):
+        for i in range(8):
+            with self.subTest(i=i):
+                self.tearDown()
+                self.setUp()
+                self.seed()
+                before = self.snapshot(self.live)
+                env = dict(os.environ, HOME=str(self.home))
+                procs = [subprocess.Popen(["bash", str(SCRIPT), c], env=env, stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE) for c in ("start", "finish")]
+                for p in procs:
+                    p.communicate()
+                state = self.home / ".claude" / "improve-data.check-state"
+                if state.exists():  # a check is in progress: its backup holds the data
+                    saved = state.read_text().split("saved=", 1)[1].strip()
+                    self.assertEqual(self.snapshot(Path(saved) / "copy"), before)
+                else:
+                    self.assertEqual(self.snapshot(self.live), before)
+                self.assertFalse((self.home / ".claude" / "improve-data.check-lock").exists())
+
+    def test_an_empty_data_folder_is_set_aside_and_put_back(self):
+        self.live.mkdir(parents=True)
+        out = self.run_script("start")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        (self.live / "log.jsonl").write_text("check\n")
+        out = self.run_script("finish")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(list(self.live.iterdir()), [])
+
+    def test_a_symlinked_data_folder_gets_a_real_independent_copy(self):
+        real = self.home / "elsewhere" / "data"
+        (real / "sub").mkdir(parents=True)
+        (real / "inventory.md").write_text("- mine\n")
+        (real / "sub" / "log.jsonl").write_text("x\n")
+        (self.home / ".claude").mkdir()
+        self.live.symlink_to(real, target_is_directory=True)
+        before = self.snapshot(real)
+        out = self.run_script("start")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        [saved] = self.backups()
+        copy = saved / "copy"
+        self.assertFalse(copy.is_symlink())
+        self.assertEqual(self.snapshot(copy), before)
+        self.assertNotEqual(os.stat(copy / "inventory.md").st_ino, os.stat(real / "inventory.md").st_ino)
+        (real / "inventory.md").write_text("changed later\n")
+        self.assertEqual((copy / "inventory.md").read_text(), "- mine\n")
+
+    def test_a_symlinked_claude_folder_round_trips(self):
+        target = self.home / "dotclaude"
+        (target / "improve-data").mkdir(parents=True)
+        (target / "improve-data" / "inventory.md").write_text("- mine\n")
+        (self.home / ".claude").symlink_to(target, target_is_directory=True)
+        self.assertEqual(self.run_script("start").returncode, 0)
+        (self.live / "defaults.md").write_text("check\n")
+        out = self.run_script("finish")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.snapshot(self.live), {"inventory.md": "- mine\n"})
 
 
 class ChecklistScripts(unittest.TestCase):
