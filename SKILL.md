@@ -41,7 +41,7 @@ Rewrite
 > <the rewrite, every line starting with "> ">
 
 Bold
-> <only the sentences the shape's "Bold adds" puts on top of the rewrite>
+> <only what Bold puts on top of the rewrite: the shape's "Bold adds", and for code work in shapes 4, 5 and 12 the owner line from references/writing.md>
 
 Words: <only when references/writing.md calls for it>
 
@@ -78,7 +78,7 @@ Take the first of these that applies:
 3. The shape's built-in skill in `references/shapes.md`. The card says `(built-in)`.
 4. No skill: improve writes the prompt itself, `Skill: none, improve writes the prompt (built-in)`.
 
-One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite a written-out version of what that skill would do, and end with `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
+One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite, under the usual labels, a written-out version of what that skill would do, and end with exactly `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`, with nothing after it but ` · 5 Save the proposal` when the card shows a proposal. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
 
 ## Replies
 
@@ -91,7 +91,7 @@ The user's next message after a card is the reply. After an inventory card (add 
 - A number followed by text: `1 <text>` or `2 <text>` runs that version with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.
 - `5`, when the card shows a proposal: see Learning. On this card `1` never saves anything; saving on `1` belongs to the inventory command's cards.
 - On a multi-part card, `merge 2 and 3` in that text makes parts 2 and 3 one part, with both goals and every Done means check; `split 2` makes each ask inside part 2 its own part. Renumber the parts and carry every order rule over to the new numbers: a merged part needs whatever either of its parts needed, each part from a split keeps only the needs of its own ask, and the parts stay in an order where every part comes after what it needs. The report uses the new numbers. Run without a new card.
-- Any other text asks for a change: revise the card to match it and show the whole card again. After two revised cards, don't revise again; reply `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.`
+- Any other text asks for a change: revise the card to match it and show the whole card again. Only the first and second change get a revised card; the third change and every later one get no card, whatever they ask, only the reply `Reply with a number: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or a number and your change.`
 
 ## Learning
 
@@ -130,7 +130,7 @@ Done means check
 - not proven: <criterion> — <why it couldn't be shown>
 ```
 
-Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session. A cancelled run has no check.
+Write it in exactly this form, whatever the run made (code, a spec, a map, a review): the heading is the bare line `Done means check`, with no `#` or `**`, and every criterion is one line starting `- met: ` or `- not proven: `, with ` — ` before the evidence or the reason. Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session: name what you observed and where (the command and its output, the file:line read; for something written in the reply, its section and a quote or computation that shows the criterion). Without such evidence the line is `not proven`. A cancelled run has no check.
 
 A multi-part run reports every part, in order, each under its own line, then its criteria:
 
@@ -142,14 +142,18 @@ Part 2 · blocked: <what stopped it, and what it needs>
 - not proven: <criterion> — <why>
 ```
 
-Every part's line carries its status, `done` or `blocked: <why>`, even when a title follows its number. A part is done only when every one of its criteria is met.
+Every part's line carries its status, `done` or `blocked: <why>`, even when a title follows its number, and its criteria follow it as `- met:` and `- not proven:` lines in the form above. A part is done only when every one of its criteria is met.
 
 ## The inventory command
 
 `/improve !inv <words>` (or `!inventory`) manages the user's entries. It never runs a prompt. The words say which of these to do; with no words, or words that fit none, reply with exactly `Usage: /improve !inv add <which skills, where> · list · remove <entry> · test <prompt>` and stop. Nothing is written to `inventory.md` until the user replies a plain `1` to a card that shows exactly that change. To save, read `inventory.md` again immediately before the one write. If it changed since the card was shown, write nothing and show a fresh card from what it holds now; otherwise apply only the approved change, keep every other line as it is, and write the file once. Find the data folder as in Picking the skill. Write each reply below as plain text, not inside a code block.
 
 **add** (for example "add all my QS skills in ~/.claude/skills"):
-1. Find the skills: with a folder given, list the folder's own entries by running exactly `ls -1A -- "<folder>"` as a command of its own, with the folder written out as a literal absolute path inside the double quotes (no `~`, no variable), since many skill folders are symlinks the file tools do not follow; for the skills, run no other shell command. Skip every entry whose name starts with `.` and every trash folder (`trash`, `Trash`, `.Trash`). For each other entry, Read `<folder>/<entry>/SKILL.md` by that path, symlink or not, and read only its frontmatter block, from its first `---` line to the closing `---` and not one line further: Read lines 1 to 3 (`limit` 3), then one line at a time (`offset` the next line, `limit` 1) until you have read the line that is exactly `---`. Take the name and description from that block. An entry whose SKILL.md is missing or can't be read, or has no name and description, goes on the Not read line. Without a folder, use this session's skill list. Search no other folder.
+1. Find the skills: with a folder given, list the folder's own entries by running exactly `ls -1A -- "<folder>"` as a command of its own, with the folder written out as a literal absolute path inside the double quotes (no `~`, no variable), since many skill folders are symlinks the file tools do not follow. Skip every entry whose name starts with `.` and every trash folder (`trash`, `Trash`, `.Trash`). For each other entry, read only the frontmatter block of `<folder>/<entry>/SKILL.md`, by that path, symlink or not: from its first `---` line to the closing `---` and not one line further. Do it in one of two ways:
+   - With a file-read tool: Read line 1; unless it is exactly `---`, there is no block. Then read one line at a time (`offset` the next line, `limit` 1) until a line that is exactly `---` or the end of the file.
+   - With no file-read tool (Codex reads with the shell): run exactly `sed -n '1{/^---$/!q;h;d;};H;/^---$/{x;p;q;}' "<folder>/<entry>/SKILL.md"`, one command per file. It prints the block only once its closing `---` is found, and nothing when there is none.
+
+   For the skills, run no shell command but that listing and, with no file-read tool, those reads. Take the name and description from that block. An entry whose SKILL.md is missing or can't be read, or has no name and description, goes on the Not read line. Without a folder, use this session's skill list. Search no other folder.
 2. Keep the skills the user's words ask for; the others go on the Left out line.
 3. Draft one entry per kept skill in the format above: the kind of task from the user's words and the description, for a skill from the given folder its folder as an absolute path (`· found in session list` for one from the session list), and a fallback line only when the description gives the steps.
 4. Flag a clash under an entry when a saved entry or another drafted entry covers the same kind of task, so that one request would fit both; two skills for related but different tasks don't clash. Saving replaces the clashing saved entry. Two drafted entries that clash each get `Clash: entry <the other's number>; say which to keep.` instead, and the card offers no `1` until the user has said which to keep. Read `references/shapes.md` and flag a built-in override when a request for the entry's kind of task would get a shape whose built-in skill is named there, since the entry will then win over it.
@@ -183,7 +187,7 @@ Built-in (references/shapes.md)
 - <shape name> (<number>) → <skill> · fallback: <the fallback line>
 ```
 
-Find each entry's status with the file tools only (the session's skill list, then a Read of `<saved path>/SKILL.md` that stops at the closing `---` as in add), never a shell command. Write `- none yet` when there are no entries, and list all 12 shapes under Built-in.
+Find each entry's status as add reads a skill: the session's skill list first, then the frontmatter of `<saved path>/SKILL.md` read the same way, with no other shell command. Write `- none yet` when there are no entries, and list all 12 shapes under Built-in.
 
 **remove <words>:** find the saved entry the words point to and show:
 

@@ -1,6 +1,6 @@
 """Live behaviour cases for learning from the user's replies (SKILL.md, Learning), in real sessions.
 
-Usage: python tests/live_learning.py [--only CASE ...] [--runs 1] [--agent opencode|claude] [--model M]
+Usage: python tests/live_learning.py [--only CASE ...] [--runs 1] [--agent opencode|claude|codex] [--model M]
        [-j 2] [--out DIR]
 
 Every case starts from a seeded data folder (`<sandbox>/.improve-data`, which the driver passes as

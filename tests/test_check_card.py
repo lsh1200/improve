@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+import check_card
+
 CHECKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_card.py")
 
 GOOD_CARD = """\
@@ -454,8 +456,20 @@ class WritingRules(unittest.TestCase):
 
     # skeleton
     def test_skeleton_part_missing(self):
+        card = re.sub(r"> Done means:.*\n", "", GOOD_CARD)
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assertEqual(self.run_with(card, "--shape", "4")[1].get("skeleton"), "FAIL")
+
+    def test_known_or_constraints_may_be_left_out(self):
+        # writing.md: leave out Known or Constraints when it would hold no sentence the executor needs.
         card = GOOD_CARD.replace("> Constraints: without the flag the output stays exactly as it is now.\n", "")
-        self.assert_only_rule_fails(card, "skeleton", "--shape", "4")
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assertEqual(self.run_with(card, "--shape", "4")[1].get("skeleton"), "PASS")
+
+    def test_empty_known_label_fails(self):
+        card = re.sub(r"> Known:.*\n", "> Known:\n", GOOD_CARD)
+        self.assertNotEqual(card, GOOD_CARD)
+        self.assertEqual(self.run_with(card, "--shape", "4")[1].get("skeleton"), "FAIL")
 
     def test_skeleton_out_of_order(self):
         card = GOOD_CARD.replace("> Goal: cli.py takes", "> Proof to show: the diff.\n> Goal: cli.py takes")
@@ -561,6 +575,35 @@ class WritingRules(unittest.TestCase):
         card = GOOD_CARD.replace("> Goal:", "> <pasted: chat between alice and bob, 17 lines, passed on in full>\n> Goal:")
         verdicts = self.assert_passes(card, "--shape", "4", prompt=PASTE_PROMPT)
         self.assertEqual(verdicts["long-paste"], "PASS")
+
+    def test_a_short_paste_between_separators_may_be_quoted_whole(self):
+        # 9 pasted lines: under the skill's 10, so the rewrite quotes them; the intro, the --- lines and the ask
+        # around them are not paste.
+        chat = [f"mei: line {i} of the thread about the region totals in the summary" for i in range(1, 10)]
+        prompt = "\n".join(["pasting the thread from the team chat:", "", "---", *chat, "---", "",
+                            "ok so based on all that can you sort out the summary thing"])
+        card = GOOD_CARD.replace("> Goal:", "\n".join(["> <pasted>", *("> " + l for l in chat), "> </pasted>"])
+                                 + "\n> Goal:")
+        verdicts = self.assert_passes(card, "--shape", "4", prompt=prompt)
+        self.assertEqual(verdicts["long-paste"], "PASS")
+
+    def test_a_fenced_paste_with_a_blank_line_inside_is_counted_whole(self):
+        # 11 pasted lines between the --- lines, split 5 and 6 by a blank line: no run reaches 10, but the bounded
+        # paste is 11 lines, so quoting it whole without the marker line fails.
+        chat = [f"mei: line {i} of the thread about the region totals in the summary" for i in range(1, 12)]
+        prompt = "\n".join(["pasting the thread from the team chat:", "", "---", *chat[:5], "", *chat[5:], "---", "",
+                            "ok so based on all that can you sort out the summary thing"])
+        self.assertEqual(len(check_card.paste_lines(prompt)), 11)
+        card = GOOD_CARD.replace("> Goal:", "\n".join(["> <pasted>", *("> " + l for l in chat), "> </pasted>"])
+                                 + "\n> Goal:")
+        self.assert_only_rule_fails(card, "long-paste", "--shape", "4", prompt=prompt)
+
+    def test_an_order_stated_in_chinese_is_read(self):
+        # m09's Order line on Codex: part 2 fixes "依据" (on the basis of) part 1's cause; part 3 is written "对照"
+        # (against) part 2's fixed output. Both are needs, in order.
+        card = ("Rewrite\n> Order: 第 2 部分依据第 1 部分确认的原因修复。第 3 部分对照第 2 部分修复后的输出编写。\n>\n"
+                "> Part 1 · 原因\n")
+        self.assertEqual(check_card.order_claims(card)[0], {(1, 2), (2, 3)})
 
     # language
     def test_chinese_prompt_english_card(self):
@@ -958,7 +1001,8 @@ class MultiPart(unittest.TestCase):
         self.assertEqual(set(self.failing(card)), {"parts"})
 
     def test_skeleton_checked_per_part(self):
-        card = MULTI_CARD.replace("> Constraints: the README stays short, because it is read in a terminal.\n", "")
+        card = MULTI_CARD.replace("> Proof to show: the README diff.\n", "")
+        self.assertNotEqual(card, MULTI_CARD)
         failing = self.failing(card)
         self.assertEqual(set(failing), {"skeleton"})
         self.assertIn("part 3", failing["skeleton"])
@@ -1268,3 +1312,10 @@ class ProjectTestsOnAChange(unittest.TestCase):
         for case in ("w-claimed-number", "s11-3x-faster"):
             with open(os.path.join(CASES_DIR, case, "expect.json"), encoding="utf-8") as f:
                 self.assertIs(json.load(f).get("checks_change"), True, case)
+
+
+class CauseProofWords(unittest.TestCase):
+    def test_a_cent_for_cent_reconciliation_is_proof(self):
+        # m02: tying the affected amounts to the difference, to the cent, is an observable check.
+        self.assertTrue(check_card.EVIDENCE.search("the affected orders' amounts account to the cent for the difference"))
+

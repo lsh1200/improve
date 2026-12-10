@@ -300,6 +300,8 @@ def _has(text, phrase):
 # The rewrite's five skeleton parts, each opening a line, in this order. The labels are fixed
 # markers and stay in English whatever the prompt's language, like the card's section names.
 SKELETON = ["Goal:", "Known:", "Constraints:", "Done means:", "Proof to show:"]
+# writing.md: Known or Constraints is left out when it would hold no sentence the executor needs.
+OPTIONAL_SKELETON = {"Known:", "Constraints:"}
 
 
 # The fixed lines, which sit between the parts and are not a part's own text.
@@ -307,7 +309,7 @@ FIXED_START = re.compile(r"(?:Be empirical|Explain the number|Reproduce the prob
 
 
 def skeleton(card, args):
-    """Each rewrite (the card's, or each part's) has the five skeleton parts, each once, with text after its label,
+    """Each rewrite (the card's, or each part's) has the skeleton parts (Known and Constraints may be left out), each once, with text after its label,
     in order."""
     if _block(card, "Rewrite") is None:
         return "no Rewrite section"
@@ -322,6 +324,8 @@ def _skeleton_problem(block):
     at = []
     for label in SKELETON:
         idx = [i for i, line in enumerate(block) if line.startswith(label)]
+        if not idx and label in OPTIONAL_SKELETON:
+            continue
         if not idx:
             return f"missing {label!r}"
         if len(idx) > 1:
@@ -332,9 +336,9 @@ def _skeleton_problem(block):
             and not FIXED_START.match(l), block[i + 1:]))
         if not "".join(rest).strip():
             return f"{label!r} has no text after it"
-        at.append(idx[0])
+        at.append((idx[0], label))
     if at != sorted(at):
-        return "parts out of order: " + " -> ".join(l for _, l in sorted(zip(at, SKELETON)))
+        return "parts out of order: " + " -> ".join(l for _, l in sorted(at))
     return None
 
 
@@ -662,6 +666,33 @@ def _prompt(args):
 
 
 LONG_PASTE_LINES = 10
+SEPARATOR = re.compile(r"^\s*(?:-{3,}|`{3,}\w*|={3,})\s*$")
+
+
+def paste_lines(prompt):
+    """The pasted lines of a prompt. Between a pair of separator lines (---, ```, ===) every non-empty line is the
+    paste, blank lines and all, so a bounded paste is counted whole; elsewhere the longest run of non-empty lines.
+    The intro, the separators and the ask around a fenced paste are not counted."""
+    candidates, run, fenced = [], [], None
+    for line in prompt.splitlines() + [""]:
+        if SEPARATOR.match(line):
+            if fenced is not None:
+                candidates.append(fenced)
+                fenced = None
+            else:
+                fenced = []
+            candidates.append(run)
+            run = []
+            continue
+        if fenced is not None and line.strip():
+            fenced.append(line)
+        if line.strip():
+            run.append(line)
+        else:
+            candidates.append(run)
+            run = []
+    candidates.append(run)
+    return max(candidates, key=len)
 
 
 def long_paste(card, args):
@@ -671,7 +702,7 @@ def long_paste(card, args):
     if prompt is None:
         return Skip("needs --prompt-file")
     plines = [l.strip() for l in prompt.splitlines() if l.strip()]
-    if len(plines) < LONG_PASTE_LINES:
+    if len(paste_lines(prompt)) < LONG_PASTE_LINES:
         return None
     card_text = "\n".join(l.lstrip("> ").strip() for l in card.splitlines())
     copied = {l for l in plines if len(l) >= 20 and l in card_text}
@@ -918,7 +949,7 @@ def part_merges(card, args):
 PART_REF = re.compile(r"(?:\bparts?\s+|第\s*)(\d+)(?:\s*部分)?((?:\s*(?:,|、|，|\band\b|和|与|to|-|–)\s*(?:parts?\s+|第\s*)?\d+(?:\s*部分)?)*)",
                       re.IGNORECASE)
 NEEDS = re.compile(r"\b(?:needs?|needing|relies on|rely on|reads?|reuses?|depends? on|uses?|waits? for|builds? on|tests?|"
-                   r"(?:runs?|comes?|goes?|starts?) after|after)\b|需要|依赖|用到|之后", re.IGNORECASE)
+                   r"(?:runs?|comes?|goes?|starts?) after|after)\b|需要|依赖|用到|之后|依据|根据|基于|对照|按照|沿用|复用", re.IGNORECASE)
 BEFORE = re.compile(r"\bbefore\b|之前", re.IGNORECASE)
 NOT_NEEDS = re.compile(r"\b(?:needs? nothing|doesn'?t need|does not need|don'?t need|do not need|doesn'?t depend|"
                        r"does not depend|don'?t depend|do not depend)\b|不需要|不依赖", re.IGNORECASE)
@@ -1055,7 +1086,7 @@ def part_shapes(card, args):
 
 
 FILE_LINE = re.compile(r"file:line|file and line|\w\.\w+:\d+|\bline \d+|文件.{0,4}行|第\s*\d+\s*行", re.IGNORECASE)
-EVIDENCE = re.compile(r"\b\d+\.\d+\b|\b(?:output|run|ran|shown?|shows|traceback|equals?|matches|prints?|numbers?|values?|trace)\b|"
+EVIDENCE = re.compile(r"\b\d+\.\d+\b|\b(?:output|run|ran|shown?|shows|traceback|equals?|matches|prints?|numbers?|values?|trace|amounts?|cent|reconcil\w*)\b|"
                       r"输出|运行|显示|等于|证据|数字|金额", re.IGNORECASE)
 
 

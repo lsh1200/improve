@@ -139,7 +139,7 @@ class LabelledSplits(unittest.TestCase):
 
     def test_ten_cases_cover_the_required_kinds(self):
         cases = {p.name: ec.load_card(p) for p in sorted((EVALS / "parts").iterdir()) if p.is_dir()}
-        self.assertEqual(len(cases), 11)
+        self.assertEqual(len(cases), 12)
         expects = [c.expect for c in cases.values()]
         # a mega prompt with 4 asks and one dependency
         self.assertTrue(any(e["parts"] == 4 and len(e.get("after", [])) == 1 for e in expects))
@@ -150,6 +150,8 @@ class LabelledSplits(unittest.TestCase):
         # "find out why X and fix it", and 7 or more parts
         self.assertTrue(any(e.get("why_fix") for e in expects))
         self.assertTrue(any(e["parts"] >= 7 for e in expects))
+        # a change asked with its own test as proof: one part (m12), beside the mega's test asked on its own (m01)
+        self.assertEqual(cases["m12-change-with-its-test"].expect["groups"], [["option", "its test"]])
 
     def test_mega_case_is_the_approved_quality_prompt(self):
         _, quality = ec.split_frontmatter(ec.read(EVALS / "quality" / "mega-prompt" / "raw" / "prompt.md"))

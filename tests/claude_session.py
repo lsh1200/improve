@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-from drivers import SKILL_FILES
+from drivers import SKILL_FILES, output_lines
 SKILL_SUBDIR = Path(".claude") / "skills" / "improve"
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -357,14 +357,14 @@ def _run(message, sandbox, options, resume=None):
     elif options.transcript:
         Path(options.transcript).write_text(proc.stdout, encoding="utf-8")
     try:
-        parsed = parse_stream(proc.stdout.splitlines())
+        parsed = parse_stream(output_lines(proc.stdout))
     except (RuntimeError, json.JSONDecodeError) as e:
         raise RuntimeError(f"claude exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
     init = parsed.pop("init")
     if options.guard:
         with open(log, "rb") if log.exists() else open(os.devnull, "rb") as f:
             f.seek(seen if log.exists() else 0)
-            parsed["guard"] = [json.loads(l) for l in f.read().decode("utf-8").splitlines() if l.strip()]
+            parsed["guard"] = [json.loads(l) for l in output_lines(f.read().decode("utf-8")) if l.strip()]
         if parsed["tool_calls"] and not parsed["guard"]:  # the hook never ran: the session was not guarded
             raise RuntimeError(f"the guard hook judged none of the turn's {len(parsed['tool_calls'])} tool calls")
     if not resume:

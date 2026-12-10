@@ -553,3 +553,13 @@ class RunOne(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartsFixtureExpectations(unittest.TestCase):
+    """A part case's expectation follows the spec: a prompt that names the passing test which proves it already has
+    its Done means, so its card is labelled already strong."""
+
+    def test_m04_names_its_passing_test_so_it_is_already_strong(self):
+        case = Path(__file__).resolve().parent.parent / "evals" / "parts" / "m04-one-check-proves-two"
+        self.assertIn("get test_region_totals_add_up_to_revenue passing", (case / "prompt.md").read_text(encoding="utf-8"))
+        self.assertIs(json.loads((case / "expect.json").read_text(encoding="utf-8")).get("already_strong"), True)

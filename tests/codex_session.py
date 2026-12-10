@@ -26,6 +26,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from drivers import output_lines
+
 from claude_session import REPO, SKILL_FILES, skill_digest
 
 SKILL_SUBDIR = Path(".agents") / "skills" / "improve"
@@ -55,7 +57,8 @@ class Step:
     cost_usd: float
     usage: dict             # input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens
     is_error: bool
-    tool_calls: list = field(default_factory=list)  # {"name": "shell", "input": {"command": ...}} per command run
+    tool_calls: list = field(default_factory=list)  # {"name": "shell", "input": {"command": ...}} per command run,
+    #                                                 {"name": "apply_patch", "input": {"changes": [...]}} per file change
     guard: list = field(default_factory=list)       # the Claude driver's guard log; this driver has no guard hook
 
     @property
@@ -115,6 +118,8 @@ def parse_jsonl(lines):
             texts.append(item["text"])
         elif kind == "item.completed" and item.get("type") == "command_execution":
             calls.append({"name": "shell", "input": {"command": item.get("command", "")}})
+        elif kind == "item.completed" and item.get("type") == "file_change":
+            calls.append({"name": "apply_patch", "input": {"changes": item.get("changes", [])}})
         elif kind == "turn.completed":
             usage = {k: v for k, v in event.get("usage", {}).items() if isinstance(v, int)}
         elif kind in ("turn.failed", "error"):
@@ -125,9 +130,19 @@ def parse_jsonl(lines):
             "usage": usage, "is_error": failed or not usage, "tool_calls": calls}
 
 
+def refuse_private_data(home=None):
+    """No live Codex session while Henry's improve data or skills exist: Codex's own sandbox does not confine
+    reads, and macOS refuses a second Seatbelt profile around it, so nothing at the OS level would stop a read."""
+    claude = Path(home or Path.home()) / ".claude"
+    found = [str(p) for p in (claude / "improve-data", claude / "skills") if os.path.lexists(p)]
+    if found:
+        raise RuntimeError("refusing a live Codex session: it could read " + " and ".join(found))
+
+
+
 # Codex's own sandbox (`-c sandbox_mode`, which `exec resume` also takes; it has no --sandbox flag) for every command the model runs (Seatbelt on macOS): writes only inside the workspace (the
 # sandbox), not even in $TMPDIR or /tmp, and no network. It does not confine reads: a command can still read any file
-# the user can, Henry's ~/.claude included; the runner's check on the commands' text is the only guard on reads here.
+# the user can, so _run refuses to start while Henry's data exists (refuse_private_data).
 SANDBOX_ARGS = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=false",
                 "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                 "-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
@@ -149,6 +164,7 @@ def _codex():
 
 
 def _run(message, sandbox, options, resume=False):
+    refuse_private_data()
     sandbox = Path(sandbox)
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
@@ -161,14 +177,19 @@ def _run(message, sandbox, options, resume=False):
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
     try:
-        parsed = parse_jsonl(proc.stdout.splitlines())
+        parsed = parse_jsonl(output_lines(proc.stdout))
     except (RuntimeError, json.JSONDecodeError) as e:
         raise RuntimeError(f"codex exited {proc.returncode}: {e}\nstderr: {proc.stderr[-2000:]}") from e
-    commands = [c["input"]["command"].replace("\\", "/") for c in parsed["tool_calls"]]
+    commands = shell_commands(parsed["tool_calls"])
     if not resume and not any("skills/improve/SKILL.md" in c for c in commands):
         raise RuntimeError(f"the session never read the sandbox's improve skill; commands: {commands}")
     return Step(message=message, sandbox=sandbox, options=options, wall_s=wall, duration_ms=int(wall * 1000),
                 cost_usd=0.0, **parsed)
+
+
+def shell_commands(tool_calls):
+    """The commands of a turn's shell calls, with / for \\; a file change carries no command and is left out."""
+    return [c["input"]["command"].replace("\\", "/") for c in tool_calls if c["name"] == "shell"]
 
 
 def start(message, sandbox, options=None):

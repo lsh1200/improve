@@ -310,5 +310,13 @@ class SandboxRemoval(unittest.TestCase):
         with self.assertRaises(ValueError):
             cs.remove_sandbox(sbx)
 
+
+class OutputLines(unittest.TestCase):
+    def test_a_text_with_a_unicode_line_separator_stays_one_event(self):
+        result = json.dumps({"type": "result", "result": "a\u2028b", "session_id": "s", "usage": {}},
+                            ensure_ascii=False)
+        self.assertEqual(cs.parse_stream(cs.output_lines(result + "\n"))["text"], "a\u2028b")
+
+
 if __name__ == "__main__":
     unittest.main()

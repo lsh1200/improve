@@ -1,6 +1,7 @@
 {
  "parts": 1,
  "changes_code": true,
+ "already_strong": true,
  "asks": {
   "totals": "add(s)? up|sum to|match(es)? (the )?revenue|revenue",
   "test passes": "test_region_totals_add_up_to_revenue"

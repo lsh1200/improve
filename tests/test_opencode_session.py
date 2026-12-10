@@ -456,5 +456,12 @@ class Backoff(unittest.TestCase):
         self.assertIs(drivers.load(), oc)
 
 
+
+class OutputLines(unittest.TestCase):
+    def test_an_event_with_a_unicode_line_separator_stays_one_line(self):
+        line = json.dumps({"type": "text", "part": {"text": "a\u2028b"}}, ensure_ascii=False)
+        self.assertEqual(oc.output_lines(line + "\n" + line), [line, line])
+
+
 if __name__ == "__main__":
     unittest.main()

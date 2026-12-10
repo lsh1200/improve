@@ -16,6 +16,12 @@ DRIVERS = {"opencode": "opencode_session", "claude": "claude_session", "codex": 
 DEFAULT = "opencode"
 
 
+def output_lines(text):
+    """A CLI's JSON-lines output, one line per event. Only "\n" ends a line: str.splitlines() also breaks at U+2028,
+    U+0085 and other separators that JSON may carry unescaped inside a string, which cuts an event in two."""
+    return text.split("\n")
+
+
 def load(agent=DEFAULT):
     return importlib.import_module(DRIVERS[agent])
 

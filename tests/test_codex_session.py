@@ -6,6 +6,7 @@ Step must carry the same fields from Codex's own JSONL, and a reply must go to t
 
 import json
 import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -31,6 +32,11 @@ EVENTS = [
 
 
 class ParseJsonl(unittest.TestCase):
+    def test_a_file_change_beside_shell_calls_has_no_command_to_read(self):
+        calls = cx.parse_jsonl(EVENTS + [json.dumps({"type": "item.completed", "item": {
+            "type": "file_change", "changes": [{"path": "stats.py", "kind": "update"}]}})])["tool_calls"]
+        self.assertEqual(cx.shell_commands(calls), ["pwsh -Command 'Get-Content .agents/skills/improve/SKILL.md'"])
+
     def test_final_text_thread_commands_and_tokens(self):
         p = cx.parse_jsonl(EVENTS)
         self.assertEqual(p["text"], "/improve · Just do it (4)")
@@ -88,6 +94,51 @@ class SandboxMode(unittest.TestCase):
             self.assertIn("sandbox_workspace_write.exclude_slash_tmp=true", cmd)
             self.assertIn("sandbox_workspace_write.exclude_tmpdir_env_var=true", cmd)
             self.assertIn("sandbox_workspace_write.network_access=false", cmd)
+
+
+
+class OutputLines(unittest.TestCase):
+    def test_a_message_with_a_unicode_line_separator_stays_one_event(self):
+        # JSON may carry U+2028 unescaped inside a string; str.splitlines() would cut the event there.
+        event = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "a\u2028b\x85c"}},
+                           ensure_ascii=False)
+        out = "\n".join([EVENTS[1], event, EVENTS[-1]]) + "\n"
+        self.assertEqual(cx.parse_jsonl(cx.output_lines(out))["text"], "a\u2028b\x85c")
+
+
+class LiveCodexRefusesWhileHenrysDataExists(unittest.TestCase):
+    """Codex's sandbox does not confine reads, so no live session starts while ~/.claude/improve-data or
+    ~/.claude/skills exists."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="improve-home-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        (self.home / ".claude").mkdir()
+
+    def test_refuses_with_improve_data(self):
+        (self.home / ".claude" / "improve-data").mkdir()
+        with self.assertRaisesRegex(RuntimeError, "improve-data"):
+            cx.refuse_private_data(self.home)
+
+    def test_refuses_with_skills_even_as_a_symlink(self):
+        (self.home / ".claude" / "skills").symlink_to(self.home / "nowhere")
+        with self.assertRaisesRegex(RuntimeError, "skills"):
+            cx.refuse_private_data(self.home)
+
+    def test_starts_without_either(self):
+        cx.refuse_private_data(self.home)
+
+    def test_run_refuses_before_starting_codex(self):
+        calls = []
+        saved_run, saved_refuse = cx.subprocess.run, cx.refuse_private_data
+        cx.subprocess.run = lambda *a, **k: calls.append(a)
+        cx.refuse_private_data = lambda home=None: saved_refuse(self.home)
+        self.addCleanup(setattr, cx.subprocess, "run", saved_run)
+        self.addCleanup(setattr, cx, "refuse_private_data", saved_refuse)
+        (self.home / ".claude" / "improve-data").mkdir()
+        with self.assertRaises(RuntimeError):
+            cx._run("hi", self.home, None)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

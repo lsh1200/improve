@@ -513,5 +513,17 @@ class SkillMdCarriesTheLines(unittest.TestCase):
         self.assertIn("cp -r SKILL.md references scripts", readme)
 
 
+
+class LearningOnCodex(unittest.TestCase):
+    def test_agent_codex_plans_every_learning_case_on_codex_with_its_own_options(self):
+        import codex_session
+        import live_inventory
+        import live_learning
+        plan = live_inventory.plan(list(live_learning.CASES), "codex", None, None, live_learning.CASES)
+        self.assertEqual({d for d, _ in plan.values()}, {codex_session})
+        opts = plan["edit-once"][1]
+        self.assertIs(live_learning.session_options(opts, Path("/tmp/x"), True), opts)
+
+
 if __name__ == "__main__":
     unittest.main()
