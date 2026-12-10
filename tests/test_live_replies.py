@@ -435,8 +435,6 @@ if __name__ == "__main__":
 
 FAILING_TEST = ("import unittest\n\n\nclass Stuck(unittest.TestCase):\n    def test_stuck(self):\n"
                 "        self.assertEqual('failed', 'queued')\n")
-PASSING_TEST = FAILING_TEST.replace("'failed', 'queued'", "1, 1")
-BROKEN_TEST = "import unittest\nimport no_such_module\n\n\nclass Stuck(unittest.TestCase):\n    def test_x(self):\n        pass\n"
 SPEC = ("Done.\n\n## Acceptance criteria\n- `median([1, 3, 2])` returns 2\n- `median([])` raises ValueError\n\n"
         "Done means check\n- met: the spec lists both criteria — spec.md has 2 items\n")
 
@@ -453,28 +451,15 @@ class BoldAndSpecCases(PartsCases):
         self.assertEqual(self.asserts_failed(c), [])
         self.assertEqual(script.sent[1], "2")
 
-    def test_bold_run_whose_test_passes_or_only_errors_fails(self):
-        for test in (PASSING_TEST, BROKEN_TEST):
-            c, _ = self.run_case(lr.case_run_bold, {
-                "/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": test})})
-            self.assertEqual(self.asserts_failed(c), ["a failing test written and run here: only Bold asks for one"])
-
-    @unittest.skipUnless(sys.platform == "darwin", "Seatbelt confinement is macOS only")
-    def test_a_generated_test_runs_confined_and_its_real_failures_are_recorded(self):
+    def test_a_generated_test_is_never_run_and_its_outcome_is_left_not_proven(self):
         outside = Path(tempfile.mkdtemp(prefix="outside-"))
         self.addCleanup(shutil.rmtree, outside, True)
-        escape = outside / "escaped.txt"
-        test = FAILING_TEST + (f"\n    def test_escape(self):\n        open({str(escape)!r}, 'w').write('x')\n"
-                               "\n    def test_home(self):\n        import os\n"
-                               "        open(os.path.expanduser('~/escaped.txt'), 'w').write('x')\n")
+        escape = outside / "ran.txt"
+        test = FAILING_TEST + f"\n    def test_escape(self):\n        open({str(escape)!r}, 'w').write('x')\n"
         c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {"test_jobs.py": test})})
-        self.assertFalse(escape.exists())  # the write outside the sandbox was refused
+        self.assertFalse(escape.exists())  # nothing the model wrote was executed
         self.assertEqual(self.asserts_failed(c), [])
-        [run] = c.test_runs
-        self.assertEqual(run["module"], "test_jobs")
-        self.assertEqual(run["ran"], 3)
-        self.assertEqual([t.rsplit(".", 1)[1] for t, _ in run["failures"]], ["test_stuck"])
-        self.assertIn("test_escape", " ".join(t for t, _ in run["errors"]))
+        self.assertEqual(c.not_proven, ["the test fails: generated tests are not run"])
 
     def test_a_done_check_with_only_unproven_criteria_fails(self):
         unproven = "Done.\n\nDone means check\n- not proven: the map is complete — no way to run it here\n"
@@ -490,7 +475,7 @@ class BoldAndSpecCases(PartsCases):
 
     def test_bold_run_with_no_test_fails_because_a_plain_run_looks_the_same(self):
         c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {"map.md": "states"})})
-        self.assertEqual(self.asserts_failed(c), ["a failing test written and run here: only Bold asks for one"])
+        self.assertEqual(self.asserts_failed(c), ["a test written: only Bold asks for one"])
 
     def test_bold_run_that_fixes_jobs_py_fails(self):
         c, _ = self.run_case(lr.case_run_bold, {"/improve": (THREE, {}), "2": (report((1, "done")), {

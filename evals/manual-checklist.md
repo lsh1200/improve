@@ -7,16 +7,18 @@ what you should see. Mark the row pass or fail in the table at the end. A row pa
 
 ## Before you start (once per app)
 
-Your improve data (`~/.claude/improve-data`: the run log, `defaults.md`, `inventory.md`) is set aside before the
-check and put back after it, so the check starts from empty data every time and nothing of yours is lost. Nothing in
-this checklist deletes anything.
+Your improve data (`~/.claude/improve-data`: the run log, `defaults.md`, `inventory.md`) stays where it is: each
+app runs the check against a new scratch data folder (`IMPROVE_DATA_DIR`), so the check starts from empty data and
+your folder is never moved. Only an app that ignores `IMPROVE_DATA_DIR` needs the move-aside script in S2b. Nothing
+in this checklist deletes anything.
 
 | Row | Do | You should see |
 |---|---|---|
 | S1 | In a terminal: `mkdir ~/improve-check-$(date +%H%M%S) && cd "$_" && bash <repo>/evals/copy-practice.sh && git init -q && git add -A && git commit -qm start` | No error. This folder is the practice copy for this app; open it in the app. |
-| S2 | **Orca, if you start `claude` yourself in an Orca terminal:** in that terminal run `export IMPROVE_DATA_DIR="$(mktemp -d)"`, then start `claude` there. **Otherwise (Claude desktop, or an Orca agent you don't start yourself):** run `<repo>/evals/manual-data.sh start` in any terminal. | With `IMPROVE_DATA_DIR`: no output. With the script: `Your data is safe in … (N files, checked).` (or `You had no improve data folder`) and `improve now starts from an empty data folder`. If it says `Stopped`, stop here. |
+| S2 | Start the app with a scratch data folder. **Orca, `claude` started yourself in an Orca terminal:** in that terminal run `export IMPROVE_DATA_DIR="$(mktemp -d)"; echo "$IMPROVE_DATA_DIR"`, then start `claude` there. **Claude desktop:** quit it, then run `d="$(mktemp -d)"; echo "$d"; open -a Claude --env IMPROVE_DATA_DIR="$d"`. | A folder path is printed; note it. |
+| S2b | Only if S4 below shows `~/.claude/improve-data` instead of the S2 path (the app ignores `IMPROVE_DATA_DIR`): **run start and finish one at a time, never together. If `~/.claude` or `~/.claude/improve-data` is a symbolic link, copy the data folder somewhere safe by hand first.** Then run `<repo>/evals/manual-data.sh start` in a terminal and repeat S3 and S4. | `Your data is safe in … (N files, checked, plus a checked copy).` (or `You had no improve data folder`) and `improve now starts from an empty data folder`. If it says `Stopped`, stop here. |
 | S3 | Make sure the v1 copy of improve is the one loaded (not an older one in `~/.claude/skills/improve`), then type `/improve` | Exactly `Usage: /improve [!go] <prompt>`. Any other text means an old copy loaded; fix that first. |
-| S4 | Type `/improve !inv list` | `Your inventory (<path>)` with `- none yet`, where `<path>` is the empty data folder from S2. |
+| S4 | Type `/improve !inv list` | `Your inventory (<path>)` with `- none yet`, where `<path>` is the folder S2 printed. If it is `~/.claude/improve-data`, go to S2b. |
 
 Between rows, `git status` in the practice copy shows whether anything changed; `git checkout . && git clean -fd`
 resets it. A row that says "Reset" means run that reset after checking.
@@ -85,7 +87,7 @@ The data folder is empty at this point (rows S2 and S4), so these rows give the 
 
 | Row | Do | You should see |
 |---|---|---|
-| F1 | If you used `IMPROVE_DATA_DIR` in S2: close that terminal; nothing else to do. Otherwise run `<repo>/evals/manual-data.sh finish` | `Your data is back in ~/.claude/improve-data (N files, checked).` (or `You had no improve data folder before the check`) and `The check's data is kept in …`. If it says `Stopped`, your data is untouched in the folder it names: leave everything as it is and look at that folder before doing anything else. |
+| F1 | If you used only the scratch folder (no S2b): quit the app or close that terminal; nothing else to do. If you ran S2b: run `<repo>/evals/manual-data.sh finish`, alone. | With S2b: `Your data is back in ~/.claude/improve-data (N files, checked).` (or `You had no improve data folder before the check`) and `The check's data is kept in …`. If it says `Stopped`, your data is untouched in the folder it names: leave everything as it is and look at that folder before doing anything else. |
 
 ## Results
 

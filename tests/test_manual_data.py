@@ -206,6 +206,15 @@ class ManualData(unittest.TestCase):
 
 
 class ChecklistScripts(unittest.TestCase):
+    def test_every_app_starts_on_a_scratch_data_folder_and_the_move_is_a_warned_fallback(self):
+        text = (SCRIPT.parent / "manual-checklist.md").read_text()
+        s2 = next(l for l in text.splitlines() if l.startswith("| S2 |"))
+        self.assertIn("Claude desktop", s2)
+        self.assertEqual(s2.count("IMPROVE_DATA_DIR"), 3)  # Orca's export and echo, and desktop's --env
+        s2b = next(l for l in text.splitlines() if l.startswith("| S2b |"))
+        self.assertIn("one at a time, never together", s2b)
+        self.assertIn("symbolic link", s2b)
+
     def test_every_script_the_checklist_runs_directly_is_executable_in_git(self):
         """A script tracked without the executable bit must be run through bash, or the row fails on a fresh clone."""
         import re
