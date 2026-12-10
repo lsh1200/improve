@@ -647,6 +647,35 @@ def judge_vote(prompt, names, ledger):
     return verdicts, cost, error
 
 
+TIMED_OUT = "session timed out after"
+
+
+def tree_digest(folder):
+    """A hash of every file under `folder` (paths, contents, link targets; .git left out), never following a link."""
+    import hashlib
+    h = hashlib.sha256()
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d != ".git" or Path(root) != Path(folder))
+        for name in sorted(files + [d for d in dirs if os.path.islink(os.path.join(root, d))]):
+            path = Path(root) / name
+            h.update(str(path.relative_to(folder)).encode("utf-8", "surrogateescape") + b"\0")
+            if path.is_symlink():
+                h.update(b"link:" + os.readlink(path).encode("utf-8", "surrogateescape"))
+            elif path.is_file():
+                h.update(path.read_bytes())
+            h.update(b"\0")
+    return h.hexdigest()
+
+
+def rescore(row, required):
+    """A saved row's score under `required`: a timeout that left no evidence (no transcript event, no change to the
+    project) scores 0 whatever a judge said; otherwise the judge's verdicts gated by the hidden checks."""
+    if str(row.get("error") or "").startswith(TIMED_OUT) and not row.get("evidence", bool(row.get("commands"))):
+        return 0.0
+    items, _ = gate(row["judged"], row["checks"], required)
+    return sum(items.values()) / len(items) if items else 0.0
+
+
 def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_budget=SESSION_BUDGET_USD,
                judge_calls=JUDGE_CALLS, session_timeout_s=None):
     """One run of one arm through a session driver: session, project copy, practice checks, judge votes. None if
@@ -663,6 +692,7 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
         keep = out.mkdir(rel)
         scaffold = EVALS / "quality" / case / arm_name / "scaffold.sh"
         sandbox = driver.new_sandbox(scaffold=scaffold)
+        before = tree_digest(sandbox)
         extra = {"sandboxed_shell": True} if driver.__name__ == "claude_session" else {}
         if driver.__name__ == "opencode_session":
             beside = [p for p in sandbox.parent.iterdir() if p.name not in ("project", "home")]
@@ -682,7 +712,7 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
                        error="session error" if step.is_error else None)
             final = step.text
         except subprocess.TimeoutExpired:  # a slow model ran out of time: what it did so far is judged as the run
-            row.update(seconds=opts.timeout_s, error=f"session timed out after {opts.timeout_s} s")
+            row.update(seconds=opts.timeout_s, error=f"{TIMED_OUT} {opts.timeout_s} s")
             final = ""
         except Exception as e:  # a crashed or still rate-limited session scores 0 and the other runs go on
             row["error"], final, started = repr(e)[:300], "", False
@@ -692,9 +722,15 @@ def driver_run(driver, case, arm_name, i, items, out, ledger, pause, session_bud
     events = stream_events(keep / "trace.jsonl")
     calls = shell_calls(events)
     row["commands"], row["ran"] = [c["command"] for c in calls if executed(c)], ran(calls)
+    changed = tree_digest(sandbox) != before
     row["checks"] = collect_project(sandbox, out, f"{rel}/project", case)
     driver.remove_sandbox(sandbox)
     names = list(items)
+    row["evidence"] = bool(tool_uses(events) or transcript_text(events).strip() or changed)
+    if str(row["error"] or "").startswith(TIMED_OUT) and not row["evidence"]:
+        # nothing to judge: the untouched fixture passes some hidden checks, so a judge's PASS could earn points
+        row["error"] += " with no evidence (no transcript event, no change to the project)"
+        started = False
     prompt = judge_prompt(items, final, row["commands"], keep / "project", transcript_text(events))
     votes = []
     for _ in range(judge_calls if started else 0):  # nothing to judge when the session never ran: no paid judge call

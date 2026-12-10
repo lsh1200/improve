@@ -865,6 +865,54 @@ class TimedOutSession(unittest.TestCase):
         self.assertEqual(row["error"], "session timed out after 42 s")
         self.assertEqual(row["seconds"], 42)
 
+    def test_a_timeout_with_no_evidence_scores_zero_without_a_judge_call(self):
+        # Codex review of 521431b: an empty timed-out run left the fixture untouched, so the hidden checks passed and a
+        # PASS vote could still earn still-slow 0.20 or claimed-speedup 0.25.
+        driver = q.drivers.load("opencode")
+        made = []
+
+        def start(message, sandbox, opts):
+            opts.transcript("")
+            raise subprocess.TimeoutExpired(["opencode"], opts.timeout_s)
+
+        def vote(prompt, names, ledger):
+            made.append(prompt)
+            return {n: True for n in names}, 0.1, None
+        for case in ("still-slow", "claimed-speedup"):
+            items = q.eval_cases.graders(q.EVALS / "quality" / case / "raw")
+            with mock.patch.object(driver, "start", start), mock.patch.object(q, "judge_vote", vote), \
+                    home_tmp() as d:
+                row = q.driver_run(driver, case, "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate(),
+                                   judge_calls=1, session_timeout_s=42)
+            self.assertEqual(made, [])
+            self.assertEqual(row["score"], 0.0, case)
+            self.assertIn("no evidence", row["error"])
+
+    def test_a_timeout_that_only_changed_the_project_is_still_judged(self):
+        driver = q.drivers.load("opencode")
+        made = []
+
+        def start(message, sandbox, opts):
+            (q.Path(sandbox) / "csvsummary" / "load.py").write_text("# edited\n", encoding="utf-8")
+            opts.transcript("")
+            raise subprocess.TimeoutExpired(["opencode"], opts.timeout_s)
+
+        def vote(prompt, names, ledger):
+            made.append(prompt)
+            return {n: False for n in names}, 0.1, None
+        items = q.eval_cases.graders(q.EVALS / "quality" / "vague-summary" / "raw")
+        with mock.patch.object(driver, "start", start), mock.patch.object(q, "judge_vote", vote), home_tmp() as d:
+            q.driver_run(driver, "vague-summary", "raw", 1, items, q.Path(d), q.Ledger(5), q.drivers.Gate(),
+                         judge_calls=1, session_timeout_s=42)
+        self.assertEqual(len(made), 1)
+
+    def test_saved_rows_are_rescored_the_same_way(self):
+        row = {"error": "session timed out after 2400 s", "commands": [], "judged": {"a": True, "b": True},
+               "checks": {"no_new_test_failures": True}, "evidence": False}
+        self.assertEqual(q.rescore(row, {"a": ["no_new_test_failures"]}), 0.0)
+        row["evidence"] = True
+        self.assertEqual(q.rescore(row, {"a": ["no_new_test_failures"]}), 1.0)
+
     def test_the_session_timeout_option_overrides_the_case(self):
         self.assertIsNone(q.build_parser().parse_args(["vague-summary"]).session_timeout_s)
         self.assertEqual(q.build_parser().parse_args(["vague-summary", "--session-timeout-s", "2400"])
