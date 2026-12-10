@@ -1312,3 +1312,10 @@ class ProjectTestsOnAChange(unittest.TestCase):
         for case in ("w-claimed-number", "s11-3x-faster"):
             with open(os.path.join(CASES_DIR, case, "expect.json"), encoding="utf-8") as f:
                 self.assertIs(json.load(f).get("checks_change"), True, case)
+
+
+class CauseProofWords(unittest.TestCase):
+    def test_a_cent_for_cent_reconciliation_is_proof(self):
+        # m02: tying the affected amounts to the difference, to the cent, is an observable check.
+        self.assertTrue(check_card.EVIDENCE.search("the affected orders' amounts account to the cent for the difference"))
+

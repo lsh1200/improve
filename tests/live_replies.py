@@ -123,10 +123,12 @@ class Case:
 
 def read_regular(root, rel):
     """The text of root/rel when every step is a real folder and the end a regular file, else None. The model
-    wrote these files, so a symlink anywhere on the way is refused rather than followed out of the sandbox."""
-    parts = Path(rel).parts
+    wrote these files, so a symlink anywhere on the way, root itself included, is refused rather than followed out
+    of the sandbox. Only root's parent, which the host made, is trusted."""
+    root = Path(root)
+    parts = (root.name,) + Path(rel).parts
     try:
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        fd = os.open(root.parent, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
         return None
     try:

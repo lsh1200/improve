@@ -12,12 +12,12 @@ Write every part of the card in the prompt's main language: Why, Assumed, Looked
 The rewrite is plain sentences under five English labels, each label starting a line, in this order:
 
 - `Goal:` what should be true afterwards, in one sentence, in words; the commands and thresholds that test it belong to Done means.
-- `Known:` what the executor would otherwise have to hunt for: the repro and failing value when the Goal doesn't already give them, links, and what your look-ups found that bears on the problem, stated as facts with file and line ("rows A1034 and A1036 of data/orders.csv have the region `North ` with a trailing space"). It never restates the Goal, the symptom the Goal already names, or the prompt. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out a file's general contents (its functions, its tests), that you looked or ran something (the card's Looked up says that), and what the user didn't give or paste. A missing fact the executor must find is written only as where it is ("the pre-change load_orders is in git history"), and only when no other sentence already leads there.
+- `Known:` only findings that change the work, never a summary of what the code does: what the executor would otherwise have to hunt for: the repro and failing value when the Goal doesn't already give them, links, and what your look-ups found that bears on the problem, stated as facts with file and line ("rows A1034 and A1036 of data/orders.csv have the region `North ` with a trailing space"). It never restates the Goal, the symptom the Goal already names, or the prompt. Put a path or name inside the sentence that needs it, never in a list of files or names. Leave out a file's general contents (its functions, its tests), that you looked or ran something (the card's Looked up says that), and what the user didn't give or paste. A missing fact the executor must find is written only as where it is ("the pre-change load_orders is in git history"), and only when no other sentence already leads there.
 - `Constraints:` the limits the executor could plausibly break and that no Done means check covers, each with its scope and a concrete reason, such as finance pasting the summary into a sheet. A limit that can be checked ("output unchanged", "no files changed") goes in Done means only, as the check. Behaviour the change doesn't touch needs no line.
 - `Done means:` checks that pass or fail on something observable. Read-only work has them too, and a check of someone's change runs the project's own tests on it. "It compiles", "should work" and a time limit never count. A check says what must be true, never what to show.
 - `Proof to show:` the outputs to paste into the report (command output, before/after, the diff), named in a few words. Apart from the fixed Be empirical line, it is the only place that says "show".
 
-Leave out Known or Constraints when it would hold no sentence the executor needs; every other label has at least one. Say what must be true, never numbered steps for how to get there.
+In the card and in each part, leave out Known or Constraints when it would hold no sentence the executor needs; every other label has at least one. Say what must be true, never numbered steps for how to get there.
 
 > Before: 1. Open export.py. 2. Find the date code. 3. Change it to ISO format.
 > After: Goal: export.py writes every date as ISO 8601 (2026-03-04). … Done means: `python export.py jan.csv` shows only ISO dates and test_export.py passes.
@@ -50,9 +50,9 @@ Chinese wording:
 
 With two or more parts (`shapes.md`, Several parts), the Rewrite is:
 
-- An `Order:` line first: each part that needs an earlier part's result, as "Part <n> needs part <m>'s <result>", a test that needs another part's output included; then that the others are independent and may run in parallel. Say nothing about subagents or how to run parts in parallel.
+- An `Order:` line first: one "Part <n> needs part <m>'s <result>" clause per dependency, a test that needs another part's output included; then that the others are independent and may run in parallel. Say nothing about subagents or how to run parts in parallel.
 - Then this line: "Keep the parts as a checklist and finish every part unless it is blocked. End with a report per part: done, with its proof, or blocked, with why." In Chinese: 把各部分当作清单，除非受阻，否则完成每一部分。最后逐部分报告：已完成的附上证据，受阻的说明原因。
-- Then each part in order, opening with a line `Part <n> · <a few words naming it>`, followed by its own skill line, its own five skeleton labels, the fixed lines that apply to it, and its own lead as its last line. Each part reads alone: a fact two parts need sits in both, and a part that needs another's result names it ("the cause part 1 found").
+- Then each part in order, opening with a line `Part <n> · <a few words naming it>`, followed by its own skill line, its own skeleton labels, the fixed lines that apply to it, and its own lead as its last line. Each part reads alone: a fact two parts need sits in both, and a part that needs another's result names it ("the cause part 1 found").
 
 The keep-a-sentence test applies within each part.
 

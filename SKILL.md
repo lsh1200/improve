@@ -130,7 +130,7 @@ Done means check
 - not proven: <criterion> — <why it couldn't be shown>
 ```
 
-Write it in exactly this form, whatever the run made (code, a spec, a map, a review): the heading is the bare line `Done means check`, with no `#` or `**`, and every criterion is one line starting `- met: ` or `- not proven: `, with ` — ` before the evidence or the reason. Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session: name what you observed and where (the command and its output, the file:line read). A cancelled run has no check.
+Write it in exactly this form, whatever the run made (code, a spec, a map, a review): the heading is the bare line `Done means check`, with no `#` or `**`, and every criterion is one line starting `- met: ` or `- not proven: `, with ` — ` before the evidence or the reason. Give one line per criterion in the run's Done means; for a `3` run, one line per thing the typed message asks for. Mark a criterion met only with evidence from this session: name what you observed and where (the command and its output, the file:line read; for something written in the reply, its section and a quote or computation that shows the criterion). Without such evidence the line is `not proven`. A cancelled run has no check.
 
 A multi-part run reports every part, in order, each under its own line, then its criteria:
 

@@ -600,6 +600,14 @@ class HostReadsRefuseSymlinks(unittest.TestCase):
         c.sandbox = self.sandbox
         self.assertIsNone(c.read("sub/stats.py"))
 
+    def test_case_read_refuses_a_symlinked_project_root(self):
+        (self.outside / "sub" / "stats.py").write_text("secret", encoding="utf-8")
+        link = self.sandbox / "project"
+        link.symlink_to(self.outside / "sub")
+        c = lr.Case("read")
+        c.sandbox = link
+        self.assertIsNone(c.read("stats.py"))
+
     def test_case_read_reads_a_regular_file(self):
         (self.sandbox / "stats.py").write_text("ok", encoding="utf-8")
         c = lr.Case("read")

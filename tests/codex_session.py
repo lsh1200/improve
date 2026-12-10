@@ -140,21 +140,6 @@ def refuse_private_data(home=None):
 
 
 
-# Explicit opt-in: with IMPROVE_CODEX_DENY_READ=1 a live session runs despite refuse_private_data, under Codex's own
-# deny_read permission profile on both folders. Codex hides the folders from the model; no OS block was shown.
-DENY_READ_FLAG = "IMPROVE_CODEX_DENY_READ"
-
-
-def deny_read_args(home=None):
-    """Codex settings: a permission profile extending :workspace that gives no access to Henry's improve data or
-    skills (each as written and as resolved)."""
-    claude = Path(home or Path.home()) / ".claude"
-    folders = sorted({str(p) for f in (claude / "improve-data", claude / "skills") for p in (f, Path(os.path.realpath(f)))})
-    fs = ", ".join(f'"{p}"="none", "{p}/**"="none"' for p in folders)
-    return ["-c", 'default_permissions="improve_eval"', "-c", 'permissions.improve_eval.extends=":workspace"',
-            "-c", "permissions.improve_eval.filesystem={" + fs + "}"]
-
-
 # Codex's own sandbox (`-c sandbox_mode`, which `exec resume` also takes; it has no --sandbox flag) for every command the model runs (Seatbelt on macOS): writes only inside the workspace (the
 # sandbox), not even in $TMPDIR or /tmp, and no network. It does not confine reads: a command can still read any file
 # the user can, so _run refuses to start while Henry's data exists (refuse_private_data).
@@ -179,9 +164,7 @@ def _codex():
 
 
 def _run(message, sandbox, options, resume=False):
-    deny_read = os.environ.get(DENY_READ_FLAG) == "1"
-    if not deny_read:
-        refuse_private_data()
+    refuse_private_data()
     sandbox = Path(sandbox)
     if skill_digest(sandbox / SKILL_SUBDIR) != skill_digest(REPO):
         raise RuntimeError(f"sandbox skill at {sandbox / SKILL_SUBDIR} no longer matches {REPO}")
@@ -189,10 +172,7 @@ def _run(message, sandbox, options, resume=False):
     env = dict(os.environ, HOME=home, USERPROFILE=home, CODEX_HOME=str(Path.home() / ".codex"),
                IMPROVE_DATA_DIR=str(sandbox / ".improve-data"))
     began = time.monotonic()
-    argv = command(message, options, resume)
-    if deny_read:
-        argv = argv[:-1] + deny_read_args() + argv[-1:]
-    proc = subprocess.run([_codex()] + argv, cwd=sandbox, env=env, input=message,
+    proc = subprocess.run([_codex()] + command(message, options, resume), cwd=sandbox, env=env, input=message,
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=options.timeout_s)
     wall = time.monotonic() - began
