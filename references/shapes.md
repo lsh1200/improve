@@ -89,12 +89,12 @@ Skill: `pstack:correct` → "Turn this repeated mistake into a check that fails 
 
 ### 8 · Catch me up
 Adds: no code changes; plain words: what changed since a named message, why, and what needs a decision.
-Bold ambition: scope and certainty: every change since the named point is accounted for, and every claim is tied to its evidence. Check: the number of commits the summary covers equals `git log --oneline <the named point>..HEAD | wc -l`, every file in `git diff --stat <the named point>` and `git status --short` appears in the summary, and each claim names its commit or file:line.
+Bold ambition: scope and certainty: every change since the named point is accounted for, and every claim is tied to its evidence. Check: the number of commits the summary covers equals `git log --oneline <the named point>..HEAD | wc -l`, every file in `git diff --stat <the named point>` and `git status --short` appears in the summary, the commit hashes the summary names equal `git log --format=%h <the named point>..HEAD`, and each claim names its commit or file:line.
 Skill: `pstack:ketchup` → the same, written out.
 
 ### 9 · Map the states
 Adds: no code changes yet; list every state and transition, then counterexamples from things running at once, retries and timeouts.
-Bold ambition: certainty: every state the code can set is in the map and every counterexample is real, not argued. Check: every place the code sets the state (found by a search) is a transition in the map, cited at file:line, and each counterexample is reproduced by a script in a scratch copy that drives the real code into it.
+Bold ambition: certainty: every state the code can set is in the map and every counterexample is real, not argued. Check: every value each place in the code sets the state to (found by a search) is a transition in the map, cited at file:line, and each counterexample is reproduced by a script in a scratch copy that drives the real code into it.
 Skill: `pstack:statechart` → the same, written out.
 
 ### 10 · Save it as a skill
@@ -104,7 +104,7 @@ Skill: `skill-creator` → none needed; improve writes the prompt.
 
 ### 11 · Check the number
 Adds: no conclusion yet: run count and spread, test data or real data, caches, skipped paths, the wrong metric, before and after under the same conditions; what limits the number is named from a measurement of its parts, not from reading the code.
-Bold ambition: certainty: the claim is decided beyond doubt, and the whole number is explained. Check: before and after interleaved for 10 or more runs each, under the same conditions, with the range of the ratio wholly above or wholly below the claim; the measured stages add up to the total within 5%.
+Bold ambition: certainty: the claim is decided on the measured runs, not on a median alone, and the whole number is explained. Check: before and after interleaved for 10 or more runs each, under the same conditions, with the range of the ratio wholly above or wholly below the claim; the measured stages add up to the total within 5%.
 Skill: `pstack:benchmark-checklist` → "Explain the number: what limits it, how many runs and their spread, and whether before and after ran under the same conditions."
 
 ### 12 · Clean up the old

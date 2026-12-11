@@ -41,7 +41,7 @@ Rewrite
 > <the rewrite, every line starting with "> ">
 
 Bold
-> <the Bold version from references/writing.md (The Bold version): the same deliverable made delusional, as its Goal:, Ambition: and Done means: lines>
+> <the Bold version from references/writing.md (The Bold version): the same deliverable made delusional, as its Goal:, Ambition: and Done means: lines, one of each, with nothing before Goal: on a single-part card>
 
 Words: <only when references/writing.md calls for it>
 
