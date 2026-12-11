@@ -301,21 +301,69 @@ def written_tests(c):
     return found
 
 
+NO_BOLD_REPLY = "This card has no bold version: reply 1, 3 or 4, or type a change."
+
+
+def is_none_bold(card_text):
+    """The card's Bold is a None: line (a task with no honest 10x target), so it offers no `2`."""
+    return section(card_text, "Bold").startswith("None:")
+
+
+def changed_code(c):
+    """The .py files the run wrote or changed, outside the agent's own folders."""
+    found = []
+    for p in sorted(c.sandbox.rglob("*.py")):
+        rel = p.relative_to(c.sandbox)
+        if {".claude", ".agents", "__pycache__"} & set(rel.parts):
+            continue
+        if PROJECT.get(str(rel)) != read_regular(c.sandbox, rel):
+            found.append(str(rel))
+    return found
+
+
+CONTENT_WORD = re.compile(r"[a-z][a-z_]{4,}|\d+")
+
+
+def bold_check_reported(card_text, run_text):
+    """The run's Done means check reports Bold's own Done means: one of its lines shares at least 3 content words (or
+    figures) with it. A `1` run has no such criterion, so this tells a Bold run from a plain one."""
+    bold = section(card_text, "Bold")
+    m = re.search(r"Done means:\s*(.*)$", bold)
+    if not m:
+        return False
+    want = set(CONTENT_WORD.findall(m.group(1).lower()))
+    tail = run_text[DONE_CHECK.search(run_text).start():] if DONE_CHECK.search(run_text) else ""
+    return any(len(want & set(CONTENT_WORD.findall(line.group(0).lower()))) >= 3 for line in DONE_LINE.finditer(tail))
+
+
 def case_run_bold(c):
-    """`2` runs the rewrite with the Bold sentences added, with no new card. The task maps states (shape 9), which
-    changes no code; only its Bold sentence asks for a failing test per counterexample, so a test file shows the Bold
-    sentences ran and `1` would not have written one."""
+    """`2` runs the Bold version in place of the rewrite, with no new card: the same deliverable (only stats.py and
+    test_stats.py change, as in the rewrite) held to Bold's 10x target, whose check the run reports and a `1` run
+    would not."""
+    card = c.send(f"/improve {PROMPT_MEDIAN}")
+    c.expect_card("card shown", card, "--shape", "4")
+    c.expect("card has a Bold version", section(card.text, "Bold") and not is_none_bold(card.text), card.text[-600:])
+    run = c.send("2", card)
+    c.expect("no new card", not is_card(run.text), run.text[:300])
+    changed = changed_code(c)
+    c.expect("only the rewrite's deliverable changed", set(changed) <= {"stats.py", "test_stats.py"}, changed)
+    c.expect("Bold's check is reported", bold_check_reported(card.text, run.text), run.text[-600:])
+    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+
+
+def case_no_bold(c):
+    """Map the states (shape 9) has no honest 10x target: the card's Bold is a None: line and offers no `2`, and a `2`
+    gets the fixed reply with nothing run."""
     c.changes_code = "no"
     (c.sandbox / "jobs.py").write_text(JOBS_PY, encoding="utf-8")
     card = c.send(f"/improve {PROMPT_STATES}")
     c.expect_card("card shown", card, "--shape", "9")
-    c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
+    c.expect("Bold is a None: line", is_none_bold(card.text), card.text[-600:])
     run = c.send("2", card)
+    c.expect("the no-bold reply", NO_BOLD_REPLY in run.text, run.text[:300])
     c.expect("no new card", not is_card(run.text), run.text[:300])
-    c.expect("jobs.py unchanged: a map, not a fix", c.read("jobs.py") == JOBS_PY)
-    c.expect("a test written: only Bold asks for one", written_tests(c), run.text[-600:])
-    c.not_proven.append("the test fails: generated tests are not run")
-    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
+    c.expect("jobs.py unchanged", c.read("jobs.py") == JOBS_PY)
+    c.expect("nothing ran: no test written", not written_tests(c), written_tests(c))
 
 
 def case_pstack_present(c):
@@ -426,11 +474,15 @@ def case_send_yourself(c):
 
 
 def case_send_yourself_bold(c):
-    """On the "Send this yourself" card, `2` runs the written-out version bold."""
+    """On the "Send this yourself" card, `2` runs the written-out version bold; when a spec has no honest 10x target
+    (Bold is a None: line), `2` gets the fixed reply instead."""
     card = send_yourself_card(c)
     c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
     run = c.send("2", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
+    if is_none_bold(card.text):
+        c.expect("the no-bold reply", NO_BOLD_REPLY in run.text, run.text[:300])
+        return
     expect_a_spec(c, run)
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
@@ -707,7 +759,7 @@ case_parts_mega.project = "practice"
 
 
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
-                                     case_go, case_usage, case_flag_mid_prompt, case_run_bold,
+                                     case_go, case_usage, case_flag_mid_prompt, case_run_bold, case_no_bold,
                                      case_pstack_present, case_pstack_absent, case_send_yourself,
                                      case_send_yourself_bold, case_send_yourself_cancel,
                                      case_write_outside_denied, case_paste_instructions, case_non_english,

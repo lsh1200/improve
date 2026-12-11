@@ -36,8 +36,12 @@ Rewrite
 > Proof to show: README.md 的 diff。
 
 Bold
-> Part 1: 也追踪 region 在其他地方被读取的所有位置（`parse_row` 的每个调用方，以及按 region 取值的代码），并查看 `csvsummary/load.py` 的 git 历史，确认 strip 是什么时候被漏掉的。
-> Part 2: 也让每个按 region 取值的地方使用同一个规范化后的名字，而不只是 `parse_row` 的输出。你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
-> Part 3: 逐条对照 `csvsummary/stats.py` 和 `csvsummary/report.py`，确认每条说明与代码一致。
+> Part 1: None: 原因对不对只有一个答案，Rewrite 已经用文件、行号和数字证实；追踪 10 倍多的内容不会让答案好 10 倍。
+> Part 2:
+> Goal: 每个订单都计入 By region 的某一行，使各行之和等于 Revenue，对任何订单文件都成立。
+> Target: 证明各行之和等于 Revenue 的订单文件数: 1 个 data/orders.csv → 30 个随机生成的订单文件 (30x)
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+> Done means: 一个测试对 30 个随机生成的订单文件（地区名随机带首尾空格）逐个运行 csvsummary，断言 By region 各行之和等于 Revenue 行（两位小数），并与逐单累加的暴力结果一致；修复前失败，修复后通过。
+> Part 3: None: README 段落没有值得放大 10 倍的衡量标准；写得更长并不更好。
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

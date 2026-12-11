@@ -16,7 +16,9 @@ Rewrite
 > Possible lead, check after you've traced it yourself: the chat guessed float rounding in totals_by, dedupe_orders dropping real orders, or the new system's half of the export as the source.
 
 Bold
-> Also make the loader normalise every text field the same way, with a test for each, so no other field can split a group the same way.
+> Goal: the four region lines that `python -m csvsummary data/orders.csv` prints add up to the Revenue line, for any order file whose regions carry stray spaces.
+> Target: order files the region lines are proven to add up to the Revenue line on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs csvsummary on 30 generated order files whose regions randomly carry leading or trailing spaces and asserts, for each, that the four region lines sum to the Revenue line at two decimals and that each region line equals a brute-force sum over the orders of that region; it fails before the change and passes after it.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

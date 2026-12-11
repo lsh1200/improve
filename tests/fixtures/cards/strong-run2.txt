@@ -13,7 +13,9 @@ Rewrite
 > Proof to show: the output of the `--top 3` command, the failing test output from before the change, the passing run after it, and the diff.
 
 Bold
-> Also reject an N below 1 with an argparse error, and add a test for that too.
+> Goal: `python -m csvsummary data/orders.csv --top N` prints only the N products with the highest revenue under `By product:`, highest first, for every order file and every N.
+> Target: inputs `--top` is proven on: 1 file and N=3 → 50 generated order files × every N from 1 to the product count (50x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs `--top` on those 50 files and every N and matches a brute-force sort of each file's revenue by product, and fails before the change and passes after it.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

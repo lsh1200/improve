@@ -30,9 +30,13 @@ Rewrite
 > Proof to show: `git diff README.md` 的输出。
 
 Bold
-> Part 1: 也追踪 parse_row 的所有调用方，以及 region 被比较或用作 key 的每一处，找出这个原因在别处出现的地方。
-> Part 2: 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。另外检查读取路径上其他直接用作 key、却没去掉空格的字段，每一处都加测试。
-> Part 3: 另外对照代码逐句检查说明，并用 data/orders.csv 里的一个具体数字举例说明 By region。
+> Part 1: None: 原因对不对只有一个答案，Rewrite 已经用文件、行号和数字证实；追踪 10 倍多的内容不会让答案好 10 倍。
+> Part 2:
+> Goal: `python -m csvsummary data/orders.csv` 的四个地区行之和与 Revenue 行一致（两位小数），对任何地区名带多余空格的订单文件都成立。
+> Target: 证明各行之和等于 Revenue 的订单文件数: 1 个 data/orders.csv → 30 个随机生成的订单文件 (30x)
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+> Done means: 一个测试对 30 个随机生成的订单文件（地区名随机带首尾空格）逐个运行 csvsummary，断言 By region 各行之和等于 Revenue 行（两位小数），并与逐单累加的暴力结果一致；修复前失败，修复后通过。
+> Part 3: None: README 段落没有值得放大 10 倍的衡量标准；写得更长并不更好。
 
 1 · Look, don't touch (3) · Skill: pstack:why not installed, fallback line used (built-in) · Done means: 报告给出原因的 file:line 和对不上的金额，并附命令输出
 2 · Just do it (4) · Skill: none (built-in) · Done means: 修复后两者相等，unittest 全部通过，data/orders.csv 未改

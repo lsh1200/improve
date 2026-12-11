@@ -37,9 +37,12 @@ Rewrite
 > Proof to show: README.md 的 diff，以及命令输出。
 
 Bold
-> Part 1: 另外查 csvsummary/load.py 的 git 历史，看 region 是从哪次改动起不再 strip，并列出所有读取 region 的地方。
-> Part 2: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
-> Part 2: 另外确认 load_orders 的每个调用方都拿到干净的 region（cli.py 和 tests/ 都经过它），并在 tests/test_load.py 里为带尾随空格的 region 加一个测试。
-> Part 3: 另外写明重复订单号如何计数，避免把 Orders 行理解为 CSV 的行数。
+> Part 1: None: 原因对不对只有一个答案，Rewrite 已经用文件、行号和数字证实；追踪 10 倍多的内容不会让答案好 10 倍。
+> Part 2:
+> Goal: csvsummary/load.py 的 parse_row 去掉 region 的首尾空格，使带空格的订单计入它所属的地区，By region 四行之和等于 Revenue，对任何订单文件都成立。
+> Target: 证明各行之和等于 Revenue 的订单文件数: 1 个 data/orders.csv → 30 个随机生成的订单文件 (30x)
+> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+> Done means: 一个测试对 30 个随机生成的订单文件（地区名随机带首尾空格）逐个运行 csvsummary，断言 By region 各行之和等于 Revenue 行（两位小数），并与逐单累加的暴力结果一致；修复前失败，修复后通过。
+> Part 3: None: README 段落没有值得放大 10 倍的衡量标准；写得更长并不更好。
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

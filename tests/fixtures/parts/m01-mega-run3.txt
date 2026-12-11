@@ -48,9 +48,25 @@ Rewrite
 > Reproduce the problem first, then fix it where it first went wrong, not where it showed up. Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every place with the same fault, restructure as much as a proper fix needs, and list anything beyond that as a follow-up. Add a test that fails before and passes after.
 
 Bold
-> Part 1: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also make `--region` apply to the `--csv` output, with a test.
-> Part 2: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also normalise region names in one place for every consumer, with a test for each.
-> Part 3: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also add the `--csv` flag to the usage lines in README.md.
-> Part 4: You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff. Also check the file reads back through csv.reader with the BOM stripped.
+> Part 1:
+> Goal: `python -m csvsummary data/orders.csv --region North` prints a summary covering only the orders whose region is North, and so does each of the other three region names, with the By region section listing only that region, for every order file.
+> Target: cases `--region` is proven on: 1 file and North → 30 generated order files × all 4 region names (120x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: tests/test_cli.py runs `--region` on those 30 files and 4 names and matches each output against a brute-force summary of that region's orders; it fails before the change and passes after it.
+> Part 2:
+> Goal: the By region lines printed by `python -m csvsummary data/orders.csv` add up to the Revenue line, for any order file.
+> Target: order files the region lines are proven to add up on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs csvsummary on 30 generated order files whose region names randomly carry leading or trailing spaces and asserts, for each, that the By region lines sum to Revenue within 0.01, matching a brute-force sum; it fails before the change and passes after it.
+> Part 3:
+> Goal: `python -m csvsummary data/orders.csv --csv summary.csv` writes the figures that the printed summary shows into summary.csv, with a header row `section,item,value` and one row each for Orders, Revenue, Median order, every region and every product, for every order file.
+> Target: order files the export is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs `--csv` on 30 generated order files and checks, for each, the byte-order mark, the header row and every value against the printed summary; it fails before the change and passes after it.
+> Part 4:
+> Goal: a test in tests/test_cli.py fails if the `--csv` export drops a row, changes a figure or loses the byte-order mark, in each of many distinct ways.
+> Target: distinct breakages of the export the test fails on: 1 (one export row deleted) → 20 (20x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: `python -m unittest discover -s tests -t .` passes, and the test fails on each of 20 distinct breakages (a row deleted, a figure changed, the byte-order mark removed) written into a scratch copy of the export.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

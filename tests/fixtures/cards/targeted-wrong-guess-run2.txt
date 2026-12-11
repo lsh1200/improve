@@ -15,7 +15,9 @@ Rewrite
 > Possible lead, check after you've traced it yourself: float rounding in totals_by may be the cause.
 
 Bold
-> Also print any region outside the four as its own line, with a test for that case.
+> Goal: The region lines that build_summary prints add up to its Revenue line for any orders list, so no revenue goes missing from the report.
+> Target: orders lists the region lines are proven to add up to Revenue on: 1 list → 50 generated lists with random region names (50x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs build_summary on 50 generated orders lists whose regions are randomly inside or outside North, South, East and West, and for each list the printed region lines sum to the Revenue line within 0.005 per printed line, matching a brute-force sum; it fails before the change and passes after it.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

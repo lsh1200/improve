@@ -37,9 +37,12 @@ Rewrite
 > Proof to show: both commands' output.
 
 Bold
-> Also make --verbose print the row number and flag rows that fail to parse, with a test for each.
+> Goal: cli.py's --verbose flag prints each CSV row as it is read, on every file csv.reader accepts.
+> Target: files --verbose is proven on: sample.csv → 20 generated files with quoted fields, embedded newlines,
+> empty rows and 10,000 rows (20x).
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full
 > diff.
+> Done means: a test runs --verbose on each of the 20 files, and the rows it prints equal csv.reader's rows.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 """
@@ -60,9 +63,9 @@ Rewrite
 > Proof to show: the spec's text.
 
 Bold
-> Also propose a better way first if one exists, and list the open questions all at once.
+> None: the spec's scope is the user's to set, so a 10x target here would only widen it.
 
-Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel
+Reply: 1 Run the written-out version · 4 Cancel
 """
 
 
@@ -155,9 +158,9 @@ class Proposal(unittest.TestCase):
 
     def test_a_slash_only_card_with_a_proposal_passes(self):
         card = SEND_YOURSELF_CARD.replace(
-            "Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel",
+            "Reply: 1 Run the written-out version · 4 Cancel",
             "Proposal: save as a default: leave every change uncommitted for me to review.\n\n"
-            "Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel · 5 Save the proposal")
+            "Reply: 1 Run the written-out version · 4 Cancel · 5 Save the proposal")
         code, _, out = run_checker(card, "--shape", "2", "--runner-up", "4", "--skill", "/to-spec", "--send-yourself")
         self.assertEqual(code, 0, out)
 
@@ -200,12 +203,12 @@ class OneFailingCardPerRule(unittest.TestCase):
 
     def test_bold_section(self):
         # Every card carries a Bold section between the rewrite and the reply line.
-        card = GOOD_CARD.replace("Bold\n> Also make --verbose print the row number and flag rows that fail to parse, with a test for each.\n" + OWNER + "\n", "")
+        card = GOOD_CARD[:GOOD_CARD.index("Bold\n")] + GOOD_CARD[GOOD_CARD.index("Reply:"):]
         self.assertNotEqual(card, GOOD_CARD)
         self.assert_only_rule_fails(card, "section-order")
 
     def test_bold_section_has_text(self):
-        card = GOOD_CARD.replace("> Also make --verbose print the row number and flag rows that fail to parse, with a test for each.\n" + OWNER, "")
+        card = GOOD_CARD[:GOOD_CARD.index("Bold\n") + 5] + "\n" + GOOD_CARD[GOOD_CARD.index("Reply:"):]
         self.assert_only_rule_fails(card, "section-order")
 
     def test_runner_up_in_header(self):
@@ -249,8 +252,8 @@ class OneFailingCardPerRule(unittest.TestCase):
 
     def test_send_yourself_reply_line(self):
         # A slash-only skill cannot be edited into a typed run: the reply line offers 1, 2 and 4 only.
-        card = SEND_YOURSELF_CARD.replace("Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel",
-                                          "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change")
+        card = SEND_YOURSELF_CARD.replace("Reply: 1 Run the written-out version · 4 Cancel",
+                                          "Reply: 1 Run · 3 Edit · 4 Cancel · or type a change")
         self.assert_only_rule_fails(card, "send-yourself", shape="2")
 
     def test_send_yourself_expected(self):
@@ -268,7 +271,7 @@ class OneFailingCardPerRule(unittest.TestCase):
 
     def test_done_means(self):
         # Done means is also a skeleton part, so the skeleton rule fails with it.
-        card = GOOD_CARD.replace("> Done means: ", "> Then ")
+        card = GOOD_CARD.replace("> Done means: ", "> Then ", 1)
         self.assert_only_rule_fails(card, "done-means", also=["skeleton"])
 
     def test_no_placeholders_square(self):
@@ -364,9 +367,9 @@ Rewrite
 > Proof to show: the command you ran and its full output.
 
 Bold
-> Also flag what's risky about each fix you can see, and recommend the next step.
+> None: a cause is right or wrong, and tracing 10x more callers does not make the answer 10x better.
 
-Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
 """
 
 ZH_PROMPT = "stats.py 的 mean 遇到空列表会崩溃，帮我修一下，加个测试。我猜是 len 返回了负数。"
@@ -390,8 +393,10 @@ Rewrite
 > 可能的线索，请先自己追查后再核对：len 返回了负数。
 
 Bold
-> 追查 mean() 的每个调用方和它的历史，找出这个原因出现的每一处。
+> Goal: `mean()` 对任何列表都有明确定义的结果，空列表也一样。
+> Target: 证明 mean() 的输入：一个空列表用例 → 一千个随机列表加空列表 (1000x)
 > 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+> Done means: 一个测试对一千个随机列表比较 mean() 与 statistics.fmean 的结果，全部一致，空列表的结果与 Goal 一致。
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 """
@@ -482,7 +487,7 @@ class WritingRules(unittest.TestCase):
 
     # cause last
     def test_cause_not_last(self):
-        card = GOOD_CARD.replace("> Done means:", LEAD + "> Done means:")
+        card = GOOD_CARD.replace("> Done means:", LEAD + "> Done means:", 1)
         self.assert_only_rule_fails(card, "cause-last", "--shape", "4")
 
     def test_cause_last_passes(self):
@@ -557,7 +562,9 @@ class WritingRules(unittest.TestCase):
         self.assertEqual(verdicts["words"], "PASS")
 
     def test_words_always_on_shape_one(self):
-        card = GOOD_CARD.replace(OWNER, "").replace("Just do it (4)", "Find the words (1)")
+        card = GOOD_CARD[:GOOD_CARD.index("Bold\n")] + "Bold\n> None: more field terms are not a better answer.\n\n" + \
+            GOOD_CARD[GOOD_CARD.index("Reply:"):].replace("2 Run bold · ", "")
+        card = card.replace("Just do it (4)", "Find the words (1)")
         self.assert_only_rule_fails(card, "words", "--shape", "1", "--changes-code", "yes")
 
     def test_words_after_rewrite(self):
@@ -568,11 +575,11 @@ class WritingRules(unittest.TestCase):
     # long paste
     def test_long_paste_copied_onto_card(self):
         chat = "\n".join("> " + l for l in PASTE_PROMPT.splitlines()[1:12])
-        card = GOOD_CARD.replace("> Goal:", chat + "\n> Goal:")
+        card = GOOD_CARD.replace("> Goal:", chat + "\n> Goal:", 1)
         self.assert_only_rule_fails(card, "long-paste", "--shape", "4", prompt=PASTE_PROMPT)
 
     def test_long_paste_as_one_line(self):
-        card = GOOD_CARD.replace("> Goal:", "> <pasted: chat between alice and bob, 17 lines, passed on in full>\n> Goal:")
+        card = GOOD_CARD.replace("> Goal:", "> <pasted: chat between alice and bob, 17 lines, passed on in full>\n> Goal:", 1)
         verdicts = self.assert_passes(card, "--shape", "4", prompt=PASTE_PROMPT)
         self.assertEqual(verdicts["long-paste"], "PASS")
 
@@ -583,7 +590,7 @@ class WritingRules(unittest.TestCase):
         prompt = "\n".join(["pasting the thread from the team chat:", "", "---", *chat, "---", "",
                             "ok so based on all that can you sort out the summary thing"])
         card = GOOD_CARD.replace("> Goal:", "\n".join(["> <pasted>", *("> " + l for l in chat), "> </pasted>"])
-                                 + "\n> Goal:")
+                                 + "\n> Goal:", 1)
         verdicts = self.assert_passes(card, "--shape", "4", prompt=prompt)
         self.assertEqual(verdicts["long-paste"], "PASS")
 
@@ -595,7 +602,7 @@ class WritingRules(unittest.TestCase):
                             "ok so based on all that can you sort out the summary thing"])
         self.assertEqual(len(check_card.paste_lines(prompt)), 11)
         card = GOOD_CARD.replace("> Goal:", "\n".join(["> <pasted>", *("> " + l for l in chat), "> </pasted>"])
-                                 + "\n> Goal:")
+                                 + "\n> Goal:", 1)
         self.assert_only_rule_fails(card, "long-paste", "--shape", "4", prompt=prompt)
 
     def test_an_order_stated_in_chinese_is_read(self):
@@ -621,7 +628,7 @@ class WritingRules(unittest.TestCase):
     # rule does not count them, and a translated label fails the label rule, never the language rule.
     def test_translated_skeleton_label_fails_only_the_label_rules(self):
         for label in ("完成标准：", "完成标准:", "Done means："):  # Qwen4 translated it; a full-width colon is the same fault
-            card = ZH_CARD.replace("> Done means:", "> " + label)
+            card = ZH_CARD.replace("> Done means:", "> " + label, 1)
             code, verdicts, out = self.run_with(card, "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
             self.assertEqual({n for n, v in verdicts.items() if v == "FAIL"}, {"skeleton", "done-means"}, out)
             self.assertEqual(verdicts["language"], "PASS", out)
@@ -792,7 +799,7 @@ class TightenedRules(unittest.TestCase):
 
     def test_a_word_used_only_in_bold_is_not_used_in_the_rewrite(self):
         card = GOOD_CARD.replace("\nReply:", "\nWords: trace log (a line per step)\n\nReply:").replace(
-            "flag rows that fail to parse,", "flag rows that fail to parse in a trace log,")
+            "with quoted fields,", "with quoted fields in a trace log,")
         failed, out = self.failed(card, "--shape", "4", "--changes-code", "yes")
         self.assertEqual(failed, {"words"}, out)
 
@@ -816,7 +823,7 @@ class TightenedRules(unittest.TestCase):
         self.assertEqual(failed, {"cause-last"}, out)
 
     def test_a_full_diff_ask_in_a_read_only_bold_fails(self):
-        card = READ_ONLY_CARD.replace("recommend the next step.", "recommend the next step. Report the full diff.")
+        card = READ_ONLY_CARD.replace("10x better.", "10x better. Report the full diff.")
         failed, out = self.failed(card, "--shape", "3")
         self.assertEqual(failed, {"owner-sentence"}, out)
         failed, out = self.failed(GOOD_CARD.replace("You are the owner and long-term maintainer of this codebase, and its design is up to you. ", ""),
@@ -825,9 +832,9 @@ class TightenedRules(unittest.TestCase):
 
     def test_the_paste_marker_is_judged_by_its_description_only(self):
         marker = "> <pasted: {}, 14 lines, passed on in full>\n> Goal:"
-        failed, out = self.failed(ZH_CARD.replace("> Goal:", marker.format("聊天记录")), "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
+        failed, out = self.failed(ZH_CARD.replace("> Goal:", marker.format("聊天记录"), 1), "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
         self.assertEqual(failed, set(), out)
-        failed, out = self.failed(ZH_CARD.replace("> Goal:", marker.format("the chat between alice and bob")),
+        failed, out = self.failed(ZH_CARD.replace("> Goal:", marker.format("the chat between alice and bob"), 1),
                                   "--shape", "4", "--lead", "yes", prompt=ZH_PROMPT)
         self.assertEqual(failed, {"language"}, out)
 
@@ -880,10 +887,15 @@ Rewrite
 > Proof to show: the README diff.
 
 Bold
-> Part 1: trace every caller of parse_row and find every place the cause shows up.
-> Part 2: aim for the best version, not just one that passes. You are the owner and long-term maintainer of this
+> Part 1: None: a cause is right or wrong, and tracing 10x more does not make the answer 10x better.
+> Part 2:
+> Goal: the By region lines add up to Revenue on every order file, whatever its region spellings.
+> Target: order files the totals are proven on: data/orders.csv → 30 generated files with trailing spaces,
+> changed case and empty regions (30x).
+> You are the owner and long-term maintainer of this
 > codebase, and its design is up to you. Report the full diff.
-> Part 3: aim for the best version, not just one that passes.
+> Done means: a test runs the summary on each of the 30 files, and its region lines add up to its Revenue.
+> Part 3: None: a README section has no measure that 10x more of makes better.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 """
@@ -997,7 +1009,7 @@ class MultiPart(unittest.TestCase):
         self.assertIn("parts", self.failing(card))
 
     def test_part_without_bold(self):
-        card = MULTI_CARD.replace("> Part 3: aim for the best version, not just one that passes.\n", "")
+        card = MULTI_CARD.replace("> Part 3: None: a README section has no measure that 10x more of makes better.\n", "")
         self.assertEqual(set(self.failing(card)), {"parts"})
 
     def test_skeleton_checked_per_part(self):
@@ -1016,8 +1028,8 @@ class MultiPart(unittest.TestCase):
         self.assertIn("part 1", failing["fix-it-lines"])
 
     def test_owner_sentence_checked_per_part(self):
-        card = MULTI_CARD.replace("> Part 1: trace every caller", "> Part 1: You are the owner and long-term maintainer of this "
-                                  "codebase, and its design is up to you. Report the full diff. Trace every caller")
+        card = MULTI_CARD.replace("> Part 1: None: a cause", "> Part 1: None: You are the owner and long-term maintainer of "
+                                  "this codebase, and its design is up to you. Report the full diff. A cause")
         failing = self.failing(card)
         self.assertEqual(set(failing), {"owner-sentence"})
         self.assertIn("part 1", failing["owner-sentence"])
@@ -1061,7 +1073,8 @@ class MultiPart(unittest.TestCase):
         card = card.replace(next(l for l in card.splitlines() if l.startswith("2 · ")) + "\n", "")
         card = card.replace("3 · Just do it", "2 · Just do it").replace("Part 3", "Part 2").replace(
             "part 2 needs the cause from part 1; part 3", "part 2")
-        card = re.sub(r"> Part 2: aim for the best version, not just one that passes\. You are.*?diff\.\n", "", card, flags=re.S)
+        card, dropped = re.subn(r"> Part 2:\n.*?(?=> Part 2: None)", "", card, flags=re.S)  # the fix part's Bold
+        self.assertEqual(dropped, 1)
         self.assertIn("why-then-fix", self.failing(card, **merged))
 
     def test_cause_part_without_file_line(self):
@@ -1086,7 +1099,7 @@ class MultiPart(unittest.TestCase):
 
     def test_single_card_with_part_blocks(self):
         # One part is a normal rewrite: a one-part card has no "Part 1" block.
-        card = GOOD_CARD.replace("> Goal: cli.py", "> Part 1 · the flag\n> Goal: cli.py")
+        card = GOOD_CARD.replace("> Goal: cli.py", "> Part 1 · the flag\n> Goal: cli.py", 1)
         self.assertEqual(set(self.failing(card, shape=4)), {"parts"})
 
 
@@ -1253,9 +1266,9 @@ Rewrite
 > Proof to show: the before and after timings.
 
 Bold
-> Re-run the measurement properly: alternate before and after in fresh processes.
+> None: a claimed number holds or it does not, and measuring it properly is already the Rewrite's work.
 
-Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
 """
 
 WITH_TESTS = CHANGE_CHECK_CARD.replace(
@@ -1319,3 +1332,141 @@ class CauseProofWords(unittest.TestCase):
         # m02: tying the affected amounts to the difference, to the cent, is an observable check.
         self.assertTrue(check_card.EVIDENCE.search("the affected orders' amounts account to the cent for the difference"))
 
+
+
+class BoldVersion(unittest.TestCase):
+    """Bold is the Rewrite's own deliverable at 10x or more, with a check that proves it (writing.md, The Bold
+    version). Reply 2 runs it in place of the Rewrite, so a Bold that puts a second deliverable on top changes what
+    the user approved."""
+
+    BOLD = GOOD_CARD[GOOD_CARD.index("Bold\n"):GOOD_CARD.index("\nReply:")]
+
+    def failed(self, card, *args):
+        code, verdicts, out = run_checker(card, *(args or ("--shape", "4", "--changes-code", "yes")))
+        return {n for n, v in verdicts.items() if v == "FAIL"}, out
+
+    def with_bold(self, lines, card=GOOD_CARD):
+        return card.replace(self.BOLD, "Bold\n" + "".join("> " + l + "\n" for l in lines))
+
+    def test_the_bold_seen_live_that_adds_a_deliverable_fails(self):
+        # tests/fixtures/cards/strong-run2.txt before this rule: a --top card whose Bold asked for a new behaviour
+        # (reject N below 1) and a new test for it. Every rule passed it.
+        card = self.with_bold(["Also reject an N below 1 with an argparse error, and add a test for that too.",
+                               "You are the owner and long-term maintainer of this codebase, and its design is up to "
+                               "you. Report the full diff."])
+        failed, out = self.failed(card)
+        self.assertEqual(failed, {"bold"}, out)
+
+    def test_a_goal_that_names_something_the_rewrite_does_not_build_fails(self):
+        card = GOOD_CARD.replace("> Goal: cli.py's --verbose flag prints each CSV row as it is read, on every file",
+                                 "> Goal: cli.py's --verbose flag and a new --quiet flag work on every file")
+        self.assertNotEqual(card, GOOD_CARD)
+        failed, out = self.failed(card)
+        self.assertEqual(failed, {"bold"}, out)
+        self.assertIn("--quiet", out)
+
+    def test_an_extra_ask_tucked_under_done_means_fails(self):
+        card = GOOD_CARD.replace("equal csv.reader's rows.\n", "equal csv.reader's rows.\n> Also add a --debug flag.\n")
+        failed, out = self.failed(card)
+        self.assertEqual(failed, {"bold"}, out)
+
+    def test_a_target_under_10x_fails(self):
+        failed, out = self.failed(GOOD_CARD.replace("(20x)", "(3x)"))
+        self.assertEqual(failed, {"bold"}, out)
+        self.assertIn("10x or more", out)
+
+    def test_a_target_whose_factor_is_followed_by_more_words_passes(self):
+        # Seen live (s10-monthly, Haiku 5.5): "1 file → 10 files (10x): the real 2026-11 file plus 9 variants".
+        failed, out = self.failed(GOOD_CARD.replace("(20x).", "(20x): sample.csv plus 19 generated files."))
+        self.assertEqual(failed, set(), out)
+
+    def test_an_input_described_as_extra_is_not_an_added_deliverable(self):
+        # Seen live (s10-monthly, Haiku 5.5): "an extra column" named one of the variant inputs, not new work.
+        failed, out = self.failed(GOOD_CARD.replace("embedded newlines,", "embedded newlines, an extra column,"))
+        self.assertEqual(failed, set(), out)
+
+    def test_a_target_without_its_factor_fails(self):
+        failed, out = self.failed(GOOD_CARD.replace(" (20x).", "."))
+        self.assertEqual(failed, {"bold"}, out)
+
+    def test_a_target_with_nothing_to_prove_it_fails(self):
+        card = re.sub(r"> Done means: a test runs --verbose.*\n", "", GOOD_CARD)
+        self.assertNotEqual(card, GOOD_CARD)
+        failed, out = self.failed(card)
+        self.assertEqual(failed, {"bold"}, out)
+
+    def test_a_bold_line_outside_its_labels_fails(self):
+        failed, out = self.failed(GOOD_CARD.replace("Bold\n", "Bold\n> Aim for the best version.\n"))
+        self.assertEqual(failed, {"bold"}, out)
+
+    def test_a_none_bold_offers_no_2(self):
+        card = self.with_bold(["None: the README wording has no measure that 10x more of makes better."])
+        card = card.replace("1 Run · 2 Run bold · 3 Edit", "1 Run · 3 Edit")
+        failed, out = self.failed(card)
+        self.assertEqual(failed, set(), out)
+        failed, out = self.failed(card.replace("1 Run · 3 Edit", "1 Run · 2 Run bold · 3 Edit"))
+        self.assertEqual(failed, {"reply-line"}, out)
+
+    def test_a_none_bold_needs_its_reason_and_nothing_else(self):
+        card = self.with_bold(["None:"]).replace("1 Run · 2 Run bold · 3 Edit", "1 Run · 3 Edit")
+        self.assertEqual(self.failed(card)[0], {"bold"})
+        card = self.with_bold(["None: no measure here.", "Goal: x"]).replace("1 Run · 2 Run bold · 3 Edit", "1 Run · 3 Edit")
+        self.assertEqual(self.failed(card)[0], {"bold"})
+
+    def test_a_shape_with_no_honest_target_keeps_a_none_bold(self):
+        bold = READ_ONLY_CARD[READ_ONLY_CARD.index("Bold\n"):READ_ONLY_CARD.index("\nReply:")]
+        card = READ_ONLY_CARD.replace(bold, "Bold\n> Goal: explain why `mean([])` raises, for every caller.\n"
+                                      "> Target: callers traced: 1 → 12 (12x).\n"
+                                      "> Done means: each caller is named at file:line.\n").replace(
+            "1 Run · 3 Edit", "1 Run · 2 Run bold · 3 Edit")
+        failed, out = self.failed(card, "--shape", "3")
+        self.assertEqual(failed, {"bold"}, out)
+        self.assertIn("shape 3", out)
+
+    def test_a_part_whose_bold_adds_a_deliverable_fails_with_its_number(self):
+        card = MULTI_CARD.replace("add up to its Revenue.\n", "add up to its Revenue.\n> Also add a --region flag.\n")
+        self.assertNotEqual(card, MULTI_CARD)
+        failing = {n: d for n, d in check_card.check(card, argparse.Namespace(**MULTI_EXPECT))
+                   if d is not None and not isinstance(d, check_card.Skip)}
+        self.assertEqual(set(failing), {"bold"})
+        self.assertIn("part 2", failing["bold"])
+
+    def test_a_multi_part_card_with_no_bold_version_offers_no_2(self):
+        part2 = MULTI_CARD[MULTI_CARD.index("> Part 2:\n"):MULTI_CARD.index("> Part 3: None")]
+        card = MULTI_CARD.replace(part2, "> Part 2: None: for this test.\n")
+        failing = {n for n, d in check_card.check(card, argparse.Namespace(**MULTI_EXPECT))
+                   if d is not None and not isinstance(d, check_card.Skip)}
+        self.assertEqual(failing, {"reply-line"})
+        card = card.replace("1 Run · 2 Run bold · 3 Edit", "1 Run · 3 Edit")
+        failing = {n for n, d in check_card.check(card, argparse.Namespace(**MULTI_EXPECT))
+                   if d is not None and not isinstance(d, check_card.Skip)}
+        self.assertEqual(failing, set())
+
+
+class BoldDocsAgree(unittest.TestCase):
+    """The checker's shapes with no Bold target are the ones shapes.md says have none, and no shape still lists
+    work for Bold to add."""
+
+    def read(self, *path):
+        with open(os.path.join(os.path.dirname(CHECKER), "..", *path), encoding="utf-8") as f:
+            return f.read()
+
+    def test_shapes_md_names_the_same_shapes_with_no_bold_target(self):
+        shapes = self.read("references", "shapes.md")
+        self.assertNotIn("Bold adds", shapes)
+        blocks = re.split(r"^### (\d+) · ", shapes, flags=re.MULTILINE)[1:]
+        targets = {int(n): re.search(r"^Bold target: (.*)$", body, re.MULTILINE).group(1)
+                   for n, body in zip(blocks[::2], blocks[1::2])}
+        self.assertEqual(sorted(targets), list(range(1, 13)))
+        self.assertEqual({n for n, t in targets.items() if t.startswith("none")}, check_card.NO_BOLD_SHAPES)
+        for n, t in targets.items():
+            if not t.startswith("none"):
+                self.assertRegex(t, r"10x|a tenth|10 or more", n)
+
+    def test_skill_md_and_writing_md_define_bold_as_the_same_ask_at_10x(self):
+        skill, writing = self.read("SKILL.md"), self.read("references", "writing.md")
+        self.assertNotIn("only what Bold puts on top of the rewrite", skill)
+        self.assertNotIn("Bold sentences added after", skill)
+        self.assertIn("run the Bold version in place of the rewrite", skill)
+        self.assertIn("## The Bold version", writing)
+        self.assertIn("It never adds a deliverable", writing)

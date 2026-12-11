@@ -15,7 +15,9 @@ Rewrite
 > Possible lead, check after you've traced it yourself: the mismatch may come from float rounding in totals_by.
 
 Bold
-> Aim past this one case: make it impossible for an order's region to be dropped from the summary, for example by deriving the region lines from the orders rather than the fixed REGIONS tuple, with a test that includes an unknown region.
+> Goal: build_summary in csvsummary/report.py prints By region lines that add up to the Revenue line to the cent, for any orders list.
+> Target: orders lists the region lines are proven to add up to the Revenue line on: 1 list → 50 generated lists with random region names (50x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs build_summary on 50 generated orders lists whose regions are randomly inside or outside REGIONS, and for each list the printed region values summed equal the printed Revenue value to the cent, matching a brute-force sum; it fails before the change and passes after it.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
