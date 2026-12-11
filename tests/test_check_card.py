@@ -1396,6 +1396,12 @@ class BoldVersion(unittest.TestCase):
             "10,000 rows.", "10,000 rows (20x): sample.csv plus 19 generated files."))
         self.assertEqual(failed, set(), out)
 
+    def test_also_in_a_check_is_not_an_added_deliverable(self):
+        # Seen live (s03-region-zero, Haiku 5.5): "each of the ... variants also prints `  West: 0.00`".
+        failed, out = self.failed(GOOD_CARD.replace("equal csv.reader's rows.\n",
+                                                    "equal csv.reader's rows, and an empty file also prints none.\n"))
+        self.assertEqual(failed, set(), out)
+
     def test_plus_in_the_ambition_widens_the_same_ask(self):
         # Seen live (s09-double-upload, Haiku 5.5): "20 pairs ... → 1,000 pairs, plus a timeout at every step".
         failed, out = self.failed(GOOD_CARD.replace("> empty rows and 10,000 rows.",

@@ -627,8 +627,10 @@ BOLD_NONE = re.compile(r"^(?:Part \d+:\s*)?None\s*:")
 OWNER_LINES = ("You are the owner and long-term maintainer of this codebase, and its design is up to you.",
                "Report the full diff.", "你是这个代码库的所有者和长期维护者，它的设计由你决定。", "报告完整的 diff。")
 # Words that put something on top of the ask instead of raising it.
-ADDS = re.compile(r"\b(?:also|as well|in addition|additionally|on top of|plus a|and add)\b|另外|此外|还要|并新增",
-                  re.IGNORECASE)
+# An added action, not the bare word: "also add a --debug flag" adds work; "each variant also prints 0.00" is a check.
+_ADD_VERB = r"(?:add|build|write|create|implement|introduce|support|reject|expose|ship|make)"
+ADDS = re.compile(r"\b(?:also|as well|in addition|additionally|on top of(?: that)?)\b,?\s+(?:\w+\s+){0,2}?%s\b"
+                  r"|\b(?:plus a new|and add)\b|另外|此外|还要|并新增" % _ADD_VERB, re.IGNORECASE)
 # writing.md: the kinds of delusional ambition. An Ambition line opens with one or more of them, then a colon.
 KINDS = ("scope", "certainty", "deletion", "depth", "figure")
 KIND_START = re.compile(r"^\s*((?:%s)(?:\s*(?:,|/|\+|and|or)\s*(?:%s))*)\s*:\s*(.*)$" % ("|".join(KINDS), "|".join(KINDS)),

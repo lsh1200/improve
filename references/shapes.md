@@ -69,7 +69,7 @@ Skill: `pstack:how` for how something works, `pstack:why` for why it is this way
 
 ### 4 · Just do it
 Adds: nothing beyond the skeleton.
-Bold ambition: scope or certainty: the change holds for every input class the Goal covers, proven by a property test over generated inputs (10x or more the Rewrite's examples) against a brute-force or reference answer; for writing, every command, flag and figure in the text is run and matches. Check: that test passes, or each command's output matches the text.
+Bold ambition: scope or certainty: the change holds for every input class the Goal covers, proven by a property test over generated inputs (10x or more the Rewrite's examples) against a brute-force or reference answer; for writing, every command, flag and figure in the text is run and matches. Check: that test passes and asserts that its generator produced each input class the Goal names at least once, or each command's output matches the text.
 Skill: none, improve writes the prompt (built-in). When the work spans many files and `pstack:poteto-mode` is installed, use it.
 
 ### 5 · Aim high
@@ -89,12 +89,12 @@ Skill: `pstack:correct` → "Turn this repeated mistake into a check that fails 
 
 ### 8 · Catch me up
 Adds: no code changes; plain words: what changed since a named message, why, and what needs a decision.
-Bold ambition: scope and certainty: every change since the named point is accounted for, and every claim is tied to its evidence. Check: the number of commits the summary covers equals `git log --oneline <the named point>..HEAD | wc -l`, and each claim names its commit or message.
+Bold ambition: scope and certainty: every change since the named point is accounted for, and every claim is tied to its evidence. Check: the number of commits the summary covers equals `git log --oneline <the named point>..HEAD | wc -l`, every file in `git diff --stat <the named point>` and `git status --short` appears in the summary, and each claim names its commit or file:line.
 Skill: `pstack:ketchup` → the same, written out.
 
 ### 9 · Map the states
 Adds: no code changes yet; list every state and transition, then counterexamples from things running at once, retries and timeouts.
-Bold ambition: certainty: the map is proven complete and every counterexample is real. Check: every place the code sets the state (found by a search) is a transition in the map, cited at file:line, and each counterexample is reproduced by a script in a scratch copy that drives the real code into it.
+Bold ambition: certainty: every state the code can set is in the map and every counterexample is real, not argued. Check: every place the code sets the state (found by a search) is a transition in the map, cited at file:line, and each counterexample is reproduced by a script in a scratch copy that drives the real code into it.
 Skill: `pstack:statechart` → the same, written out.
 
 ### 10 · Save it as a skill
