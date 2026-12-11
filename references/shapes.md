@@ -64,7 +64,7 @@ Skill: none, improve writes the prompt (built-in).
 
 ### 3 · Look, don't touch
 Adds: read only, change nothing; be empirical; name every file and output checked; give the most likely cause with each claim backed by what was seen.
-Bold ambition: depth and certainty: the root cause, proven, plus every place it shows up. Check: in a scratch copy outside the project, one run shows the symptom with the cause in place and one run without it does not; a search of the whole project lists every other occurrence of the cause at file:line.
+Bold ambition: depth and certainty: the root cause of the symptom the user saw, proven, plus every place in the code the same cause shows up; the Goal names that symptom, not every symptom the program can print. Check: in a scratch copy outside the project, one run shows the symptom with the cause in place and one run without it does not; a search of the whole project lists every other occurrence of the cause at file:line, each marked affected (with a scratch run that shows it) or not affected (with the reason).
 Skill: `pstack:how` for how something works, `pstack:why` for why it is this way, `pstack:teach` when the user wants to understand it → the Adds above, written out (they already say read only and back every claim, so no extra line).
 
 ### 4 · Just do it
