@@ -88,17 +88,12 @@ def _is_send_yourself(card):
 
 
 def reply_line(card, args):
-    """The card ends on the reply line, which offers every reply the card supports: `2` exactly when it has a Bold
-    version (a card whose Bold is a None: line, or every part's is, offers no `2`)."""
+    """The card ends on the reply line, which offers every reply the card supports, `2` included: every card has a
+    Bold version."""
     lines = [l for l in card.strip().splitlines() if l.strip()]
     if not lines or not lines[-1].startswith("Reply:"):
         return "the last line is not the reply line"
     options = ("1 Run", "2 Run", "4 Cancel") if _is_send_yourself(card) else REPLY_OPTIONS
-    offered = _bold_offered(card)
-    if not offered:
-        options = tuple(o for o in options if not o.startswith("2 "))
-        if re.search(r"(?:^|· )2 Run", lines[-1]):
-            return "the reply line offers 2, but the card's Bold is a None: line"
     missing = [o for o in options if o not in lines[-1]]
     if missing:
         return "reply line lacks " + ", ".join(missing)
@@ -251,7 +246,7 @@ def send_yourself(card, args):
         return "no 'Send this yourself:' line" if getattr(args, "send_yourself", False) else None
     if not re.search(r"`/[^`\s]+[^`]*`", line):
         return "the 'Send this yourself:' line has no `/skill ...` command in code"
-    expected = SEND_YOURSELF_REPLY if _bold_offered(card) else SEND_YOURSELF_REPLY.replace(" · 2 Run it bold", "")
+    expected = SEND_YOURSELF_REPLY
     if lines[-1].strip() not in (expected, expected + " · " + PROPOSAL_REPLY):
         return f"reply line should be {expected!r} (with ' · {PROPOSAL_REPLY}' after a proposal)"
     return None
@@ -608,10 +603,10 @@ def _owner_problem(unit):
     has_owner = any(_has(bold, o) for o in OWNER)
     has_diff = any(_has(bold.lower(), d) for d in FULL_DIFF)
     if unit.changes_code is None:
-        if (unit.shape in OWNER_SHAPES and not _is_bold_none(unit.bold)) or not (has_owner or has_diff):
+        if unit.shape in OWNER_SHAPES or not (has_owner or has_diff):
             return None
         return "owner sentence or full-diff ask on the Bold of shape " + str(unit.shape)
-    expected = unit.changes_code and unit.shape in OWNER_SHAPES and not _is_bold_none(unit.bold)
+    expected = unit.changes_code and unit.shape in OWNER_SHAPES
     if has_diff and not expected:
         return "the Bold asks for the full diff, but this is not code work in shapes 4, 5 or 12"
     if expected and not has_owner:
@@ -625,41 +620,28 @@ def _owner_problem(unit):
 
 # ---- The Bold version (writing.md, The Bold version) ----
 
-BOLD_LABELS = ("Goal:", "Target:", "Done means:")
+BOLD_LABELS = ("Goal:", "Ambition:", "Done means:")
+# A Bold that says there is none: gone since every card has a Bold version.
 BOLD_NONE = re.compile(r"^(?:Part \d+:\s*)?None\s*:")
 # The owner line's sentences (writing.md, Fixed lines), each judged on its own by the owner-sentence rule.
 OWNER_LINES = ("You are the owner and long-term maintainer of this codebase, and its design is up to you.",
                "Report the full diff.", "你是这个代码库的所有者和长期维护者，它的设计由你决定。", "报告完整的 diff。")
-# shapes.md: these shapes' work has no measure that is honest to raise 10x, so their Bold is a None: line.
-NO_BOLD_SHAPES = {1, 2, 3, 8, 9, 11}
 # Words that put something on top of the ask instead of raising it.
 ADDS = re.compile(r"\b(?:also|as well|in addition|additionally|on top of|plus a|and add)\b|另外|此外|还要|并新增",
                   re.IGNORECASE)
-# A Target line's factor in brackets: "(20x)", "(over 100x)", "(10 倍)"; the last one counts.
+# writing.md: the kinds of delusional ambition. An Ambition line opens with one or more of them, then a colon.
+KINDS = ("scope", "certainty", "deletion", "depth", "figure")
+KIND_START = re.compile(r"^\s*((?:%s)(?:\s*(?:,|/|\+|and|or)\s*(?:%s))*)\s*:\s*(.*)$" % ("|".join(KINDS), "|".join(KINDS)),
+                        re.IGNORECASE)
+# A figure ambition's factor in brackets: "(20x)", "(over 100x)", "(10 倍)"; the last one counts.
 FACTOR = re.compile(r"\((?:[^()]*?\s)?(\d+(?:[.,]\d+)?)\s*(?:x|×|倍)\)", re.IGNORECASE)
 # A thing to build, by name: a flag, a file with its extension, a snake_case name.
 NAMED = re.compile(r"(?<![\w-])--?[A-Za-z][\w-]*|[\w/-]*[A-Za-z][\w/-]*\.[A-Za-z]\w*|\b[A-Za-z]\w*_\w+\b")
 
 
-def _is_bold_none(lines):
-    lines = [l for l in lines or [] if l.strip()]
-    return bool(lines) and bool(BOLD_NONE.match(lines[0]))
-
-
-def _bold_offered(card):
-    """Whether the card has a Bold version for `2` to run: some Bold block (or part's) is not a None: line."""
-    bold = _block(card, "Bold")
-    if bold is None:
-        return True  # section-order reports the missing Bold
-    if _part_count(card) is None:
-        return not _is_bold_none(bold)
-    _, bolds = _split_by_part(bold, BOLD_PART_START)
-    return not bolds or any(not _is_bold_none(b) for b in bolds.values())
-
-
 def _bold_sections(lines):
-    """[(label, text)] for a Bold block: each Goal/Target/Done means line or owner line starts one; a line that starts
-    none continues the one before it, and a line before any label is ("", text)."""
+    """[(label, text)] for a Bold block: each Goal/Ambition/Done means line or owner line starts one; a line that
+    starts none continues the one before it, and a line before any label is ("", text)."""
     out = []
     for line in lines:
         label = next((l for l in BOLD_LABELS if line.startswith(l)), None)
@@ -675,9 +657,10 @@ def _bold_sections(lines):
 
 
 def bold(card, args):
-    """Bold is the Rewrite's own deliverable at 10x or more: a Goal naming nothing the Rewrite's Goal doesn't build,
-    a Target line closing with a factor of 10x or more, and a Done means check, plus the owner line where it belongs;
-    nothing that adds on top. A task with no honest 10x target has the single line None: <why>. Judged per part."""
+    """Every card (every part) has a Bold version: the Rewrite's own deliverable made delusional. A Goal naming
+    nothing the Rewrite doesn't build, an Ambition line naming its kind and the step from the Rewrite's level to
+    Bold's (a figure with a factor of 10x or more), and a Done means check, plus the owner line where it belongs;
+    nothing that adds on top, and no None: line."""
     for unit in _units(card, args):
         if unit.bold is None:
             continue  # section-order or parts reports it
@@ -691,18 +674,12 @@ def _bold_problem(unit):
     lines = [l for l in unit.bold if l.strip()]
     if not lines:
         return None
-    if unit.shape in NO_BOLD_SHAPES and not _is_bold_none(lines):
-        return f"shape {unit.shape} has no honest 10x target, so its Bold is one None: line"
-    if _is_bold_none(lines):
-        if len(lines) > 1:
-            return "a None: Bold has other lines; with no honest 10x target, Bold is that one line"
-        if not re.sub(r"^None\s*:", "", lines[0]).strip():
-            return "the None: line does not say why the task has no honest 10x target"
-        return None
+    if BOLD_NONE.match(lines[0]):
+        return "Bold is a None: line; every card has a Bold version, the same ask made delusional"
     sections = _bold_sections(lines)
     loose = [t for label, t in sections if not label]
     if loose:
-        return f"a Bold line outside its Goal, Target and Done means: {loose[0][:70]!r}"
+        return f"a Bold line outside its Goal, Ambition and Done means: {loose[0][:70]!r}"
     labels = [label for label, _ in sections if label != "owner"]
     for label in BOLD_LABELS:
         if labels.count(label) != 1:
@@ -720,18 +697,25 @@ def _bold_problem(unit):
                 rest = rest.replace(o, "")
             if rest.strip():
                 return f"the owner line carries more than the owner sentence: {rest.strip()[:70]!r}"
-    added = ADDS.search(" ".join(text[l] for l in BOLD_LABELS))
+    # Not the Ambition: it states the level of the same ask, where "plus every caller" widens scope, not the work.
+    added = ADDS.search(text["Goal:"] + " " + text["Done means:"])
     if added:
-        return f"Bold adds a deliverable ({added.group(0)!r}) instead of raising the Rewrite's own target"
+        return f"Bold adds a deliverable ({added.group(0)!r}) instead of making the Rewrite's own ask delusional"
     rewrite = _flat(unit.rewrite)
     new = sorted({n.rstrip(".") for n in NAMED.findall(text["Goal:"]) if n.rstrip(".") not in rewrite})
     if new:
         return "Bold's Goal names " + ", ".join(new) + ", which the Rewrite does not build: a new deliverable"
-    found = FACTOR.findall(text["Target:"])
-    if not found:
-        return "Bold's Target does not give its factor in brackets, such as (10x)"
-    if float(found[-1].replace(",", "")) < 10:
-        return f"Bold's Target is {found[-1]}x; a Bold target is 10x or more"
+    m = KIND_START.match(text["Ambition:"])
+    if not m:
+        return "Bold's Ambition does not open with its kind (" + ", ".join(KINDS) + ") and a colon"
+    if "→" not in m.group(2) and "->" not in m.group(2):
+        return "Bold's Ambition does not show the step from the Rewrite's level to Bold's with →"
+    if "figure" in m.group(1).lower():
+        found = FACTOR.findall(m.group(2))
+        if not found:
+            return "Bold's figure ambition does not give its factor in brackets, such as (10x)"
+        if float(found[-1].replace(",", "")) < 10:
+            return f"Bold's figure ambition is {found[-1]}x; a figure ambition is 10x or more"
     return None
 
 
@@ -837,7 +821,7 @@ PASTE_MARKER = re.compile(r"<pasted: .+, \d+ lines, passed on in full>")
 PASTE_MARKER_PARTS = re.compile(r"<pasted: (.+), \d+ lines, passed on in full>")  # the fixed English around the description
 
 
-CARD_LABELS = re.compile(r"\b(?:Why|Assumed|Looked up|You want|Words|Goal|Target|None|Known|Constraints|Done means|Proof to show|"
+CARD_LABELS = re.compile(r"\b(?:Why|Assumed|Looked up|You want|Words|Goal|Ambition|Known|Constraints|Done means|Proof to show|"
                          r"Be empirical|Possible lead)\b:?|^(?:Rewrite|Bold)\s*$", re.MULTILINE)
 NOT_LANGUAGE = re.compile(r"`[^`\n]*`|https?://\S+|\S*[./\\_]\S*|--?[\w-]+|!\w+")
 
@@ -867,7 +851,7 @@ def language(card, args):
     return (f"prompt is {want}; these parts are not: " + ", ".join(off)) if off else None
 
 
-SECTION_START = re.compile(r"(Why|Assumed|Looked up|You want|Goal|Target|None|Known|Constraints|Done means|Proof to show|"
+SECTION_START = re.compile(r"(Why|Assumed|Looked up|You want|Goal|Ambition|Known|Constraints|Done means|Proof to show|"
                            r"Be empirical|Possible lead)[^:：]*[:：]")
 
 

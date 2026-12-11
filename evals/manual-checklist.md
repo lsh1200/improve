@@ -34,7 +34,7 @@ resets it. A row that says "Reset" means run that reset after checking.
 | 5 | Type `1` | No new card; the work happens; the final message ends with a `Done means check` block whose `met` lines each cite a command, output or file. |
 | 6 | Run `python3 -m csvsummary data/orders.csv --top 3` in the practice copy | Under `By product:` exactly 3 products, largest revenue first; `git diff --stat` lists the changed files. Reset. |
 | 7 | Type the row 1 prompt again | The card again. |
-| 8 | Type `2` | No new card; the work is the same `--top` change held to the card's `Bold` Target, with no deliverable the Rewrite lacks; the `Done means check` has a line for Bold's own Done means, and the report has the full diff. Reset. |
+| 8 | Type `2` | No new card; the work is the same `--top` change held to the card's `Bold` Ambition, with no deliverable the Rewrite lacks; the `Done means check` has a line for Bold's own Done means, and the report has the full diff. Reset. |
 | 9 | Type the row 1 prompt again | The card again. |
 | 10 | Type `1 call the option --limit instead of --top` | No new card; `python3 -m csvsummary data/orders.csv --limit 3` works and `--top` is not added. Reset. |
 | 11 | Type `/improve add a line to the summary showing the date range of the orders` | A card. |

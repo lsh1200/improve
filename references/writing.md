@@ -2,7 +2,7 @@
 
 ## Language
 
-Write every part of the card in the prompt's main language: Why, Assumed, Looked up, You want, the rewrite, Bold, and this file's fixed lines (their Chinese wording is below). Keep code names, paths, commands and skill names exactly as written. The labels stay in English, word for word as the card layout writes them (with an ASCII colon where they have one; `Rewrite` and `Bold` stand alone on their line), in every language, because replies and checks find the card by them: the header, every section name the card layout shows (`Why:`, `Assumed:`, `Looked up:`, `You want:`, `Rewrite`, `Words:` and the rest), the reply line, the five skeleton labels `Goal:`, `Known:`, `Constraints:`, `Done means:`, `Proof to show:`, and Bold's `Target:` and `None:`. Only the words after a label are translated. The reply line has none: copy it exactly as SKILL.md writes it.
+Write every part of the card in the prompt's main language: Why, Assumed, Looked up, You want, the rewrite, Bold, and this file's fixed lines (their Chinese wording is below). Keep code names, paths, commands and skill names exactly as written. The labels stay in English, word for word as the card layout writes them (with an ASCII colon where they have one; `Rewrite` and `Bold` stand alone on their line), in every language, because replies and checks find the card by them: the header, every section name the card layout shows (`Why:`, `Assumed:`, `Looked up:`, `You want:`, `Rewrite`, `Words:` and the rest), the reply line, the five skeleton labels `Goal:`, `Known:`, `Constraints:`, `Done means:`, `Proof to show:`, and Bold's `Ambition:` with its kind (`scope`, `certainty`, `deletion`, `depth`, `figure`). Only the words after a label are translated. The reply line has none: copy it exactly as SKILL.md writes it.
 
 > Before: `> 完成标准：python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
 > After: `> Done means: python -m csvsummary data/orders.csv 的地区合计之和等于总收入。`
@@ -48,19 +48,29 @@ Chinese wording:
 
 ## The Bold version
 
-Bold is the same ask at 10x the ambition or more, usually 10x to 100x: the Rewrite's deliverable, held to a far higher target on the measure the shape's "Bold target" names (`shapes.md`), with a hard check that proves it. It never adds a deliverable: no second feature, extra report, new flag or test of something the Rewrite doesn't ask for. A test or command that proves the target is its check, not a new deliverable. Reply `2` runs it in place of the Rewrite (SKILL.md, Replies), so it holds only the lines that change, each starting a line, in this order:
+Every card has a Bold version: the same ask, written as delusional prompting. The term comes from lauren (@poteto), 2026-11-28, https://x.com/poteto/status/2126754224843473374: "your prompts should feel a little delusional", with the examples "make this 100x faster", "delete half the codebase without breaking anything", "turn every bug we've ever fixed into a property test" and "find all implicit invariants, formally prove them or find counterexamples" (read from the post's text as https://poteto.fyi/en/prompts/prompts-should-feel-a-little-delusional/ quotes it verbatim; x.com itself would not load). Ask for the 10-100x version, state it as fact, and pair it with a hard check the executor can run.
 
-- `Goal:` the Rewrite's Goal with the same deliverable, at the higher target, in words. It names nothing to build that the Rewrite's Goal doesn't.
-- `Target:` the measure, the Rewrite's level and Bold's, and the factor: `Target: <measure>: <the Rewrite's level> → <Bold's level> (<N>x)`, with N at least 10. When the Rewrite names no level on that measure, its level is what its Done means proves (one example, one case, the one mistake seen).
+The ambition is one of five kinds, named on the card:
+
+- `scope`: every case instead of the one in hand: every caller, every state, every past bug, every input class, the whole family of a fault.
+- `certainty`: proven, or broken by a counterexample, instead of argued: a reproduction that flips the result, a property test over generated inputs, a measurement that decides the claim.
+- `deletion`: much less code, with behaviour proven unchanged: half the lines, or a tenth.
+- `depth`: the root cause plus every place it shows up, instead of the first place seen.
+- `figure`: a number 10x to 100x beyond the Rewrite's: 10x faster becomes 100x.
+
+Bold never adds a deliverable: no second feature, extra report, new flag, or test of something the Rewrite doesn't ask for. A test, script or command that proves the ambition is its check, not a deliverable, and read-only work stays read only: a proof or reproduction runs in a scratch copy outside the project. Reply `2` runs it in place of the Rewrite (SKILL.md, Replies), so Bold holds only the lines that change, each starting a line, in this order:
+
+- `Goal:` the Rewrite's Goal with the same deliverable, at the delusional level, stated as fact ("loading runs in a hundredth of today's time", not "try to make it much faster"). It names nothing to build that the Rewrite doesn't.
+- `Ambition: <kind>: <the Rewrite's level> → <Bold's level>`, where the Rewrite's level is what its Done means proves (one example, the first place seen, a tenth of the time). A `figure` ambition ends with its factor in brackets, `(<N>x)`, N at least 10.
 - The owner line, for code work in shapes 4, 5 and 12 (see Fixed lines). It is a fixed line about who owns the design and how the run reports its work, not a deliverable.
-- `Done means:` the pass/fail checks that prove the Target, added to the Rewrite's own checks when it runs; each fails when the target is missed. They check every condition the Target names and give each case its one expected outcome: a check that passes on either of two outcomes ("prints the total or stops with a message") proves nothing about the target.
+- `Done means:` the pass/fail checks that prove the ambition, added to the Rewrite's own checks when it runs. Each is something the executor can run, and each fails when the ambition is missed. They check every condition the Goal and Ambition name and give each case its one expected outcome: a check that passes on either of two outcomes ("prints the total or stops with a message") proves nothing.
 
-When the shape's Bold target is none, or this task has no measure it is honest to raise 10x (writing or taste work under shape 4, unattended work with no figure), Bold is one line, `None: <why this task has no honest 10x target>`, and the card offers no `2`. A target only the executor's luck could reach is still honest when its check can fail; a target that a bigger number makes no better, such as more terms, more questions or a longer summary, is not.
+Writing and other read-only work has a Bold version too: a README whose every command and flag is run and matches what the text says (`certainty`), a catch-up that accounts for every commit since the named point (`scope`), a diagnosis proven by a reproduction plus every place the cause shows up (`depth`).
 
 > Before (Bold): Also reject an N below 1 with an argparse error, and add a test for that too.
-> After (Bold): `Goal: --top N lists exactly the N highest-revenue products for every order file and every N, ties included.` · `Target: order files --top is proven on: 1 file → 50 generated order files (50x).` · `Done means: a test runs --top with every N from 1 to the product count on each of the 50 files and matches a brute-force sort of that file's revenue by product.`
+> After (Bold): `Goal: --top N lists exactly the N highest-revenue products for every order file and every N, ties included.` · `Ambition: scope: one file with N=3 → 50 generated order files, every N from 1 to the product count.` · `Done means: a test runs --top with every N on each of the 50 files and matches a brute-force sort of that file's revenue by product.`
 
-On a multi-part card, each part's Bold version opens with a line `Part <n>:` and follows the same rules; a part with no honest target is the single line `Part <n>: None: <why>`.
+On a multi-part card, each part's Bold version opens with a line `Part <n>:` and follows the same rules.
 
 ## Several parts
 
@@ -101,7 +111,7 @@ There is no length target. Before showing the card, read the rewrite once more a
 - states what the executor does anyway: temporary files in its scratchpad, the standard library when the project has no dependencies, unrelated files and behaviour left as they are;
 - on read-only work, says a second time that nothing changes;
 - restates what the chosen skill enforces. Name a skill only to override one of its choices.
-- copies a shape's "Adds" or "Bold target" words instead of saying what they mean for this task. Keep only the parts that change this task's work, in its own terms ("name the target" becomes "`python bench.py` prints at most a tenth of today's time"), and drop the parts the task already implies or another sentence covers ("no new features" on a cleanup, "each with evidence" next to Be empirical).
+- copies a shape's "Adds" or "Bold ambition" words instead of saying what they mean for this task. Keep only the parts that change this task's work, in its own terms ("name the target" becomes "`python bench.py` prints at most a tenth of today's time"), and drop the parts the task already implies or another sentence covers ("no new features" on a cleanup, "each with evidence" next to Be empirical).
 
 When the prompt is already strong, keep its own sentences and add only the parts it lacks; the fixed lines its work calls for (Be empirical, the fix-it lines, a lead) still go in.
 

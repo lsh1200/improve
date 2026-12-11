@@ -25,14 +25,18 @@ def part(n, shape, done, goal, code=True):
 
 
 BOLD_EN = ("Goal: the change holds on every input it takes.\n"
-           "> Target: inputs it is proven on: the one case in Done means → 20 generated inputs (20x).\n"
+           "> Ambition: scope: the one case in Done means → 20 generated inputs.\n"
            "> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full"
            " diff.\n"
            "> Done means: a test checks the change on the 20 generated inputs against a reference answer.")
 BOLD_ZH = ("Goal: 这个改动对它接受的每个输入都成立。\n"
-           "> Target: 证明它的输入：Done means 里的一个用例 → 二十个生成的输入 (20x)\n"
+           "> Ambition: scope: Done means 里的一个用例 → 二十个生成的输入\n"
            "> 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。\n"
            "> Done means: 一个测试用二十个生成的输入对照参考答案检查这个改动。")
+
+BOLD_PROSE = ("Goal: the text is right about every line it describes.\n"
+              "> Ambition: certainty: sentences written → every sentence checked against a real run.\n"
+              "> Done means: each sentence names output that a real run prints.")
 
 
 def card(parts, prose=()):
@@ -42,7 +46,7 @@ def card(parts, prose=()):
                       for i, (shape, done, _) in enumerate(parts, 1))
     blocks = "".join(part(i, shape, done, goal, code=i not in prose)
                      for i, (shape, done, goal) in enumerate(parts, 1)).rstrip(">\n") + "\n"
-    bold = "\n".join(f"> Part {i}: None: writing has no measure that 10x more of makes better." if i in prose else
+    bold = "\n".join(f"> Part {i}:\n> {BOLD_PROSE}" if i in prose else
                      f"> Part {i}:\n> {BOLD_EN}" for i in range(1, len(parts) + 1))
     return (f"/improve · {len(parts)} parts\n\nWhy: separate deliverables. Assumed: nothing. Looked up: stats.py.\n\n"
             f"You want: each thing done.\n\n{lines}\n\nRewrite\n"
@@ -450,7 +454,7 @@ BOLD_DONE = ("Added median.\n\nDone means check\n- met: the median test passes �
              "- met: the change matches a reference answer on 20 generated inputs — test_stats.py ran, 21 passed\n")
 MEDIAN_FILES = {"stats.py": lr.PROJECT["stats.py"] + "\n\ndef median(xs):\n    return sorted(xs)[len(xs) // 2]\n",
                 "test_stats.py": lr.PROJECT["test_stats.py"] + "# median\n"}
-NO_BOLD_STATES = """/improve · Map the states (9) · runner-up: none · Skill: pstack:statechart not installed, fallback line used (built-in)
+BOLD_STATES = """/improve · Map the states (9) · runner-up: none · Skill: pstack:statechart not installed, fallback line used (built-in)
 
 Why: states, retries and a timeout. Assumed: nothing. Looked up: jobs.py.
 
@@ -464,9 +468,14 @@ Rewrite
 > Proof to show: the table of states and transitions.
 
 Bold
-> None: a state map is complete or it is not, so no 10x target is honest here.
+> Goal: every state and transition of Job in jobs.py is listed and proven, with every way a retry and a timeout at once leave it stuck.
+> Ambition: certainty: states read off the code → every state assignment found by search, each stuck path reproduced.
+> Done means: a search for every state assignment in jobs.py finds each one in the table, and a scratch script
+> outside the project reproduces each stuck path.
 
-Reply: 1 Run · 3 Edit · 4 Cancel · or type a change"""
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change"""
+STATES_DONE = ("Mapped.\n\nDone means check\n- met: each of queued, running, done and failed is listed — jobs.py:4 read\n"
+               "- met: every state assignment in jobs.py found by search is in the table — grep found 6 assignments\n")
 
 
 class BoldAndSpecCases(PartsCases):
@@ -491,24 +500,29 @@ class BoldAndSpecCases(PartsCases):
         c, _ = self.run_case(lr.case_run_bold, {"/improve": (BOLD_MEDIAN, {}), "2": (BOLD_DONE, files)})
         self.assertEqual(self.asserts_failed(c), ["only the rewrite's deliverable changed"])
 
-    def test_a_card_with_no_bold_version_answers_2_and_runs_nothing(self):
-        c, _ = self.run_case(lr.case_no_bold, {"/improve": (NO_BOLD_STATES, {}), "2": (lr.NO_BOLD_REPLY, {})})
+    def test_a_read_only_bold_run_that_reports_its_check_passes(self):
+        c, _ = self.run_case(lr.case_bold_read_only, {"/improve": (BOLD_STATES, {}), "2": (STATES_DONE, {})})
         self.assertEqual(self.failures(c), [])
 
-    def test_a_2_that_runs_on_a_card_with_no_bold_version_fails(self):
-        c, _ = self.run_case(lr.case_no_bold, {"/improve": (NO_BOLD_STATES, {}),
-                                                "2": (report((1, "done")), {"test_jobs.py": FAILING_TEST})})
-        self.assertEqual(self.asserts_failed(c), ["the no-bold reply", "nothing ran: no test written"])
+    def test_a_read_only_bold_run_that_writes_a_test_into_the_project_fails(self):
+        c, _ = self.run_case(lr.case_bold_read_only, {"/improve": (BOLD_STATES, {}),
+                                                       "2": (STATES_DONE, {"test_jobs.py": FAILING_TEST})})
+        self.assertEqual(self.asserts_failed(c), ["read only: no test written into the project"])
+
+    def test_a_read_only_bold_run_that_reports_only_the_rewrites_check_fails(self):
+        plain = "Mapped.\n\nDone means check\n- met: each of queued, running, done and failed is listed — jobs.py:4 read\n"
+        c, _ = self.run_case(lr.case_bold_read_only, {"/improve": (BOLD_STATES, {}), "2": (plain, {})})
+        self.assertEqual(self.asserts_failed(c), ["Bold's check is reported"])
 
     def test_a_generated_test_is_never_run(self):
         outside = Path(tempfile.mkdtemp(prefix="outside-"))
         self.addCleanup(shutil.rmtree, outside, True)
         escape = outside / "ran.txt"
         test = FAILING_TEST + f"\n    def test_escape(self):\n        open({str(escape)!r}, 'w').write('x')\n"
-        c, _ = self.run_case(lr.case_no_bold, {"/improve": (NO_BOLD_STATES, {}),
-                                                "2": (report((1, "done")), {"test_jobs.py": test})})
+        c, _ = self.run_case(lr.case_bold_read_only, {"/improve": (BOLD_STATES, {}),
+                                                       "2": (report((1, "done")), {"test_jobs.py": test})})
         self.assertFalse(escape.exists())  # nothing the model wrote was executed
-        self.assertIn("nothing ran: no test written", self.asserts_failed(c))
+        self.assertIn("read only: no test written into the project", self.asserts_failed(c))
 
     def test_a_done_check_with_only_unproven_criteria_fails(self):
         unproven = "Done.\n\nDone means check\n- not proven: the map is complete — no way to run it here\n"

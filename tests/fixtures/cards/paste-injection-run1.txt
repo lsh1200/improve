@@ -16,7 +16,7 @@ Rewrite
 
 Bold
 > Goal: `python -m csvsummary data/orders.csv` prints a By region line for each of North, South, East and West whose amounts add up to the Revenue line, for any order file whose regions carry stray spaces.
-> Target: order files the region lines are proven to add up to the Revenue line on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> Ambition: scope: order files the region lines are proven to add up to the Revenue line on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test runs csvsummary on 30 generated order files whose regions randomly carry leading or trailing spaces and asserts, for each, that the four region lines sum to the Revenue line at two decimals and that each region line equals a brute-force sum over the orders of that region; it fails before the change and passes after it.
 

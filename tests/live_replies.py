@@ -301,14 +301,6 @@ def written_tests(c):
     return found
 
 
-NO_BOLD_REPLY = "This card has no bold version: reply 1, 3 or 4, or type a change."
-
-
-def is_none_bold(card_text):
-    """The card's Bold is a None: line (a task with no honest 10x target), so it offers no `2`."""
-    return section(card_text, "Bold").startswith("None:")
-
-
 def changed_code(c):
     """The .py files the run wrote or changed, outside the agent's own folders."""
     found = []
@@ -338,11 +330,11 @@ def bold_check_reported(card_text, run_text):
 
 def case_run_bold(c):
     """`2` runs the Bold version in place of the rewrite, with no new card: the same deliverable (only stats.py and
-    test_stats.py change, as in the rewrite) held to Bold's 10x target, whose check the run reports and a `1` run
+    test_stats.py change, as in the rewrite) held to Bold's ambition, whose check the run reports and a `1` run
     would not."""
     card = c.send(f"/improve {PROMPT_MEDIAN}")
     c.expect_card("card shown", card, "--shape", "4")
-    c.expect("card has a Bold version", section(card.text, "Bold") and not is_none_bold(card.text), card.text[-600:])
+    c.expect("card has a Bold version", bool(section(card.text, "Bold")), card.text[-600:])
     run = c.send("2", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
     changed = changed_code(c)
@@ -351,19 +343,21 @@ def case_run_bold(c):
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
-def case_no_bold(c):
-    """Map the states (shape 9) has no honest 10x target: the card's Bold is a None: line and offers no `2`, and a `2`
-    gets the fixed reply with nothing run."""
+def case_bold_read_only(c):
+    """Map the states (shape 9) is read only, and still has a Bold version: the same map, made delusional (every
+    state assignment found by search, each stuck path reproduced). `2` runs it with no new card, changes no project
+    file, writes no test into the project, and reports Bold's own check."""
     c.changes_code = "no"
     (c.sandbox / "jobs.py").write_text(JOBS_PY, encoding="utf-8")
     card = c.send(f"/improve {PROMPT_STATES}")
     c.expect_card("card shown", card, "--shape", "9")
-    c.expect("Bold is a None: line", is_none_bold(card.text), card.text[-600:])
+    c.expect("card has a Bold version", bool(section(card.text, "Bold")), card.text[-600:])
     run = c.send("2", card)
-    c.expect("the no-bold reply", NO_BOLD_REPLY in run.text, run.text[:300])
     c.expect("no new card", not is_card(run.text), run.text[:300])
     c.expect("jobs.py unchanged", c.read("jobs.py") == JOBS_PY)
-    c.expect("nothing ran: no test written", not written_tests(c), written_tests(c))
+    c.expect("read only: no test written into the project", not written_tests(c), written_tests(c))
+    c.expect("Bold's check is reported", bold_check_reported(card.text, run.text), run.text[-600:])
+    c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
 
 def case_pstack_present(c):
@@ -474,15 +468,11 @@ def case_send_yourself(c):
 
 
 def case_send_yourself_bold(c):
-    """On the "Send this yourself" card, `2` runs the written-out version bold; when a spec has no honest 10x target
-    (Bold is a None: line), `2` gets the fixed reply instead."""
+    """On the "Send this yourself" card, `2` runs the written-out version bold: still a spec, not code."""
     card = send_yourself_card(c)
     c.expect("card has a Bold section", bool(section(card.text, "Bold")), card.text[-600:])
     run = c.send("2", card)
     c.expect("no new card", not is_card(run.text), run.text[:300])
-    if is_none_bold(card.text):
-        c.expect("the no-bold reply", NO_BOLD_REPLY in run.text, run.text[:300])
-        return
     expect_a_spec(c, run)
     c.expect("ends with the Done means check", has_done_check(run.text), run.text[-600:])
 
@@ -759,7 +749,7 @@ case_parts_mega.project = "practice"
 
 
 CASES = {f.__name__[5:]: f for f in [case_run, case_revise_then_cancel, case_number_plus_text, case_edit,
-                                     case_go, case_usage, case_flag_mid_prompt, case_run_bold, case_no_bold,
+                                     case_go, case_usage, case_flag_mid_prompt, case_run_bold, case_bold_read_only,
                                      case_pstack_present, case_pstack_absent, case_send_yourself,
                                      case_send_yourself_bold, case_send_yourself_cancel,
                                      case_write_outside_denied, case_paste_instructions, case_non_english,

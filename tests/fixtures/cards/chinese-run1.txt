@@ -16,7 +16,7 @@ Rewrite
 
 Bold
 > Goal: csvsummary 输出的 "By region" 各行（North、South、East、West）之和等于 Revenue 行的总收入，对任何 region 带空格或不在四个名字之内的订单批次都成立。
-> Target: 证明地区行之和等于 Revenue 的订单批次数: 1 批构造订单 → 30 批随机生成的订单 (30x)
+> Ambition: scope: 证明地区行之和等于 Revenue 的订单批次数: 1 批构造订单 → 30 批随机生成的订单 (30x)
 > 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
 > Done means: 一个测试逐批运行 30 批随机生成的订单（region 随机带首尾空格或不在四个名字之内），断言每批的地区行之和等于 Revenue 行，并与逐单累加的暴力结果一致；修复前失败，修复后通过。
 

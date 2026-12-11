@@ -43,17 +43,17 @@ Rewrite
 Bold
 > Part 1:
 > Goal: `python -m csvsummary data/orders.csv --json` prints the summary as one JSON object with orders, revenue, median_order, by_region (all four regions) and by_product, for every order file; without the flag the text output does not change.
-> Target: order files the JSON is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> Ambition: scope: order files the JSON is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: on 30 generated order files the output of `--json | python -m json.tool` parses, each by_region value equals its text line and the other numbers match a brute-force computation; the text output is byte-identical to before; it fails before the change and passes after it.
 > Part 2:
 > Goal: `python compare.py before.json after.json` at the repo root prints, for each region, its before value, after value and change, for every pair of --json files.
-> Target: file pairs compare.py is proven on: 1 pair → 30 generated pairs, some with a region missing from one file (30x)
+> Ambition: scope: file pairs compare.py is proven on: 1 pair → 30 generated pairs, some with a region missing from one file (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test runs `python compare.py` on 30 generated pairs of --json files and matches every printed value and change against a brute-force computation, counting a missing region as 0.00; it fails before the change and passes after it.
 > Part 3:
 > Goal: `stats.median([])` raises a ValueError that says the list is empty, and a CSV with no orders prints `Median order: n/a` with a null `median_order` in the JSON, instead of 0.00.
-> Target: lists `median` is proven on: 1 empty list → 20 generated lists of lengths 0 to 19 (20x)
+> Ambition: scope: lists `median` is proven on: 1 empty list → 20 generated lists of lengths 0 to 19 (20x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test runs `median` on those 20 lists: each non-empty one matches Python's statistics.median and the empty one raises ValueError; `python -m csvsummary data/orders.csv` output is byte-identical to before; it fails before the change and passes after it.
 

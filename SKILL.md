@@ -41,14 +41,12 @@ Rewrite
 > <the rewrite, every line starting with "> ">
 
 Bold
-> <the Bold version from references/writing.md (The Bold version): the same deliverable at 10x or more, as its Goal:, Target: and Done means: lines, or one None: line when the task has no honest 10x target>
+> <the Bold version from references/writing.md (The Bold version): the same deliverable made delusional, as its Goal:, Ambition: and Done means: lines>
 
 Words: <only when references/writing.md calls for it>
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 ```
-
-When Bold is a `None:` line (on a multi-part card, when every part's is), the card offers no `2`: the reply line leaves out ` · 2 Run bold` (on a slash-only card, ` · 2 Run it bold`), and so does every other reply line this file gives for that card.
 
 When the card shows a proposal, the proposal line sits just above the reply line, which then reads `Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change` (on a slash-only card, `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel · 5 Save the proposal`). With no proposal, leave the line out entirely: no `Proposal:` line of any kind.
 
@@ -61,7 +59,7 @@ With two or more parts, the header is `/improve · <n> parts`, with no runner-up
 Suggestion: <n> parts is a lot for one run: send them over several runs, or run them unattended as Run while I'm away (6).
 ```
 
-The Rewrite then follows `references/writing.md` (Several parts), and Bold gives each part its own Bold version, opening with a line `Part <n>:` (`Part <n>: None: <why>` for a part with no honest 10x target).
+The Rewrite then follows `references/writing.md` (Several parts), and Bold gives each part its own Bold version, opening with a line `Part <n>:`.
 
 ## Picking the skill
 
@@ -80,14 +78,14 @@ Take the first of these that applies:
 3. The shape's built-in skill in `references/shapes.md`. The card says `(built-in)`.
 4. No skill: improve writes the prompt itself, `Skill: none, improve writes the prompt (built-in)`.
 
-One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite, under the usual labels, a written-out version of what that skill would do, and end with exactly `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel` (without ` · 2 Run it bold` when Bold is a `None:` line), with nothing after it but ` · 5 Save the proposal` when the card shows a proposal. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
+One special case: when the prompt names a slash command `/name` that isn't in your skill list, read `.claude/skills/<name>/SKILL.md`, then `~/.claude/skills/<name>/SKILL.md`, only to see whether only the user can start it. If its frontmatter says `disable-model-invocation: true`, only the user can start it: name it in the header as `Skill: /<name>, only you can start it (your prompt)`, put the line ``Send this yourself: `/<name> <the ask, written for that skill>` `` after You want, make the Rewrite, under the usual labels, a written-out version of what that skill would do, and end with exactly `Reply: 1 Run the written-out version · 2 Run it bold · 4 Cancel`, with nothing after it but ` · 5 Save the proposal` when the card shows a proposal. Otherwise the named skill isn't available: go on with step 2. On a multi-part card this applies to the part that names the skill: its part line says `Skill: /<name>, only you can start it (your prompt)`, the Send this yourself line follows You want and starts `Send this yourself (part <n>):`, that part's block is the written-out version, and the other parts are unchanged.
 
 ## Replies
 
 The user's next message after a card is the reply. After an inventory card (add or remove), that command's own replies apply instead of these.
 
 - `1`: run the rewrite.
-- `2`: run the Bold version in place of the rewrite: the Rewrite with Bold's `Goal:` line in place of its own, Bold's `Target:` line just after that Goal, the owner line (when Bold has it) just before `Done means:`, and Bold's Done means checks added at the end of the Rewrite's Done means. Every other line of the Rewrite runs as written, so a `Possible lead` line stays last. On a multi-part card this happens per part, and a part whose Bold is `None:` runs as the Rewrite has it. On a card with no `2`, a `2` gets the reply `This card has no bold version: reply 1, 3 or 4, or type a change.`
+- `2`: run the Bold version in place of the rewrite: the Rewrite with Bold's `Goal:` line in place of its own, Bold's `Ambition:` line just after that Goal, the owner line (when Bold has it) just before `Done means:`, and Bold's Done means checks added at the end of the Rewrite's Done means. Every other line of the Rewrite runs as written, so a `Possible lead` line stays last. On a multi-part card this happens per part.
 - `3`: reply `Send the prompt to run; it runs exactly as you type it.` and end your turn. Run the user's next message exactly as typed, with no card and no rewrite.
 - `4`: log the run, then reply `Cancelled. Nothing ran.` and do nothing else.
 - A number followed by text: `1 <text>` or `2 <text>` runs that version with the text folded in, with no new card; `3 <text>` runs the text exactly as typed; `4 <text>` cancels.

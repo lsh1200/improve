@@ -29,7 +29,7 @@ Rewrite
 
 Bold
 > Goal: `median(xs)` in stats.py returns the median of every list of numbers, even and odd lengths, unsorted.
-> Target: lists median is proven on: the examples in test_stats.py → 200 generated lists (over 10x).
+> Ambition: certainty: the examples in test_stats.py → a property test over 200 generated lists.
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test compares `median` with `statistics.median` on 200 generated lists, and they all agree.
 
@@ -41,7 +41,7 @@ Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 | Reply | What happens |
 |---|---|
 | `1` | Runs the rewrite. |
-| `2` | Runs the Bold version in place of the rewrite: the same deliverable at 10x or more of the ambition, with its Goal, Target and Done means check. Bold never adds a deliverable. A task with no honest 10x target (a diagnosis, a catch-up, a state map, a claimed number, writing) shows `Bold` as `None: <why>`, and the card offers no `2`. |
+| `2` | Runs the Bold version in place of the rewrite: the same deliverable asked for delusionally (every case, proven, half the code, the root cause everywhere, or 10-100x the figure), stated as fact and paired with a check the agent can run. Bold never adds a deliverable, and every card has one. |
 | `3` | Asks for your prompt; your next message runs exactly as you type it, with no card and no rewrite. |
 | `4` | Cancels. Nothing runs. |
 | `5` | Saves the proposal the card shows (see Learning from your replies) and shows the card again. |
@@ -51,7 +51,7 @@ Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
 
 A prompt with several deliverables becomes numbered parts: the header reads `/improve · 3 parts`, one line per part above the rewrite gives its number, shape, skill and Done means, and the rewrite opens with which part needs which. At 7 or more parts the card suggests splitting across runs or running them unattended. `1 merge 2 and 3` and `1 split 2` change the parts and run without another card, and the run ends with a report per part: done with its proof, or blocked with why.
 
-When you name a skill only you can start (one with `disable-model-invocation: true`), the card shows `Send this yourself: /skill …` and replies `1` (run a written-out version instead), `2` (run it bold, when it has a Bold version) or `4` (cancel).
+When you name a skill only you can start (one with `disable-model-invocation: true`), the card shows `Send this yourself: /skill …` and replies `1` (run a written-out version instead), `2` (run it bold) or `4` (cancel).
 
 `/improve` with nothing after it prints `Usage: /improve [!go] <prompt>`; `/improve !inv` alone prints the inventory command's usage.
 
