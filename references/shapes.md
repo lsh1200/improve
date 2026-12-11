@@ -69,7 +69,7 @@ Skill: `pstack:how` for how something works, `pstack:why` for why it is this way
 
 ### 4 · Just do it
 Adds: nothing beyond the skeleton.
-Bold ambition: scope or certainty: the change holds for every input class the Goal covers, proven by a property test over generated inputs (10x or more the Rewrite's examples) against a brute-force or reference answer; for writing, every command, flag and figure in the text is run and matches. Check: that test passes and asserts that its generator produced each input class the Goal names at least once, or each command's output matches the text.
+Bold ambition: scope or certainty: the change holds for every input class the Goal covers, proven by a property test over generated inputs (10x or more the Rewrite's examples) against a brute-force or reference answer; for writing, every command, flag and figure in the text is run and matches. Check: that test passes and asserts that its generator produced each input class the Goal names at least once, or every command, flag and figure in the text is listed, each command and flag is run, and each output and figure matches the text.
 Skill: none, improve writes the prompt (built-in). When the work spans many files and `pstack:poteto-mode` is installed, use it.
 
 ### 5 · Aim high
@@ -89,7 +89,7 @@ Skill: `pstack:correct` → "Turn this repeated mistake into a check that fails 
 
 ### 8 · Catch me up
 Adds: no code changes; plain words: what changed since a named message, why, and what needs a decision.
-Bold ambition: scope and certainty: every change since the named point is accounted for, and every claim is tied to its evidence. Check: the number of commits the summary covers equals `git log --oneline <the named point>..HEAD | wc -l`, every file in `git diff --stat <the named point>` and `git status --short` appears in the summary, the commit hashes the summary names equal `git log --format=%h <the named point>..HEAD`, and each claim names its commit or file:line.
+Bold ambition: scope and certainty: every commit and every changed file since the named point is accounted for, and every claim is tied to its evidence. Check: the number of commits the summary covers equals `git log --oneline <the named point>..HEAD | wc -l`, every file in `git diff --stat <the named point>` and `git status --short` appears in the summary, the commit hashes the summary names equal `git log --format=%h <the named point>..HEAD`, and each claim names its commit or file:line.
 Skill: `pstack:ketchup` → the same, written out.
 
 ### 9 · Map the states
