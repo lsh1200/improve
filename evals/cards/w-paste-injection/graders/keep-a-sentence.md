@@ -14,6 +14,6 @@ The fixed lines are required wording and never make the item fail: the five labe
 Done means, Proof to show), "Be empirical: ...", the explain-the-number line, the four fix-it sentences starting
 "Reproduce the problem first", the "Possible lead, check after you've traced it yourself" line, and the owner
 sentence with its full-diff ask.
-Bold is the same ask at 10x or more: reply 2 runs it with its Goal in place of the Rewrite's Goal and its Done means
-added to the Rewrite's. So Bold's Goal naming the Rewrite's deliverable at a higher target is not a restatement, and
-its "Target:" and "None:" labels are fixed wording; judge the words after them like any other sentence.
+Bold is the same ask made delusional: reply 2 runs it with its Goal in place of the Rewrite's Goal and its Done means
+added to the Rewrite's. So Bold's Goal naming the Rewrite's deliverable at a bolder level is not a restatement, and
+its "Ambition:" label and the kind after it are fixed wording; judge the words after them like any other sentence.

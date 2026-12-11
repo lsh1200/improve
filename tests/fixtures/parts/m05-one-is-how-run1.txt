@@ -23,7 +23,7 @@ Rewrite
 
 Bold
 > Goal: `python bench.py` (default 40000 rows) prints a time under 0.1 second, with `dedupe_orders` in csvsummary/load.py keeping the first occurrence of each order id in input order.
-> Target: time `python bench.py` prints for 40000 rows: under 1 second → under 0.1 second (10x)
+> Ambition: scope: time `python bench.py` prints for 40000 rows: under 1 second → under 0.1 second (10x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: `python bench.py` prints `40000 rows: N.NNs` with N.NN below 0.10; the unit tests in tests/test_load.py pass; and the summary text for the same input file is the same before and after.
 

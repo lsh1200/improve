@@ -24,7 +24,7 @@ Rewrite
 
 Bold
 > Goal: `python -m csvsummary data/orders.csv --top N` prints only the N products with the highest revenue under `By product:`, highest first, with ties ordered by product name, for every order file and every N; when N is more than the number of products, all of them are listed.
-> Target: inputs `--top` is proven on: 1 file and N=3 → 50 generated order files × every N from 1 to past the product count (50x)
+> Ambition: scope: inputs `--top` is proven on: 1 file and N=3 → 50 generated order files × every N from 1 to past the product count (50x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test runs `--top` on those 50 files and every N and matches a brute-force sort of each file's revenue by product (ties by product name), and fails before the change and passes after it.
 

@@ -36,12 +36,18 @@ Rewrite
 > Proof to show: README.md 的 diff。
 
 Bold
-> Part 1: None: 原因对不对只有一个答案，Rewrite 已经用文件、行号和数字证实；追踪 10 倍多的内容不会让答案好 10 倍。
+> Part 1:
+> Goal: 原因被证实，并且同一原因出现的每个地方都已找到。
+> Ambition: depth and certainty: Rewrite 指出的那一处 → 在临时副本中复现并消除差额，加上该原因出现的每个地方。
+> Done means: 在项目之外的临时副本中，改掉该原因后地区行之和等于 Revenue，不改则不等；一次搜索列出每个读取 region 的地方，带文件和行号。
 > Part 2:
 > Goal: 每个订单都计入 By region 的某一行，使各行之和等于 Revenue，对任何订单文件都成立。
-> Target: 证明各行之和等于 Revenue 的订单文件数: 1 个 data/orders.csv → 30 个随机生成的订单文件 (30x)
+> Ambition: scope: 证明各行之和等于 Revenue 的订单文件数: 1 个 data/orders.csv → 30 个随机生成的订单文件 (30x)
 > 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
 > Done means: 一个测试对 30 个随机生成的订单文件（地区名随机带首尾空格）逐个运行 csvsummary，断言 By region 各行之和等于 Revenue 行（两位小数），并与逐单累加的暴力结果一致；修复前失败，修复后通过。
-> Part 3: None: README 段落没有值得放大 10 倍的衡量标准；写得更长并不更好。
+> Part 3:
+> Goal: README.md 说明 summary 的每一行，并且每条说明都与一次真实运行的输出一致。
+> Ambition: certainty: 写出的说明 → 每句说明都对照一次真实运行的输出核对过。
+> Done means: README.md 中每个行名都出现在 `python -m csvsummary data/orders.csv` 的输出里，且每条说明给出的数值与该输出一致；`git diff --stat` 只列出 README.md。
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

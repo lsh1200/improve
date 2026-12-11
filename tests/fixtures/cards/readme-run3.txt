@@ -23,6 +23,9 @@ Rewrite
 > Possible lead: none.
 
 Bold
-> None: a README section has no measure that is honest to raise 10x; a longer section is not a better one.
+> Goal: README.md explains every line of the summary, and each explanation matches a real run.
+> Ambition: certainty: sentences written → every sentence checked against the output of a real run.
+> Done means: each summary line named in README.md appears in `python -m csvsummary data/orders.csv` output as
+> described, and `git diff --stat` lists only README.md.
 
-Reply: 1 Run · 3 Edit · 4 Cancel · or type a change
+Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

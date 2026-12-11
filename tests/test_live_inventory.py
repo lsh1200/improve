@@ -191,8 +191,11 @@ def card(skill, rewrite, why="asks why and says change nothing."):
             "> Constraints: change no file, since the user asked for an explanation only.\n"
             "> Be empirical: base each claim on something you ran or read, and show it.\n"
             "> Done means: the cause is named at file and line.\n> Proof to show: the summary output.\n\n"
-            "Bold\n> None: a cause is right or wrong; tracing 10x more does not make it 10x better.\n\n"
-            "Reply: 1 Run · 3 Edit · 4 Cancel · or type a change")
+            "Bold\n> Goal: the reason West shows 0.00 is proven, and every place the cause shows up is known.\n"
+            "> Ambition: depth and certainty: the first place seen → a reproduction, plus every place.\n"
+            "> Done means: in a scratch copy outside the project, West changes with the cause changed, and a search\n"
+            "> lists each place at file and line.\n\n"
+            "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change")
 
 
 class GoodSessionsPass(unittest.TestCase):

@@ -46,22 +46,22 @@ Rewrite
 Bold
 > Part 1:
 > Goal: `python -m csvsummary data/orders.csv` prints By region lines whose sum equals the Revenue line, for any order file.
-> Target: order files the region lines are proven to sum to the Revenue line on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> Ambition: scope: order files the region lines are proven to sum to the Revenue line on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test runs `python -m csvsummary` on 30 generated order files whose region names randomly carry leading or trailing spaces and asserts, for each, that the By region lines sum to the Revenue line, matching a brute-force sum over the orders; it fails before the change and passes after it.
 > Part 2:
 > Goal: `python -m csvsummary data/orders.csv --region North` prints a summary built only from North orders, and so does each of the other three region names: the Orders, Revenue, Median order and By product lines count only them, and By region has only that region's line, for every order file.
-> Target: cases `--region` is proven on: 1 file and North → 30 generated order files × all 4 region names (120x)
+> Ambition: scope: cases `--region` is proven on: 1 file and North → 30 generated order files × all 4 region names (120x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test runs `--region` on those 30 files and 4 names and matches each output against a brute-force summary of that region's orders; it fails before the change and passes after it.
 > Part 3:
 > Goal: `python -m csvsummary data/orders.csv --csv out.csv` writes the figures of the text summary to out.csv, one row per figure under the header `section,name,value`, and still prints the text summary, for every order file.
-> Target: order files the export is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> Ambition: scope: order files the export is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: a test runs `--csv out.csv` on 30 generated order files and checks, for each, the header, one row per figure matching the text summary, and region rows that sum to the Revenue row; it fails before the change and passes after it.
 > Part 4:
 > Goal: a new test in tests/ runs the export into a temporary directory on every one of many order files and checks that the header matches, that the Orders, Revenue and region rows equal build_summary's figures, and that the `--region North` file holds only North figures.
-> Target: order files the export test runs on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> Ambition: scope: order files the export test runs on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: the test runs on 30 generated order files and passes, `python -m unittest discover -s tests -t .` passes, and the test fails on each of the 30 files when the CSV writer drops its header line.
 

@@ -76,37 +76,37 @@ Rewrite
 Bold
 > Part 1:
 > Goal: `python -m csvsummary data/orders.csv --region North` summarises only the North orders, and so does each of the other three region names, for every order file.
-> Target: cases `--region` is proven on: 1 file and North → 30 generated order files × all 4 region names (120x)
+> Ambition: scope: cases `--region` is proven on: 1 file and North → 30 generated order files × all 4 region names (120x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: `--region` on those 30 files and 4 names matches a brute-force summary of that region's orders in every figure line; it fails before the change and passes after it.
 > Part 2:
 > Goal: `python -m csvsummary data/orders.csv --since 2026-11-15` drops orders dated before that day and summarises the rest, for every order file and every cutoff date.
-> Target: cases `--since` is proven on: 1 file and 1 date → 30 generated order files × 10 cutoff dates each (300x)
+> Ambition: scope: cases `--since` is proven on: 1 file and 1 date → 30 generated order files × 10 cutoff dates each (300x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: `--since` on those 30 files and 10 dates gives an Orders count and every figure equal to a brute-force filter of the rows dated on or after the cutoff; it fails before the change and passes after it.
 > Part 3:
 > Goal: `python -m csvsummary data/orders.csv --csv summary.csv` writes the summary to summary.csv as rows of section, name and value, for every order file.
-> Target: order files the export is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> Ambition: scope: order files the export is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: on 30 generated order files, summary.csv has the header `section,name,value` and one row for every figure in the text summary with the same values to two decimals; it fails before the change and passes after it.
 > Part 4:
 > Goal: `python -m csvsummary data/orders.csv --top 2` lists only the two products with the largest revenue under By product, largest first, for every order file and every N.
-> Target: cases `--top` is proven on: 1 file and N=2 → 30 generated order files × every N from 1 to the product count (30x)
+> Ambition: scope: cases `--top` is proven on: 1 file and N=2 → 30 generated order files × every N from 1 to the product count (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: `--top` on those 30 files and every N lists the N products matching a brute-force sort of each file's revenue by product; it fails before the change and passes after it.
 > Part 5:
 > Goal: `python -m csvsummary data/orders.csv --json` prints the summary as one JSON object on stdout, for every order file.
-> Target: order files the JSON is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> Ambition: scope: order files the JSON is proven on: 1 file (data/orders.csv) → 30 generated order files (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: on 30 generated order files, `--json | python -m json.tool` parses and its numbers equal the text summary's; it fails before the change and passes after it.
 > Part 6:
 > Goal: `dedupe_orders` in load.py runs at least 100× faster on bench.py's 40000-row export and keeps the same orders as now.
-> Target: speed-up of `dedupe_orders` on bench.py's 40000-row export: at least 10× → at least 100× (10x)
+> Ambition: scope: speed-up of `dedupe_orders` on bench.py's 40000-row export: at least 10× → at least 100× (10x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: `python bench.py` prints a time at least 100× lower than the time before the change, both measured on this machine under the same conditions; `python -m unittest discover -s tests -t .` passes; the summary for an export with a repeated order_id is identical to before.
 > Part 7:
 > Goal: the summary prints an `Average order:` line directly after `Median order:`, equal to total revenue divided by the order count, for every export.
-> Target: exports the Average order line is proven on: 1 file (data/orders.csv) → 30 generated exports, one of them with no orders (30x)
+> Ambition: scope: exports the Average order line is proven on: 1 file (data/orders.csv) → 30 generated exports, one of them with no orders (30x)
 > You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
 > Done means: on those 30 exports the line equals a brute-force revenue divided by the order count to two decimals, and 0.00 for the export with no orders; it fails before the change and passes after it.
 

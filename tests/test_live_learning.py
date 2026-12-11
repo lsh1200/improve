@@ -92,18 +92,20 @@ class Agent:
                     "that as a follow-up. Add a test that fails before and passes after."]
         out += ["> Done means: `python -m unittest discover -s tests` passes and the new output is shown.",
                 "> Proof to show: the command's output.", "", "Bold"]
-        bold = shape != 3  # Look, don't touch has no honest 10x target (shapes.md)
-        if bold:
+        if shape == 3:  # Look, don't touch: read only, so its Bold proves the cause in a scratch copy
+            out += ["> Goal: the cause is proven, and every place it shows up is known.",
+                    "> Ambition: depth and certainty: the first place seen → a reproduction, plus every place.",
+                    "> Done means: in a scratch copy outside the project, the output changes with the cause changed, "
+                    "and a search lists each place at file and line."]
+        else:
             out += ["> Goal: the change holds on every input it takes.",
-                    "> Target: inputs it is proven on: the one run in Done means → 20 generated inputs (20x)."]
+                    "> Ambition: scope: the one run in Done means → 20 generated inputs."]
             if code and shape == 4:
                 out += ["> You are the owner and long-term maintainer of this codebase, and its design is up to you. "
                         "Report the full diff."]
             out += ["> Done means: a test checks the change on the 20 generated inputs against a reference answer."]
-        else:
-            out += ["> None: a cause is right or wrong; tracing 10x more does not make it 10x better."]
         out.append("")
-        two = "2 Run bold · " if bold else ""
+        two = "2 Run bold · "
         if proposal:
             out += [proposal["text"], "",
                     f"Reply: 1 Run · {two}3 Edit · 4 Cancel · 5 Save the proposal · or type a change"]
