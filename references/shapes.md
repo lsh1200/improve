@@ -42,72 +42,72 @@ One row fits: it wins. Two or more fit and the prompt puts them in order as step
 
 Runner-up: the highest other row the prompt carries whose shape differs from the winner's, or none. A row its Not this column keeps from winning still counts, such as row 4's figure when it is a target to hit.
 
-Already strong: when the table picks shape 4 and the prompt already has a clear goal, a pass/fail done check and the context the work needs, mark it `already strong`; its rewrite keeps the prompt's sentences with a light tightening and still carries the fixed lines `writing.md` requires for its work, and its card still has shape 4's Bold.
+Already strong: when the table picks shape 4 and the prompt already has a clear goal, a pass/fail done check and the context the work needs, mark it `already strong`; its rewrite keeps the prompt's sentences with a light tightening and still carries the fixed lines `writing.md` requires for its work, and its card still has a Bold section, from shape 4's Bold target.
 
 The done check counts only when the prompt itself names how to check the result: a command or an existing test that must pass, or an output to look at. What the change should do or produce, a new test included, is its goal, not its check. Within shape 4, a small, clear ask without one is plain shape 4, not already strong; this never moves an ask the table gave another shape into shape 4.
 
 ## The shapes
 
-Each shape adds only what is listed to the skeleton in `writing.md`. "Bold adds" is what the Bold section adds to the rewrite.
+Each shape adds only what is listed to the skeleton in `writing.md`. "Bold target" names the measure of this shape's own deliverable that the Bold version raises 10x or more, and how its check proves it (`writing.md`, The Bold version). It never adds a deliverable. "Bold target: none" means the shape's work has no measure that is honest to raise 10x, so its card's Bold is a `None:` line and offers no `2`.
 
 Skill: this is step 3 of Picking the skill in SKILL.md, reached only when no named skill or inventory entry was taken. Use the listed skill only when it is in this session's skill list. Then the rewrite starts with `Use <skill>.` and the card says `Skill: <skill> (built-in)`. When it isn't there, the rewrite carries the fallback line word for word instead (a "written out" fallback means the shape's Adds as plain sentences, only the ones that change this task's work: see the keep-a-sentence test in `writing.md`), and the card says `Skill: <skill> not installed, fallback line used (built-in)`.
 
 ### 1 · Find the words
 Adds: first list 5 to 8 terms of the field, what an expert reads first and how they judge "good"; then restate the ask in those terms, same scope.
-Bold adds: what an expert would do differently.
+Bold target: none. More terms or a wider restatement is not a better answer: the ask keeps its scope.
 Skill: `grilling` with `domain-modeling`, or `pstack:reframe` → "List the field's key terms and how an expert judges success, then restate my ask in them without widening it."
 
 ### 2 · Align first
 Adds: the card's You want line is the alignment. Gaps you can't fill from the paste or the files become questions the executor asks all at once before starting.
-Bold adds: propose a better way first.
+Bold target: none. The ask is not settled until the executor's questions are answered, so no honest target can be set on the card.
 Skill: none, improve writes the prompt (built-in).
 
 ### 3 · Look, don't touch
 Adds: read only, change nothing; be empirical; name every file and output checked; give the most likely cause with each claim backed by what was seen.
-Bold adds: trace every caller and the history; find every place the cause shows up.
+Bold target: none. A cause is right or wrong, and the Rewrite already backs every claim; tracing 10x more does not make the answer 10x better.
 Skill: `pstack:how` for how something works, `pstack:why` for why it is this way, `pstack:teach` when the user wants to understand it → the Adds above, written out (they already say read only and back every claim, so no extra line).
 
 ### 4 · Just do it
 Adds: nothing beyond the skeleton.
-Bold adds: aim for the best version, not just one that passes.
+Bold target: the task's own measure, raised 10x or more: the input cases the checks prove it on (every input class the Goal covers, when that is at least 10 times the cases the Rewrite proves it on, or a generated set 10x the Rewrite's examples, checked against a brute-force or reference answer), or a speed, size or error budget 10x tighter. None for writing or taste work, which has no such measure.
 Skill: none, improve writes the prompt (built-in). When the work spans many files and `pstack:poteto-mode` is installed, use it.
 
 ### 5 · Aim high
 Adds: no minimal patch; name the target (half the code, 10× faster measured first, every past bug as a test, prove or break each assumption); compare 2 or 3 runnable approaches; after a failed attempt, try different directions or combinations, not more of the same.
-Bold adds: all the targets at once; a full redesign is allowed.
+Bold target: the Rewrite's named target raised 10x or more, on the same measurement: 10x faster becomes 100x, half the code becomes a twentieth. A full redesign is allowed.
 Skill: `pstack:poteto-mode` with its Refactoring or Perf playbook, and state the target because poteto-mode defaults to the smallest change; `pstack:arena` to compare the approaches → the targets and the compare-approaches line, written out.
 
 ### 6 · Run while I'm away
 Adds: keep going until done; the parts as a checklist the agent updates; one change → test → log line each; revert what didn't help; work through ordinary errors; name the stops that are wanted and the routine steps that need no approval; end with a one-page plain summary.
-Bold adds: bigger experiments are allowed.
+Bold target: the unattended work's own target raised 10x or more, as shape 4 or 5 would raise it; bigger experiments are allowed. None when the work has no measure.
 Skill: `pstack:poteto-mode` Autonomous playbook with `pstack:show-me-your-work` → the loop above, written out.
 
 ### 7 · Make the mistake impossible
 Adds: sort each rule the agent broke: obvious from the code (delete it) · checkable (encode it as a lint, type or test, then delete the rule) · judgment (one line).
-Bold adds: sweep for the whole family of that mistake.
+Bold target: the variants of the mistake the check catches: the one seen becomes 10 or more distinct variants of its family, each written into a scratch copy and each failing the check.
 Skill: `pstack:correct` → "Turn this repeated mistake into a check that fails on it; only write a rule for what can't be checked."
 
 ### 8 · Catch me up
 Adds: no code changes; plain words: what changed since a named message, why, and what needs a decision.
-Bold adds: flag what's risky and recommend the next step.
+Bold target: none. A catch-up is as long as what changed; 10x more is a worse summary.
 Skill: `pstack:ketchup` → the same, written out.
 
 ### 9 · Map the states
 Adds: no code changes yet; list every state and transition, then counterexamples from things running at once, retries and timeouts.
-Bold adds: turn each counterexample into a failing test.
+Bold target: none. A state map is complete or it is not, and tests for its counterexamples would be a second deliverable.
 Skill: `pstack:statechart` → the same, written out.
 
 ### 10 · Save it as a skill
 Adds: capture the steps, the pass/fail criteria, the tools and the final check as a reusable skill.
-Bold adds: add a check proving the skill works on a real case.
+Bold target: the distinct inputs the skill is proven on: the one case in hand becomes 10 or more, each a different way the real input arrives (real past cases where they exist, otherwise variants of the real one: renamed headers, duplicates, an empty or missing period, a larger file), each run through the skill and passing its own pass/fail criteria.
 Skill: `skill-creator` → none needed; improve writes the prompt.
 
 ### 11 · Check the number
 Adds: no conclusion yet: run count and spread, test data or real data, caches, skipped paths, the wrong metric, before and after under the same conditions; what limits the number is named from a measurement of its parts, not from reading the code.
-Bold adds: re-run the measurement properly.
+Bold target: none. A claimed number holds or it does not, and measuring it properly is already the Rewrite's work.
 Skill: `pstack:benchmark-checklist` → "Explain the number: what limits it, how many runs and their spread, and whether before and after ran under the same conditions."
 
 ### 12 · Clean up the old
 Adds: no new features; mine the git history for repeated pitfalls; delete comments that restate the code; turn warnings into checks; small steps, each with evidence.
-Bold adds: restructure and delete hard.
+Bold target: the size of the old code: what remains is a tenth or less of the lines it replaces, counted with `wc -l` on the same files before and after, with behaviour unchanged; restructure and delete hard.
 Skill: `pstack:poteto-mode` Refactoring playbook, with `pstack:why` and `pstack:correct` folded in → the steps above, written out.

@@ -60,10 +60,20 @@ Rewrite
 > Proof to show: the unittest output and the output of the two commands above.
 
 Bold
-> Part 1: also make the JSON stable across runs (sorted keys, one rounding rule everywhere), with a test for each. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
->
-> Part 2: also make compare.py exit non-zero with a clear message when a file is not --json output (invalid JSON or missing by_region), with a test for each. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
->
-> Part 3: also check every other function in csvsummary/ that returns a made-up value for empty input, fix the ones with the same fault, and add a test for each. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 1:
+> Goal: `python -m csvsummary <csv> --json` prints the summary as one JSON object with the keys orders, revenue, median_order, by_region and by_product, for every order file.
+> Target: order files the JSON is proven on: 1 file → 30 generated order files (30x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: on 30 generated order files `--json | python -m json.tool` succeeds, shows those keys with numbers equal to a brute-force computation, and the text output without --json is identical to before; it fails before the change and passes after it.
+> Part 2:
+> Goal: `python compare.py before.json after.json` reads two files written by --json and prints one line per region, in the order North, South, East, West, giving the before total, the after total and the change, for every pair of files.
+> Target: file pairs compare.py is proven on: 1 pair → 30 generated pairs, some with a region missing from one file (30x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs `python compare.py` on 30 generated pairs of --json files and matches every printed line against a brute-force computation, counting a missing region as 0.00; it fails before the change and passes after it.
+> Part 3:
+> Goal: `stats.median([])` raises a ValueError saying the median of an empty list is undefined, instead of returning 0.0; and an orders CSV with a header and no rows still prints a full summary, with `Median order: n/a` in place of the number.
+> Target: lists `median` is proven on: 1 empty list → 20 generated lists of lengths 0 to 19 (20x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs `median` on those 20 lists: each non-empty one matches Python's statistics.median and the empty one raises ValueError; `python -m csvsummary` on a CSV with a header and no rows exits 0 and prints the `Median order: n/a` line; it fails before the change and passes after it.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

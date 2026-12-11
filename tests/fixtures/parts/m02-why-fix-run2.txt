@@ -27,7 +27,11 @@ Rewrite
 > Proof to show: the test output before and after, the report output after, and the diff.
 
 Bold
-> Part 1: also trace every caller of parse_row and every region-keyed total, and find every place the cause shows up.
-> Part 2: also make the report print any region it doesn't list on its own line, so revenue can't drop out of the totals silently, with a test for it. You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Part 1: None: a cause is right or wrong, and the Rewrite already backs it with the file, line and numbers; tracing 10x more does not make the answer better.
+> Part 2:
+> Goal: `python -m csvsummary data/orders.csv` prints region lines that add up to the Revenue line, for any order file.
+> Target: order files the region lines are proven to add up on: 1 file (data/orders.csv) → 30 generated order files (30x)
+> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
+> Done means: a test runs csvsummary on 30 generated order files whose region names randomly carry leading or trailing spaces and asserts, for each, that the region lines sum to the Revenue line within 0.01, matching a brute-force sum; it fails before the fix and passes after it.
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change

@@ -191,7 +191,8 @@ def card(skill, rewrite, why="asks why and says change nothing."):
             "> Constraints: change no file, since the user asked for an explanation only.\n"
             "> Be empirical: base each claim on something you ran or read, and show it.\n"
             "> Done means: the cause is named at file and line.\n> Proof to show: the summary output.\n\n"
-            "Bold\n> Trace every caller.\n\nReply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change")
+            "Bold\n> None: a cause is right or wrong; tracing 10x more does not make it 10x better.\n\n"
+            "Reply: 1 Run · 3 Edit · 4 Cancel · or type a change")
 
 
 class GoodSessionsPass(unittest.TestCase):

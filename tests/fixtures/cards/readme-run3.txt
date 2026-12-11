@@ -23,6 +23,6 @@ Rewrite
 > Possible lead: none.
 
 Bold
-> Also make the section cover the cases a reader would trip on: a region outside the four, and duplicate order ids that are dropped before counting.
+> None: a README section has no measure that is honest to raise 10x; a longer section is not a better one.
 
-Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+Reply: 1 Run · 3 Edit · 4 Cancel · or type a change

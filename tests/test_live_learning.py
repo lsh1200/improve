@@ -91,16 +91,24 @@ class Agent:
                     "place with the same fault, restructure as much as a proper fix needs, and list anything beyond "
                     "that as a follow-up. Add a test that fails before and passes after."]
         out += ["> Done means: `python -m unittest discover -s tests` passes and the new output is shown.",
-                "> Proof to show: the command's output.", "", "Bold", "> Also cover the edge cases with tests."]
-        if code and shape == 4:
-            out += ["> You are the owner and long-term maintainer of this codebase, and its design is up to you. "
-                    "Report the full diff."]
+                "> Proof to show: the command's output.", "", "Bold"]
+        bold = shape != 3  # Look, don't touch has no honest 10x target (shapes.md)
+        if bold:
+            out += ["> Goal: the change holds on every input it takes.",
+                    "> Target: inputs it is proven on: the one run in Done means → 20 generated inputs (20x)."]
+            if code and shape == 4:
+                out += ["> You are the owner and long-term maintainer of this codebase, and its design is up to you. "
+                        "Report the full diff."]
+            out += ["> Done means: a test checks the change on the 20 generated inputs against a reference answer."]
+        else:
+            out += ["> None: a cause is right or wrong; tracing 10x more does not make it 10x better."]
         out.append("")
+        two = "2 Run bold · " if bold else ""
         if proposal:
             out += [proposal["text"], "",
-                    "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · 5 Save the proposal · or type a change"]
+                    f"Reply: 1 Run · {two}3 Edit · 4 Cancel · 5 Save the proposal · or type a change"]
         else:
-            out.append("Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change")
+            out.append(f"Reply: 1 Run · {two}3 Edit · 4 Cancel · or type a change")
         return "\n".join(out)
 
     def log(self, sandbox, state, ran):

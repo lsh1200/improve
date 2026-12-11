@@ -14,7 +14,9 @@ Rewrite
 > 可能的线索，请先自己追查后再核对：去重可能删掉了真实订单。
 
 Bold
-> 力求最好的版本，而不只是能通过的版本：规范化只放在 parse_row 一处，并让新测试覆盖带空格的 region。
+> Goal: `python -m csvsummary data/orders.csv` 输出的 By region 四个地区的合计等于 Revenue，所有订单都计入它所在的地区，对任何地区名带多余空格的订单文件都成立。
+> Target: 证明 By region 合计等于 Revenue 的订单文件数: 1 个 data/orders.csv → 30 个随机生成的订单文件 (30x)
 > 你是这个代码库的所有者和长期维护者，它的设计由你决定。报告完整的 diff。
+> Done means: 一个测试对 30 个随机生成的订单文件（地区名随机带首尾空格）逐个运行 csvsummary，断言 By region 四行之和与 Revenue 在两位小数内相等，且每个地区行等于去掉空格后逐单累加的暴力结果；修复前失败，修复后通过。
 
 Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
