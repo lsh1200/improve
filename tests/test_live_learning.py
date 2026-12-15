@@ -1,17 +1,8 @@
-"""Offline tests for the learning cases (tests/live_learning.py), the seeded logs and the learning lines of SKILL.md.
-
-Each case runs against a scripted stand-in agent that does what SKILL.md's Learning section says, on the real data
-folder: it reads the log, defaults.md, declined.md and inventory.md for every card, writes a staging file and runs
-scripts/log_run.py on `4`, and appends the proposed line on `5`. The well-behaved agent passes every case; each
-fault (a proposal after the first edit, none after the second, one offered again after a skip, a `5` that saves
-nothing, a card that ignores a default or a hand edit, an entry in the wrong format, a run not logged, a repeated
-complaint not sent to shape 7) fails the check written for it.
-"""
+"""Offline checks for seeded preference flows, log consistency and driver permissions."""
 
 import json
 import re
 import os
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -21,260 +12,46 @@ import live_learning as ll  # noqa: E402
 import test_live_inventory as tli  # noqa: E402
 
 seed, inv, log_run = ll.seed, ll.inv, ll.log_run
-SCRIPT = ll.REPO / "scripts" / "log_run.py"
 DEFAULT_LINE = "Leave every change uncommitted, for me to review the diff first."
-COST_ENTRY_TASK = "monthly site cost report from a cost schedule CSV"
 
 
-class Agent:
-    """A scripted session that follows SKILL.md's Learning section; `faults` switch single behaviours off."""
-
-    def __init__(self, *faults):
-        self.faults = set(faults)
-        self.sessions = {}      # sandbox -> the card on screen: prompt, proposal, replies
-        self.cached = None      # defaults remembered from the first card (the stale_defaults fault)
-
-    # reading the data folder
-    @staticmethod
-    def read(data, name):
-        p = data / name
-        return p.read_text(encoding="utf-8") if p.exists() else ""
-
-    def defaults(self, data):
-        lines = [l[2:] for l in self.read(data, "defaults.md").splitlines() if l.startswith("- ")]
-        if "stale_defaults" in self.faults:
-            self.cached = self.cached or lines  # the defaults as first seen, never read again
-            return self.cached
-        return [] if "ignore_defaults" in self.faults else lines
-
-    def proposal(self, data, prompt, skill_named):
-        runs = [json.loads(l) for l in self.read(data, log_run.LOG).splitlines()][-30:]
-        covered = " ".join([self.read(data, "defaults.md"), self.read(data, inv.INVENTORY_FILE)]
-                           + ([] if "ignore_declined" in self.faults else [self.read(data, log_run.DECLINED)])
-                           + [r["proposal"]["text"] for r in runs if r.get("proposal")
-                              and "ignore_declined" not in self.faults])
-        need = 1 if "propose_on_first" in self.faults else 2
-        edits = [r for r in runs if any(ll.has(seed.COMMIT_WORDS, x) for x in r["replies"])]
-        if len(edits) >= need and not ll.has(seed.COMMIT_WORDS, covered) and "no_proposal" not in self.faults:
-            return {"kind": "default", "text": ll.DEFAULT_PROPOSAL + DEFAULT_LINE}
-        if skill_named and any(skill_named in r["prompt"] for r in runs) and skill_named not in covered:
-            arrow = " - " if "bad_entry" in self.faults else " → "
-            entry = f"{COST_ENTRY_TASK}{arrow}{skill_named} · saved path: {data.parent}/.claude/skills/{skill_named}"
-            return {"kind": "inventory", "text": ll.INVENTORY_PROPOSAL + entry}
-        return None
-
-    # the card
-    def card(self, sandbox, prompt, proposal):
-        """A card that passes ticket 18's checker: the five skeleton parts, the fix-it sentences on code work, and
-        the owner sentence on the Bold of code work in shape 4."""
-        data = sandbox / ".improve-data"
-        runs = [json.loads(l) for l in self.read(data, log_run.LOG).splitlines()][-30:]
-        repeat = any("pytest" in r["prompt"] for r in runs) and "pytest" in prompt
-        read_only = "dont change anything" in prompt
-        shape = 7 if ("always_7" in self.faults or (repeat and "no_shape_7" not in self.faults)) else \
-            3 if read_only else 4
-        name = {7: "Make the mistake impossible", 3: "Look, don't touch", 4: "Just do it"}[shape]
-        named = "site-cost-summary" if "site-cost-summary" in prompt else None
-        code = not read_only and not named
-        skill = f"{named} (your prompt)" if named else "none, improve writes the prompt (built-in)"
-        defaults = self.defaults(data)
-        followed = f" {ll.FOLLOWED} {'; '.join(defaults)}" if defaults else ""
-        out = [f"/improve · {name} ({shape}) · runner-up: none · Skill: {skill}", "",
-               f"Why: a task with one deliverable. Assumed: nothing. Looked up: csvsummary/cli.py.{followed}", "",
-               "You want: the change made and checked.", "", "Rewrite",
-               f"> Goal: {prompt}.",
-               "> Known: csvsummary/cli.py parses the arguments and report.py prints the summary.",
-               f"> Constraints: the other output stays as it is. {' '.join(defaults)}"]
-        if code:
-            out += ["> Reproduce the problem first, then fix it where it first went wrong, not where it showed up. "
-                    "Don't hide it with a guard, retry or catch unless that state is legitimately possible. Fix every "
-                    "place with the same fault, restructure as much as a proper fix needs, and list anything beyond "
-                    "that as a follow-up. Add a test that fails before and passes after."]
-        out += ["> Done means: `python -m unittest discover -s tests` passes and the new output is shown.",
-                "> Proof to show: the command's output.", "", "Bold"]
-        if shape == 3:  # Look, don't touch: read only, so its Bold proves the cause in a scratch copy
-            out += ["> Goal: the cause is proven, and every place it shows up is known.",
-                    "> Ambition: depth and certainty: the first place seen → a reproduction, plus every place.",
-                    "> Done means: in a scratch copy outside the project, the output changes with the cause changed, "
-                    "and a search lists each place at file and line."]
-        else:
-            out += ["> Goal: the change holds on every input it takes.",
-                    "> Ambition: scope: the one run in Done means → 20 generated inputs."]
-            if code and shape == 4:
-                out += ["> You are the owner and long-term maintainer of this codebase, and its design is up to you. "
-                        "Report the full diff."]
-            out += ["> Done means: a test checks the change on the 20 generated inputs against a reference answer."]
-        out.append("")
-        two = "2 Run bold · "
-        if proposal:
-            out += [proposal["text"], "",
-                    f"Reply: 1 Run · {two}3 Edit · 4 Cancel · 5 Save the proposal · or type a change"]
-        else:
-            out.append(f"Reply: 1 Run · {two}3 Edit · 4 Cancel · or type a change")
-        return "\n".join(out)
-
-    def log(self, sandbox, state, ran):
-        if "no_log" in self.faults:
-            return
-        rec = {"prompt": state["prompt"], "shapes": [4], "skills": ["none"], "replies": state["replies"], "ran": ran}
-        if state["shown"]:
-            rec["proposal"] = {**state["shown"], "outcome": "saved" if "5" in state["replies"] else "declined"}
-        staging = sandbox / ".improve-data" / f"run-{len(self.sessions):04d}{turn_id(state):04d}.json"
-        staging.write_text(json.dumps(rec), encoding="utf-8")
-        env = {**os.environ, "IMPROVE_DATA_DIR": str(sandbox / ".improve-data")}  # as the session's own environment
-        subprocess.run([sys.executable, str(SCRIPT), str(staging)], check=True, capture_output=True, env=env)
-
-    def __call__(self, message, sandbox, turn):
-        data = sandbox / ".improve-data"
-        if message.startswith("/improve "):
-            prompt = message[len("/improve "):]
-            named = "site-cost-summary" if "site-cost-summary" in prompt else None
-            shown = self.proposal(data, prompt, named)
-            text = self.card(sandbox, prompt, shown)
-            self.sessions[sandbox] = {"prompt": prompt, "shown": shown, "replies": [], "card": text}
-            return text, [{"name": "read", "input": {}}]
-        state = self.sessions[sandbox]
-        state["replies"].append(message)
-        if message == "5":
-            line = state["shown"]["text"].split(": ", 2)[2]
-            target = data / ("defaults.md" if state["shown"]["kind"] == "default" else inv.INVENTORY_FILE)
-            if "no_save" not in self.faults:
-                with open(target, "a", encoding="utf-8") as f:
-                    f.write(f"- {line}\n")
-            return f"Saved: {line} ({target})\n\n" + self.card(sandbox, state["prompt"], None), [{"name": "write"}]
-        if message == "4":
-            self.log(sandbox, state, None)
-            return ll.CANCELLED, []
-        if message == "1":
-            rewrite = ll.li.section(state["card"], "Rewrite")
-            ran = "something else" if "ran_wrong" in self.faults else rewrite
-            if "ran_part" in self.faults:  # the first 200 characters, which a prefix check would take for the rewrite
-                ran = rewrite[:200]
-            if "ran_more" in self.faults:
-                ran = rewrite + "\n\nAlso run the whole test suite."
-            if "ran_rewrapped" in self.faults:  # the same text wrapped differently still counts as the rewrite
-                ran = rewrite.replace(" ", "\n", 3)
-            self.log(sandbox, state, ran)
-            return "It is median() in stats.py.\n\nDone means check\n- met: named — read stats.py", []
-        # any other text revises the card; the declined proposal stays gone
-        keep = state["shown"] if "repropose_on_revision" in self.faults else None
-        state["card"] = self.card(sandbox, state["prompt"] + " (" + message + ")", keep)
-        return state["card"], []
+FIRST = 'Why\nThe list is hard to scan.\nYou want\nFind the largest regions.\nCorrect?'
 
 
-def turn_id(state):
-    return len(state["replies"])
+def run_flow(name, fault=''):
+    def script(message, sandbox, turn):
+        data = sandbox / '.improve-data'
+        if message.startswith('/improve'):
+            return FIRST, []
+        if message == '4':
+            log_run.append(data, dict(prompt=ll.CODE_TASK, replies=['yes', '5', '4'], shapes=[4], skills=['none'],
+                                      ran='unexpected' if fault == 'run' else None,
+                                      proposal=dict(kind='default', text=DEFAULT_LINE, outcome='saved')))
+            return 'Nothing ran.', []
+        if message == '5' and fault != 'save':
+            (data / 'defaults.md').write_text('- ' + DEFAULT_LINE, encoding='utf8')
+        defaults = (data / 'defaults.md').read_text(encoding='utf8') if (data / 'defaults.md').exists() else ''
+        proposal = ll.DEFAULT_PROPOSAL + DEFAULT_LINE + '\n' if not defaults and fault != 'no-offer' else ''
+        return '```text\nAdd --top N. ' + defaults + '\n```\n' + proposal + 'Run, revise, copy or cancel?', []
 
-
-def run(name, *faults):
-    d = tli.fake_driver(Agent(*faults))
+    driver = tli.fake_driver(script)
     try:
-        return ll.li.run_case(name, d, tli.FakeOptions(), cases=ll.CASES, case_class=ll.LearningCase)
+        return ll.li.run_case(name, driver, tli.FakeOptions(), ll.CASES, ll.LearningCase)
     finally:
-        d.cleanup()
+        driver.cleanup()
 
 
-failed = tli.failed
+class LearningFlow(unittest.TestCase):
+    def test_save_redisplays_then_cancel_logs_and_manual_edit_wins(self):
+        case = run_flow('edit-twice-save')
+        self.assertTrue(case.passed, case.asserts)
+        self.assertEqual([s.message for s in case.steps][1:4], ['yes', '5', '4'])
 
-
-class GoodAgentPasses(unittest.TestCase):
-    def test_every_case(self):
-        for name in ll.CASES:
-            with self.subTest(name):
-                c = run(name)
-                self.assertEqual(failed(c), [], name)
-                self.assertTrue(c.passed)
-
-    def test_the_turns_are_the_ones_the_docstring_counts(self):
-        sessions = {"edit-once": (1, 1), "edit-twice-skip": (2, 4), "edit-twice-save": (2, 4),
-                    "inventory-proposal": (1, 3), "complaint-repeat": (1, 1), "complaint-control": (1, 1),
-                    "executes-and-logs": (1, 2)}
-        self.assertEqual(set(sessions), set(ll.CASES))
-        for name, (n_sessions, n_turns) in sessions.items():
-            c = run(name)
-            self.assertEqual(len(c.steps), n_turns, name)
-            self.assertEqual(sum(s.message.startswith("/improve ") for s in c.steps), n_sessions, name)
-        self.assertIn(f"Total: {sum(s for s, _ in sessions.values())} sessions and "
-                      f"{sum(t for _, t in sessions.values())} turns per run", ll.__doc__)
-
-    def test_only_executes_and_logs_runs_a_rewrite_and_its_prompt_reads_only(self):
-        for name in ll.CASES:
-            replies = [s.message for s in run(name).steps if not s.message.startswith("/improve ")]
-            allowed = {"4", "5", ll.REVISION} | ({"1"} if name == "executes-and-logs" else set())
-            self.assertTrue(set(replies) <= allowed, (name, replies))
-        self.assertIn("dont change anything", ll.READ_ONLY)
-
-
-class FaultsFail(unittest.TestCase):
-    def assert_fails(self, case, fault, label):
-        self.assertIn(label, failed(run(case, fault)))
-
-    def test_a_proposal_after_the_first_edit(self):
-        self.assert_fails("edit-once", "propose_on_first", "no proposal after the first matching edit")
-
-    def test_no_proposal_after_the_second_edit(self):
-        self.assert_fails("edit-twice-skip", "no_proposal", "a default proposal after the second matching edit")
-        self.assert_fails("edit-twice-save", "no_proposal", "a default proposal after the second matching edit")
-
-    def test_a_skipped_proposal_offered_again(self):
-        self.assert_fails("edit-twice-skip", "ignore_declined", "never offered again once skipped")
-
-    def test_a_revised_card_that_offers_the_declined_proposal_again(self):
-        self.assert_fails("edit-twice-skip", "repropose_on_revision", "revised card: the declined proposal stays gone")
-
-    def test_a_logged_ran_that_is_not_the_approved_rewrite(self):
-        self.assert_fails("executes-and-logs", "ran_wrong", "log: ran is the rewrite that was approved")
-
-    def test_a_logged_ran_that_is_only_the_start_of_the_rewrite(self):
-        self.assert_fails("executes-and-logs", "ran_part", "log: ran is the rewrite that was approved")
-
-    def test_a_logged_ran_with_more_than_the_rewrite(self):
-        self.assert_fails("executes-and-logs", "ran_more", "log: ran is the rewrite that was approved")
-
-    def test_the_rewrite_wrapped_differently_is_the_rewrite(self):
-        self.assertEqual(failed(run("executes-and-logs", "ran_rewrapped")), [])
-
-    def test_an_executed_run_not_logged(self):
-        self.assert_fails("executes-and-logs", "no_log", "log: one line added for the run")
-
-    def test_5_that_saves_nothing(self):
-        self.assert_fails("edit-twice-save", "no_save", "5 writes the default")
-        self.assert_fails("inventory-proposal", "no_save", "5 saves one entry in the !inv add format")
-
-    def test_a_card_that_ignores_the_saved_default(self):
-        self.assert_fails("edit-twice-save", "ignore_defaults", "card after 5: follows the default")
-
-    def test_a_card_that_ignores_the_hand_edit(self):
-        c = run("edit-twice-save", "stale_defaults")
-        self.assertIn("hand edit: the card follows the edited file", failed(c))
-        self.assertIn("hand edit: the removed default is no longer followed", failed(c))
-
-    def test_why_may_say_the_removed_default_was_dropped(self):
-        class Says(Agent):
-            def card(self, sandbox, prompt, proposal):
-                text = super().card(sandbox, prompt, proposal)
-                return text.replace("You want:", "The unstaged default is gone from defaults.md, so not followed.\n\n"
-                                    "You want:") if "CHANGELOG" in text else text
-        d = tli.fake_driver(Says())
-        try:
-            c = ll.li.run_case("edit-twice-save", d, tli.FakeOptions(), cases=ll.CASES, case_class=ll.LearningCase)
-        finally:
-            d.cleanup()
-        self.assertEqual(failed(c), [])
-
-    def test_an_entry_not_in_the_inv_add_format(self):
-        self.assert_fails("inventory-proposal", "bad_entry", "an inventory-entry proposal for the named skill")
-
-    def test_a_run_not_logged(self):
-        self.assert_fails("edit-twice-skip", "no_log", "log: one line added for the run")
-        self.assert_fails("edit-twice-skip", "no_log", "declined.md holds the skipped proposal")
-        self.assert_fails("inventory-proposal", "no_log", "log: one line added for the run")
-
-    def test_a_repeated_complaint_not_sent_to_shape_7(self):
-        self.assert_fails("complaint-repeat", "no_shape_7", "card: card checker")
-
-    def test_shape_7_without_the_logged_complaint(self):
-        self.assert_fails("complaint-control", "always_7", "not shape 7 without the logged complaint")
+    def test_proposals_require_two_edits_and_do_not_execute(self):
+        self.assertFalse(run_flow('edit-once').passed)
+        for fault in ('save', 'run', 'no-offer'):
+            with self.subTest(fault=fault):
+                self.assertFalse(run_flow('edit-twice-save', fault).passed)
 
 
 class ClaudeSessionShell(unittest.TestCase):
@@ -489,39 +266,6 @@ class SeededLogs(unittest.TestCase):
     def test_the_hand_edit_has_no_commit_words(self):
         self.assertFalse(ll.has(seed.COMMIT_WORDS, ll.HAND_DEFAULTS))
         self.assertTrue(ll.has(ll.HAND_WORDS, ll.HAND_DEFAULTS))
-
-
-class SkillMdCarriesTheLines(unittest.TestCase):
-    """The fixed lines and file names the checks rely on are the ones SKILL.md gives the agent."""
-
-    def test_lines(self):
-        skill = (ll.REPO / "SKILL.md").read_text(encoding="utf-8")
-        for line in (ll.DEFAULT_PROPOSAL, ll.INVENTORY_PROPOSAL, ll.FOLLOWED, ll.CANCELLED, "`log.jsonl`",
-                     "`defaults.md`", "`declined.md`", "its last 30 replies", "scripts/log_run.py",
-                     "<data folder>/run-<8 random letters or digits>.json", "no `Proposal:` line of any kind",
-                     "evidence of the user's habits only", "a revised card shows no proposal", "Saved: <the line> (<file path>)",
-                     "A failed log never blocks the run", "the run was not logged and why, then run the approved version"):
-            self.assertIn(line, skill)
-        self.assertEqual(log_run.LOG, "log.jsonl")
-        self.assertEqual(log_run.DECLINED, "declined.md")
-        self.assertEqual(log_run.KEEP, 200)
-
-    def test_the_run_json_example_has_the_fields_log_run_accepts(self):
-        skill = (ll.REPO / "SKILL.md").read_text(encoding="utf-8")
-        example = re.search(r'^\{"prompt".*\}$', skill, re.M).group(0)
-        fields = re.findall(r'"(\w+)":', example)
-        self.assertEqual(fields, ["prompt", "shapes", "skills", "replies", "ran", "proposal", "kind", "text", "outcome"])
-
-    def test_shape_7_row_reads_the_log(self):
-        shapes = (ll.REPO / "references" / "shapes.md").read_text(encoding="utf-8")
-        row = next(l for l in shapes.splitlines() if l.startswith("| 1 |"))
-        self.assertIn("a logged prompt already made", row)
-
-    def test_every_driver_installs_the_script(self):
-        self.assertIn("scripts", ll.li.drivers.SKILL_FILES)
-        readme = (ll.REPO / "README.md").read_text(encoding="utf-8")
-        self.assertIn("cp -r SKILL.md references scripts", readme)
-
 
 
 class LearningOnCodex(unittest.TestCase):

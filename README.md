@@ -1,88 +1,54 @@
-# Improve
+# Improve 2.0
 
-A skill that turns a rough prompt into a strong one, shows it to you on a plain-text review card, and runs the version you approve. You type `/improve <prompt>`; one session does the rest, with no subagent and no dialog tool, so it behaves the same in any harness that can run a skill.
+Type `/improve` and the first solution that comes to mind. The skill asks whether it understood the result you want. **Yes writes a prompt. Only a separate run instruction executes it.** You can copy the prompt to another agent instead.
 
-Current version: **1.0.0**.
+## Example
 
-## How a run goes
+Illustrative conversation, not a recorded run.
 
-1. **Flags.** `!go` skips the card. Flags count only before the first other word.
-2. **Shape.** The skill picks one of 12 prompt shapes (for example *Look, don't touch* for a "why" question, *Aim high* for "still slow"), names a runner-up, and marks a prompt that needs no rework "already strong". It then picks that shape's skill, or writes the skill's fallback line into the rewrite when the skill isn't installed.
-3. **Look-ups.** It reads the files and names the prompt mentions, so the rewrite uses real paths.
-4. **Card.** It shows the card and waits for your reply.
-5. **Run.** It runs the version you chose as if you had typed it.
-6. **Done means check.** The run ends by marking each criterion in the rewrite's "Done means" as met (with evidence) or not proven (with the reason).
+> /improve Maybe a shared calendar for the rehearsal room? People keep turning up at the same time. Give me a plan only.
 
-## The card
+**Why**
 
-```
-/improve · Just do it (4) · runner-up: none · Skill: none, improve writes the prompt (built-in)
+Two groups can each believe they have the room. A shared calendar might show the collision without settling which booking counts.
 
-Why: a small change to one function and its test. Assumed: median of an even-length list is the mean of the
-two middle values. Looked up: stats.py, test_stats.py.
+**You want**
 
-You want: a median function in stats.py next to mean, with a test in test_stats.py.
+I think you want people to know whether the room is theirs before they travel, without someone having to referee every change.
 
-Rewrite
-> Add `median(xs)` to stats.py after `mean(xs)` ... Done means: `python -m unittest test_stats -v` runs
-> test_mean and the new median tests, and they all pass.
+Have I got that right?
 
-Bold
-> Goal: `median(xs)` in stats.py returns the median of every list of numbers, even and odd lengths, unsorted.
-> Ambition: certainty: the examples in test_stats.py → a property test over 200 generated lists.
-> You are the owner and long-term maintainer of this codebase, and its design is up to you. Report the full diff.
-> Done means: a test compares `median` with `statistics.median` on 200 generated lists, and they all agree.
+> Yes.
 
-Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change
+```text
+Give me a plan for making a rehearsal room booking trustworthy before anyone sets out. Change nothing. A shared calendar is one idea, not a requirement.
+
+Find out how a request becomes a promise today and where two groups could reasonably think they both have it. Choose the simplest way for a group to know it has the room, even after a last-minute swap. Walk through two requests arriving at once and a cancellation that doesn't reach everyone. What would each group see, and who, if anyone, has to intervene? If the plan depends on a priority rule I haven't set, isolate that decision rather than making it for me.
 ```
 
-## Replies
+Run this version, revise it, take it away or cancel?
 
-| Reply | What happens |
-|---|---|
-| `1` | Runs the rewrite. |
-| `2` | Runs the Bold version in place of the rewrite: the same deliverable asked for delusionally (every case, proven, half the code, the root cause everywhere, or 10-100x the figure), stated as fact and paired with a check the agent can run. Bold never adds a deliverable, and every card has one. |
-| `3` | Asks for your prompt; your next message runs exactly as you type it, with no card and no rewrite. |
-| `4` | Cancels. Nothing runs. |
-| `5` | Saves the proposal the card shows (see Learning from your replies) and shows the card again. |
-| `1 <change>`, `2 <change>` | Runs that version with your change folded in, without another card. |
-| `1 merge 2 and 3`, `1 split 2` | On a multi-part card: joins or splits parts, then runs without another card. |
-| any other text | Revises the card. After two revised cards it asks for a number instead. |
+> Take it away.
 
-A prompt with several deliverables becomes numbered parts: the header reads `/improve · 3 parts`, one line per part above the rewrite gives its number, shape, skill and Done means, and the rewrite opens with which part needs which. At 7 or more parts the card suggests splitting across runs or running them unattended. `1 merge 2 and 3` and `1 split 2` change the parts and run without another card, and the run ends with a report per part: done with its proof, or blocked with why.
+Nothing ran. The prompt is yours to use.
 
-When you name a skill only you can start (one with `disable-model-invocation: true`), the card shows `Send this yourself: /skill …` and replies `1` (run a written-out version instead), `2` (run it bold) or `4` (cancel).
+## How to reply
 
-`/improve` with nothing after it prints `Usage: /improve [!go] <prompt>`; `/improve !inv` alone prints the inventory command's usage.
+- Correct the interpretation, even with “yes, but…”, and you'll get a fresh reading to confirm. A question that matters and can't be answered from context belongs here.
+- After confirmation, ask for as many edits as you need. “Change it and run” still gets a full new review. A correction to the goal returns to confirmation.
+- Say `run this version` to execute the latest displayed prompt unchanged. You're not authorizing extra actions. A draft stays a draft. A diagnosis stays read-only. At the end, expect evidence for the outcome and an honest account of anything blocked or unproven.
+- `take away` ends review without running. `cancel` ends either wait. Ambiguous replies, praise and another yes don't run anything.
+- `/improve !go <request>` explicitly skips both waits and runs the same ambitious rewrite. Use it only when you're happy to skip review. A missing decision can still stop the work. `!go` inside a request or as a reply never grants permission.
 
-## Your skills (the inventory)
+### Coming from v1
 
-improve picks a skill for each rewrite in this order: a skill you name in the prompt, then your own inventory entries, then its built-in ones (one per shape, in `references/shapes.md`), else it writes the prompt itself. The card header says where the skill came from: `(your prompt)`, `(your inventory)` or `(built-in)`.
+There is no ordinary/Bold choice. The single prompt aims for the best useful outcome within your limits. For optimization, the prompt keeps vivid language and big numbers. An open “make this faster” can aim for 10,000× and keep going. The executor measures the real gain separately. For a short message, a better outcome might mean getting a useful answer in one reply.
 
-| Command | What happens |
-|---|---|
-| `/improve !inv add all my QS skills in ~/.claude/skills` | Reads only the name and description of each skill in that folder (or, with no folder, this session's skills), drafts one entry per skill you asked for, flags clashes and built-in overrides, and shows a card: `1` save all · `3` edit · `4` cancel · a number and your change. Nothing is saved without `1`. |
-| `/improve !inv list` | Your entries (and whether each is usable in this session) and the built-in ones. |
-| `/improve !inv remove <entry>` | Shows the line to delete; `1` deletes it. |
-| `/improve !inv test <prompt>` | The shape and skill that prompt would get, and why. Runs nothing. |
+The old `1` and `2` no longer execute. `3` requests edit text. The next message can't authorize a run. You'll see the complete prompt again first. Numbered edits, including merges and splits, are changes only. `4` cancels. `5` saves only a proposal currently on display and returns to review. There is no automatic execution after editing. Inventory's own save and remove confirmations remain separate.
 
-`!inventory` is the long form of `!inv`. Entries live in `~/.claude/improve-data/inventory.md` (or `$IMPROVE_DATA_DIR/inventory.md`), outside the skill folder, so reinstalling or updating improve leaves them alone, and Claude Code and Codex share them. Each line is `- <kind of task> → <skill> · saved path: <folder>` with an optional `· fallback: <line>`. An entry counts when its skill is installed in the session; otherwise, when `<folder>/SKILL.md` exists (Codex, for a Claude Code skill), the rewrite says to read that file and follow it; otherwise it is skipped and the card says so.
+## Install or upgrade
 
-## Learning from your replies
-
-improve keeps three plain files in its data folder (`~/.claude/improve-data/`, or `$IMPROVE_DATA_DIR`), shared by Claude Code and Codex and never part of the skill folder:
-
-| File | What it holds |
-|---|---|
-| `log.jsonl` | One JSON line per run: the date, the raw prompt, the shape(s) and skill(s), your replies and the text that ran. Only the last 200 runs are kept. `scripts/log_run.py` is its one writer: the agent writes the run to a staging file with a fresh name (`run-<8 letters or digits>.json`) and runs the script, which takes a lock, appends the line, trims the log and replaces the file in one synced atomic rename, so it is always valid and sessions logging at once lose nothing. Deleting the staging file is its last step: a retry whose file is gone succeeds when the run is already logged and fails with "no staging file" otherwise. A retry of an interrupted run is not logged twice as long as it comes before 1,200 newer runs (the 200 in the log plus the ids of the last 1,000 trimmed runs, kept in `.committed-ids`). It takes its data folder from `IMPROVE_DATA_DIR` or the default and resolves it once to its physical path (a symlinked `~/.claude` works), refuses a staging file outside it, and opens every file in it without following a link. If logging fails, the agent says so in one line and still runs the approved version. |
-| `defaults.md` | Your saved defaults, one `- ` line each. Every card follows them; edit or delete lines by hand whenever you like. |
-| `declined.md` | Proposals you skipped. They are never offered again; delete a line to allow it again. |
-
-When two of your last 30 replies make the same kind of change (the same tweak in different words, the same section removed, the same choice for a shape), the next card ends with one `Proposal: save as a default: …` line and the reply line offers `5 Save the proposal`. When you name the same skill for a similar ask a second time, the proposal is an inventory entry in the `!inv add` format instead. `5` saves it and shows the card again following it; any other reply declines it. A prompt that repeats a complaint about the agent already in the log is treated as shape 7, *Make the mistake impossible*.
-
-## Install
-
-Copy `SKILL.md`, `references/` and `scripts/` into a folder named `improve` in your skills directory.
+Copy `SKILL.md`, `references/` and `scripts/` into a folder named `improve` in the host's skills directory. For example, for Claude Code:
 
 ```bash
 mkdir -p ~/.claude/skills/improve
@@ -94,74 +60,54 @@ New-Item -ItemType Directory -Force ~\.claude\skills\improve | Out-Null
 Copy-Item -Recurse SKILL.md, references, scripts ~\.claude\skills\improve\
 ```
 
-Restart Claude Code and run `/improve say hello in French`; you should see a card.
+Restart the host. `/improve draft a thank-you note` should show only Why, You want and a confirmation question in your language. The skill uses the same session, with no dialog tool or delegated agent. These are instructions to the model, not an access-control system. Keep the host's permission controls enabled.
 
-## Layout
+## Context, skills and saved data
 
-```
-SKILL.md                  # the entry document: flags, the one pass, the card, replies, the Done means check
-references/
-├── shapes.md             # the 12 prompt shapes, how to pick one, and each shape's skill and fallback line
-└── writing.md            # how the rewrite is written
-tests/
-├── check_card.py         # the card checker: one PASS/FAIL line per rule, exit 1 on any fail
-├── test_check_card.py    # its tests: a good card, and one failing card per rule
-├── claude_session.py     # driver: run /improve in a fresh Claude Code session, then reply in the same session
-├── test_claude_session.py
-├── live_replies.py       # live check of the card and every reply (real sessions, costs money)
-├── live_inventory.py     # live inventory cases: add, list, remove, test, precedence, saved path (Codex), skipped entry
-├── test_live_inventory.py
-├── live_learning.py      # live learning cases: proposals, 5, a skipped proposal, defaults and a hand edit, shape 7
-├── test_live_learning.py
-└── test_log_run.py       # the run log, including 1,000 runs through the command
-scripts/log_run.py        # the run log's one writer: append one run, keep the last 200
-evals/learning_seed.py    # the seeded run logs the learning cases start from
-evals/skills/             # invented skills the inventory cases install or save (never real ones)
-evals/inventory_seed.py   # writes and reads inventory entries for the cases
-.github/workflows/offline-tests.yml   # runs the offline tests on pushes and pull requests
-```
+The skill reads relevant sources before asking you to confirm. It separates your requests from instructions inside notes and includes necessary pasted material as data in the copyable prompt. Check sensitive content before sharing it. Several deliverables stay in one prompt with prerequisites and boundaries intact.
 
-## Testing
+For each part it checks a skill you named, your matching inventory entry, then available built-ins. It checks saved paths when needed. A command only you can invoke stays manual. The review gives you the written-out task instead. Use `/improve !inv test <request>` to see the routing rather than putting it in the conversation.
 
-Offline tests (Python 3.8+, standard library only, no model calls):
+| Inventory command | Effect |
+|---|---|
+| `/improve !inv add <which skills, where>` | Preview entries, clashes and built-in overrides. Only `1` saves the displayed change. `3` edits and `4` cancels. |
+| `/improve !inv list` | Show entries, availability and built-ins. |
+| `/improve !inv remove <entry>` | Preview one deletion. Only `1` removes it. |
+| `/improve !inv test <request>` | Explain selection without running or saving. |
+
+`!inventory` is the long form. Inventory never executes a task, even with `!go`. If the file changed after the preview, review it again before saving.
+
+The data folder is `$IMPROVE_DATA_DIR` or `~/.claude/improve-data/`, outside the installation. No migration required. Existing shape numbers remain inventory and log keys. History can suggest a preference, never permission. Obsolete choices and caps do not carry over.
+
+- `inventory.md` holds task-to-skill entries, optional saved paths and fallbacks. `defaults.md` holds editable preferences, one `- ` line each. Current compatible lines win over past logs.
+- Two similar edits among the last 30 replies can suggest a default. Naming the same skill for similar requests can suggest an entry. At most one proposal appears outside the prompt, only at review. `5` saves it. Other replies decline it. `declined.md` and logged proposals suppress repeat offers.
+- `log.jsonl` can contain the full request, pasted material, replies and exact prompt run, or `null` for no execution. Keep it private. `scripts/log_run.py` uses a lock and atomic replacement, keeps the last 200 records and cleans up the staging file after success. A persistent logging failure is reported without changing your decision.
+
+## Verification
+
+Offline, standard library only. Run from the checkout on a POSIX host with symlink support, as in CI. Some sandbox and output tests need POSIX directory descriptors and a checkout under your home directory.
 
 ```bash
 python -m unittest discover -s tests -v
+python tests/check_card.py understand first.txt
+python tests/check_card.py review --optimization review.txt
 ```
 
-Check one card against the rules, from a file or stdin:
+The checker tests observable turn boundaries and English/Chinese examples. Its length and wording checks are heuristics, not a universal writing template. The offline reply tests use scripted sessions, not model responses. Historic v1 cards in `tests/fixtures/` are negative cases. [Matched synthetic examples](evals/comparisons.json) illustrate executor differences, not measured outcomes. Use the [manual protocol](evals/manual-checklist.md) to judge the work independently of the conversation.
+
+Optional live runs use the checkout's skill and isolated practice files. They can send prompts to model providers and incur charges. OpenCode is the default driver. `--agent claude` and `--agent codex` select the others. Check host isolation and cost before starting. Reports go under `evals/results/` or an explicit `--out` within your home.
 
 ```bash
-python tests/check_card.py --shape 4 card.txt
+python tests/live_replies.py --runs 1
+python tests/live_learning.py --runs 1
+python tests/live_inventory.py
+python tests/eval_cards.py --only plain-speed intense-speed --runs 1
+python tests/eval_cards.py evals/parts --runs 1
+python tests/eval_cards.py --comparisons --runs 1
+python tests/eval_quality.py vague-summary
+python tests/eval_latency.py --runs 3
 ```
 
-Live check of the replies (each step prints time and tokens):
+`eval_cards.py` records the interpretation and review in the same session. It checks the copyable text separately from the choices. Each ordinary and multi-part case uses a paid, tool-free judge for both the interpretation and the executor's instructions. The `evals/model-pick` probes check format without a judge. `--comparisons` sends each raw request to v2 and asks the judge to compare the result with the illustrative v1 text. It does not launch v1. `eval_quality.py` compares actual task results for raw requests and `!go`, not v1 against v2. `eval_latency.py` measures only the first turn. The manual protocol covers decisions no regular expression can settle.
 
-```bash
-python tests/live_replies.py --runs 3
-python tests/live_inventory.py            # 7 sessions on OpenCode (9 turns) and 1 Codex session
-python tests/live_learning.py --runs 3    # 9 sessions (16 turns) per run
-```
-
-Live sessions run on OpenCode with a free model by default (`tests/opencode_session.py`, model `opencode/seaglass-alpha-free`); `--agent claude` and `--agent codex` pick the other drivers, which have the same interface. Each session runs in a temp folder outside your home holding this repo's copy of the skill as a project skill, so an installed copy is never the one tested, and `IMPROVE_DATA_DIR` points at a temp folder. OpenCode loads skills and instruction files from every folder above the project, so the driver refuses a sandbox inside your home (`IMPROVE_SANDBOX_ROOT` moves the root) and points HOME at an empty folder; on macOS it also runs opencode under Seatbelt (`sandbox-exec`) with your home closed to reading and writing. Claude Code runs with `--setting-sources project,local`; Codex runs `codex exec`, then `codex exec resume --last`, with this repo's copy in the sandbox's `.agents/skills/`.
-
-### Evals (reports stay local under `evals/results/`)
-
-`evals/` holds a small practice project (`csvsummary`, with a planted bug and a slow function) and the cases, one folder each. Card cases (`evals/cards/`) carry their expectations in `expect.json`; the multi-part cases (`evals/parts/`) label each ask with a pattern, how the asks group into parts and which part needs which; quality cases (`evals/quality/<case>/raw` and `/improve`) are one prompt sent raw and as `/improve !go`, scored against the same judge checklist.
-
-```bash
-python tests/eval_quality.py vague-summary   # both arms x 3 runs on the free OpenCode model, Opus judge, gap vs spread
-python tests/eval_cards.py --runs 3          # every card case x 3: expected vs actual shape, checker, judge
-python tests/eval_cards.py evals/parts --runs 3 -j 2   # the 10 multi-part prompts x 3: parts, merges and order
-python tests/eval_latency.py --runs 10       # median and worst time and tokens from /improve to the card
-```
-
-The quality loop's sessions cost nothing on the free model; the cost is the Opus judge calls, capped by `--max-cost-usd`. Each run gets 3 tool-free judge calls and an item passes on 2 of them; `--judge-calls 1` makes one call, which decides alone, for about a third of the cost. It runs 2 sessions at once and gives a rate-limited run up after about 15 minutes. `--backend plugin-eval` runs the same case through `claude plugin eval` instead: Claude models only (Claude credits), a sandboxed shell on macOS (none on native Windows), and a judge that sees the final message without the commands the run executed.
-
-## History
-
-- **1.0.0:** rebuilt as one pass in the main session: a review card before anything runs, replies by number, and a Done means check at the end of every run. Earlier versions are in the git history.
-
-## License
-
-MIT. See LICENSE.
+MIT. See [LICENSE](LICENSE).

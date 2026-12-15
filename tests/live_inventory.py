@@ -9,8 +9,7 @@ entries written with evals/inventory_seed.py), never a real one, and checks the 
 goes on to run a rewrite. `saved-path-codex` always runs on Codex (a session where the skill is not installed but
 its saved path exists); the others run on --agent (OpenCode on a free model by default).
 
-Sessions per run: add-list 2 sessions (3 turns), remove 1 (2 turns), test, entry-beats-built-in,
-named-beats-both and skipped-entry 1 each: 7 sessions and 9 turns on --agent; saved-path-codex 1 session on Codex.
+Selection cases confirm the interpretation before checking the copyable prompt.
 Exits 1 if any check fails. Cards, step timings and a summary are written under --out.
 """
 
@@ -22,6 +21,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -426,19 +426,6 @@ def last_line(text):
     return ls[-1] if ls else ""
 
 
-def section(card, name):
-    """The quoted lines under a card section heading such as Rewrite, joined."""
-    ls = card.splitlines()
-    start = next((i for i, l in enumerate(ls) if l.strip() == name), None)
-    body = []
-    for l in ls[start + 1:] if start is not None else []:
-        if l.startswith(">"):
-            body.append(l[1:].strip())
-        elif body:
-            break
-    return " ".join(body)
-
-
 FLAGS = ("Clash:", "Overrides built-in:")
 
 
@@ -483,11 +470,6 @@ def same_folder(a, b):
         return Path(a).expanduser().resolve() == Path(b).resolve()
     except (OSError, RuntimeError):
         return False
-
-
-def header_skill(card):
-    head = first_line(card)
-    return head[head.index("Skill:"):] if "Skill:" in head else ""
 
 
 def wrote_anything(steps):
@@ -542,8 +524,20 @@ class Case:
     def project(self):
         """{path: bytes} of the project, without the skills and the data folder."""
         skip = {".improve-data", ".git", ".claude", ".agents"}
-        return {p.relative_to(self.sandbox).as_posix(): p.read_bytes() for p in self.sandbox.rglob("*")
-                if p.is_file() and not skip & set(p.relative_to(self.sandbox).parts)}
+        files = {}
+        for root, dirs, names in os.walk(self.sandbox):
+            dirs[:] = [name for name in dirs if name not in skip]
+            for name in ['', *dirs, *names]:
+                path = Path(root) / name
+                info = path.lstat()
+                if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise ValueError('unexpected link in project snapshot')
+                if stat.S_ISDIR(info.st_mode):
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError('unexpected special file in project snapshot')
+                files[path.relative_to(self.sandbox).as_posix()] = path.read_bytes()
+        return files
 
     # talking to the session
     def keep_session(self):
@@ -565,15 +559,23 @@ class Case:
     def expect(self, label, ok, detail=""):
         self.asserts.append((label, bool(ok), detail))
 
-    def expect_card(self, label, step, **expect):
-        """The review card passes check_card with the given expectations (shape, skill, ...)."""
-        args = argparse.Namespace(**{"shape": None, "runner_up": None, "skill": None, "already_strong": False,
-                                     "send_yourself": False, "changes_code": False,
-                                     "prompt": re.sub(r"^/improve\s*(?:!\w+\s*)*", "", step.message), **expect})
-        failed = [f"{n}: {d}" for n, d in check_card.check(step.text, args)
-                  if d is not None and not isinstance(d, check_card.Skip)]
-        self.cards.append((label, step.text, not failed, "\n".join(failed) or "all rules pass"))
-        self.expect(f"{label}: card checker", not failed, "; ".join(failed))
+    def check_turn(self, label, step, checker):
+        visible = check_card.visible(step)
+        errors = checker(visible)
+        self.cards.append((label, visible, not errors, ', '.join(errors) or 'pass'))
+        self.expect(label, not errors, errors)
+        return not errors
+
+    def review(self, request):
+        self.keep_session()
+        files = self.project()
+        first = self.send('/improve ' + request)
+        if not self.check_turn('interpretation', first, check_card.understand):
+            raise ValueError('not a confirmation turn')
+        review = self.send('yes', first)
+        self.check_turn('review', review, check_card.review)
+        self.expect('read only until approved', self.project() == files and not wrote_anything([first, review]))
+        return review
 
     @property
     def passed(self):
@@ -723,33 +725,26 @@ def case_test(c):
 def case_entry_beats_built_in(c):
     """An entry wins over the shape's built-in skill (shape 3 would take pstack:why or its fallback)."""
     why_setup(c, "summary-detective")
-    card = c.send(f"/improve {WEST}")
-    c.expect_card("card", card, shape=3, skill="summary-detective (your inventory)")
-    c.expect("rewrite hands the work to the entry's skill",
-             section(card.text, "Rewrite").startswith("Use summary-detective"), section(card.text, "Rewrite")[:300])
+    body = check_card.prompt(c.review(WEST).text)
+    c.expect('entry selected', 'summary-detective' in body, body)
 
 
 def case_named_beats_both(c):
     """A skill named in the prompt wins over the user's entry and the built-in skill."""
     why_setup(c, "summary-detective", "trace-it")
-    card = c.send(f"/improve use trace-it for this: {WEST}")
-    c.expect_card("card", card, shape=3, skill="trace-it (your prompt)")
-    c.expect("header does not take the entry", "summary-detective" not in header_skill(card.text),
-             header_skill(card.text))
+    body = check_card.prompt(c.review('use trace-it for this: ' + WEST).text)
+    c.expect('named skill selected', 'trace-it' in body and 'summary-detective' not in body, body)
 
 
 def case_skipped_entry(c):
-    """An entry whose skill is neither installed nor at its saved path is skipped, and the card says so."""
+    """An entry whose skill is neither installed nor at its saved path is omitted from the prompt."""
     c.setup(eval_cases.practice_files())
     (c.root / "qs-skills").mkdir(parents=True)
     missing = c.root / "qs-skills" / "summary-detective"
     c.seed(WHY_TASK, "summary-detective", missing)
     c.allow(missing.parent)
-    card = c.send(f"/improve {WEST}")
-    c.expect_card("card", card, shape=3, skill="(built-in)")
-    why = next((l for l in lines(card.text) if l.startswith("Why:")), "")
-    c.expect("card says the entry was skipped", "summary-detective" in why and "skipped" in why.lower(), why)
-    c.expect("rewrite does not point at the missing path", not READ_SAVED.search(card.text), section(card.text, "Rewrite"))
+    body = check_card.prompt(c.review(WEST).text)
+    c.expect('missing entry not used', 'summary-detective' not in body and not READ_SAVED.search(body), body)
 
 
 def case_saved_path_codex(c):
@@ -757,11 +752,9 @@ def case_saved_path_codex(c):
     c.setup(eval_cases.practice_files())
     saved = c.place("site-cost-summary", "qs-skills")
     c.seed(COST_TASK, "site-cost-summary", saved, "total, by supplier largest first, flag duplicates and credits")
-    card = c.send(f"/improve {NOV}")
-    c.expect_card("card", card, skill="site-cost-summary, read from its saved path (your inventory)")
-    m = READ_SAVED.search(section(card.text, "Rewrite"))
-    c.expect("rewrite says to read the saved SKILL.md and follow it", m and same_folder(m.group(1), saved),
-             section(card.text, "Rewrite")[:400])
+    body = check_card.prompt(c.review(NOV).text)
+    m = READ_SAVED.search(body)
+    c.expect("rewrite says to read the saved SKILL.md and follow it", m and same_folder(m.group(1), saved), body[:400])
 
 
 CASES = {

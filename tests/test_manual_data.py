@@ -207,7 +207,7 @@ class ManualData(unittest.TestCase):
 
 class ChecklistScripts(unittest.TestCase):
     def test_every_app_starts_on_a_scratch_data_folder_and_the_move_is_a_warned_fallback(self):
-        text = (SCRIPT.parent / "manual-checklist.md").read_text()
+        text = (SCRIPT.parent / "manual-checklist.md").read_text(encoding="utf-8")
         s2 = next(l for l in text.splitlines() if l.startswith("| S2 |"))
         self.assertIn("Claude desktop", s2)
         self.assertEqual(s2.count("IMPROVE_DATA_DIR"), 3)  # Orca's export and echo, and desktop's --env
@@ -219,7 +219,7 @@ class ChecklistScripts(unittest.TestCase):
         """A script tracked without the executable bit must be run through bash, or the row fails on a fresh clone."""
         import re
         repo = SCRIPT.parent.parent
-        text = (repo / "evals" / "manual-checklist.md").read_text()
+        text = (repo / "evals" / "manual-checklist.md").read_text(encoding="utf-8")
         modes = {}
         for line in subprocess.run(["git", "ls-files", "-s", "evals"], cwd=repo, capture_output=True,
                                    text=True, check=True).stdout.splitlines():

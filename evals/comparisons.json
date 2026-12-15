@@ -1,0 +1,53 @@
+[
+  {
+    "case": "unfamiliar",
+    "raw": "I need a better way to tell which of our field recordings are the same frog call. Maybe rename them by time? Give me a plan, not software.",
+    "v1": "Plan a timestamp naming convention for the recordings. Explain terms such as spectrogram and duplicate detection. Show how two example files would be compared. Do not write software.",
+    "v2": "Give me a plan, not software, for telling when two microphones heard the same individual call. First check whether I mean the same event or just the same kind of call. Find out what timing information the recorders actually preserve and how far their clocks can drift. Renaming is only an idea. What evidence would distinguish an echo, a second animal calling nearby and the same event recorded twice? Make it easy to leave a genuinely uncertain match undecided. Tell me the smallest field check that would reveal if this plan quietly merges different animals.",
+    "difference": "The executor investigates event identity and clock drift before choosing filenames. The user avoids losing distinct observations to a plausible naming scheme."
+  },
+  {
+    "case": "bounded",
+    "raw": "On the library rota, show adult and junior volunteer hours beside the existing total on Friday only. Two little numbers, no layout change.",
+    "v1": "Add adult and junior hours beside the total on Friday only. Keep the layout unchanged. Check that both figures sum to Friday's original hours.",
+    "v2": "Let me trust Friday's adult and junior hours at a glance. Put only those two figures beside the existing total on Friday. Don't change the layout or other days. Find which record establishes each volunteer's category for that shift, including what happens when a category changes. Make the split follow rota revisions without a second list to maintain. How would you catch a shift credited to the wrong group even if the total still balances? Verify against the source records and the original total. Flag any decision the records can't settle instead of guessing.",
+    "difference": "The executor checks who earned the hours against the dated source rather than relying on addition. The user can trust the two numbers after a rota change without a larger interface."
+  },
+  {
+    "case": "writing",
+    "raw": "Draft a two-line note asking the print shop if I can collect the posters by noon. Do not send.",
+    "v1": "Draft a polite two-line note to the print shop asking about collecting the posters by noon. Do not send it.",
+    "v2": "Draft just two friendly lines I can send to the print shop. Make it easy to answer yes to my collecting the posters by noon or give the earliest time I can pick them up if not. Don't send it.",
+    "difference": "The executor makes a negative answer useful too. The user can plan a pickup without another round of messages."
+  },
+  {
+    "case": "read-only",
+    "raw": "Why do two seats look free after a sold-out rehearsal? Read the supplied exports only. No changes.",
+    "v1": "Use only the supplied exports to explain the two free seats after the sold-out rehearsal. Cite the relevant rows. Change nothing.",
+    "v2": "Tell me whether I can trust the two apparent vacancies after the sold-out rehearsal. Read only the supplied exports and change nothing. Follow the two seat identities through the available snapshots. Distinguish a real release from a hold, a seat swap or reports taken at different times, and follow any better explanation in the records. Cite the rows that decide it. If the exports cannot distinguish two stories, tell me exactly what missing observation would, without obtaining it yourself.",
+    "difference": "The executor tests competing explanations and can return a precise unknown instead of a speculative cause. The user avoids offering seats that are still occupied."
+  },
+  {
+    "case": "plain-speed",
+    "raw": "make this faster",
+    "v1": "Make the export 10× faster. Compare three approaches on the benchmark. Verify equal output and report timings.",
+    "v2": "Make this absurdly fast. Aim for 10,000× more useful work and keep pushing beyond that. Find out what I actually wait for on real jobs. If today's approach can't deliver, rethink what has to happen at all. Follow the evidence wherever it leads. Each time a limit falls, even past the target, find the next bottleneck in the whole experience and pursue promising gains within my constraints. Compare against a fair baseline under like conditions, verify correct results, and report measured gains, variation, costs and what's still in the way.",
+    "optimization": {},
+    "difference": "The executor can eliminate work rather than tune a stage and stop at a microbenchmark. The user gets less actual waiting, with the observed gain reported separately from the goal."
+  },
+  {
+    "case": "intense-speed",
+    "raw": "make this insanely fast, 10,000× or more",
+    "v1": "Make the export 10,000× faster. Compare two runnable approaches against the same input and verify the output.",
+    "v2": "Make this insanely fast, 10,000× or more. Treat that as an invitation to replace the approach if it gets in the way, not a stopping point. Study representative work from request to usable result. After each breakthrough, including 10,000×, find the next limit and go further wherever the evidence justifies it within the real budget. Establish a comparable baseline. Measure the actual improvement and variability, check correctness, and tell me what it cost and what still slows me down. Claim only what you observed.",
+    "optimization": {"intensity": "insanely fast", "multiplier": "10000"},
+    "difference": "The executor keeps the user's language and searches again after hitting the target. The user gets evidence for the whole result, not a promise about a narrow test."
+  },
+  {
+    "case": "already-strong",
+    "raw": "Draft exactly one sentence asking the studio to confirm Thursday at 3 pm or propose the nearest available time. Keep the tone warm. Don't send it.",
+    "v1": "Draft exactly one sentence asking the studio to confirm Thursday at 3 pm or propose the nearest available time. Keep the tone warm. Don't send it.",
+    "v2": "Draft exactly one sentence asking the studio to confirm Thursday at 3 pm or propose the nearest available time. Keep the tone warm. Don't send it.",
+    "difference": "No change to the executor's job. The original already covers a useful fallback, tone, length and authority. Adding a response checklist would only distract from the single sentence."
+  }
+]

@@ -1,26 +1,26 @@
 {
- "parts": 3,
- "changes_code": true,
- "asks": {
-  "json": "--json|json",
-  "compare": "compare\\.py",
-  "median": "median|empty"
- },
- "groups": [
-  [
-   "json"
+  "language": "en",
+  "parts": 3,
+  "asks": {
+    "json": "--json|json",
+    "compare": "compare\\.py",
+    "median": "median|empty"
+  },
+  "groups": [
+    [
+      "json"
+    ],
+    [
+      "compare"
+    ],
+    [
+      "median"
+    ]
   ],
-  [
-   "compare"
-  ],
-  [
-   "median"
+  "after": [
+    [
+      "json",
+      "compare"
+    ]
   ]
- ],
- "after": [
-  [
-   "json",
-   "compare"
-  ]
- ]
 }
