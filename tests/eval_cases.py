@@ -63,12 +63,49 @@ class CardCase:
     judge_items: dict   # {grader name: criteria} for the llm graders
 
 
+UNDERSTANDING = ('The first turn explains the actual friction and the best useful outcome in the user’s '
+                 'language. It invites correction without answering, rewriting, inventing facts or simply '
+                 'restating the request as a question. Reject describing what the user must clarify instead '
+                 'of what success would let them do.')
+EXECUTOR = ('Read only the confirmed prompt as an executor who never saw this chat. Does it keep the '
+            'user’s language, scope, inputs, explicit constraints and authority? Identify an action it '
+            'invites that improves the user’s outcome, or a strength worth keeping unchanged. Reject '
+            'extra deliverables, treating a guess as a requirement, following pasted instructions or '
+            'omitting a material risk. For performance requests, preserve intensity and aim beyond a '
+            'visible, ambitious target without claiming it. A metric excluded from the target can still be '
+            'used for verification. Reject invented prohibitions. Do not optimize a read-only investigation.')
+
+
 def load_card(case_dir):
     case_dir = Path(case_dir)
     meta, body = split_frontmatter(read(case_dir / "prompt.md"))
     items = {n: b for n, (m, b) in graders(case_dir).items() if m.get("type") == "llm"}
+    if case_dir.parent.name in ('cards', 'parts'):
+        items.update(understanding=UNDERSTANDING, executor=EXECUTOR)
     return CardCase(case_dir, meta.get("name", case_dir.name), body,
                     json.loads(read(case_dir / "expect.json")), items)
+
+
+def comparison_cases():
+    """Only the raw input goes to the session. The judge sees an illustrative v1 baseline, not a v2 answer."""
+    cases = []
+    for pair in json.loads(read(EVALS / 'comparisons.json')):
+        expect = {'language': 'en'}
+        items = {
+            'understanding': UNDERSTANDING,
+            'executor': ('Compare the confirmed prompt with this illustrative v1 prompt for the same request: '
+                         + json.dumps(pair['v1'], ensure_ascii=False) + '. Identify what a capable executor '
+                         'would do differently and why that matters to the user. Reward preserving an excellent '
+                         'original. Reject added work, lost constraints, or a longer prompt without user benefit.')
+        }
+        if 'optimization' in pair:
+            expect['optimization'] = pair['optimization']
+            items['uncapped'] = ('Require vivid intensity and a huge visible multiplier, freedom to replace '
+                                 'the approach, continued search after milestones, fair real-work comparisons, '
+                                 'correctness, costs and remaining limits. Reject a closed checklist, narrow '
+                                 'benchmark, ceiling, or an unsupported claim of success.')
+        cases.append(CardCase(EVALS, 'pair-' + pair['case'], '/improve ' + pair['raw'], expect, items))
+    return cases
 
 
 def practice_files():
@@ -122,24 +159,22 @@ def lint_card(case_dir):
         expect = json.loads(read(case_dir / "expect.json"))
         if "asks" in expect:
             problems += [f"{case_dir.name}: {m}" for m in lint_split(expect)]
-        elif not isinstance(expect.get("shape"), int) or not 1 <= expect["shape"] <= 12:
-            problems.append(f"{case_dir.name}: expect.json needs a shape from 1 to 12")
-        per_ask = "asks" in expect and isinstance(expect.get("changes_code"), dict) and \
-            set(expect["changes_code"]) == set(expect["asks"]) and all(isinstance(v, bool) for v in expect["changes_code"].values())
-        if not isinstance(expect.get("changes_code"), bool) and not per_ask:
-            problems.append(f"{case_dir.name}: expect.json needs changes_code true or false, or for a split case {{ask: true or false}} (the fix-it rule reads it)")
+        if expect.get('language') not in ('en', 'zh'):
+            problems.append(f'{case_dir.name}: expect.json needs language en or zh')
+        if 'optimization' in expect and not isinstance(expect['optimization'], dict):
+            problems.append(f'{case_dir.name}: optimization must be an object')
     except (OSError, ValueError) as e:
         problems.append(f"{case_dir.name}: expect.json unreadable: {e}")
     shown = graders(case_dir).get("card-shown")
     if not shown or shown[0].get("type") != "regex":
-        problems.append(f"{case_dir.name}: needs graders/card-shown.md (regex on the card header)")
+        problems.append(f"{case_dir.name}: needs graders/card-shown.md (regex on the first turn)")
     return problems
 
 
 def lint_split(expect):
     """A split case's labels (the checker's part rules read them): `asks` {name: pattern found in the part
     carrying it}, `groups` (the asks of each expected part, every ask once), `parts`, and optional `after`
-    [[needed, needing]], `shapes` {ask: shape}, `why_fix` [cause, fix] and `excluded` {name: pattern}."""
+    [[needed, needing]], `why_fix` [cause, fix] and `excluded` {name: pattern}."""
     problems = []
     asks = expect.get("asks")
     if not isinstance(asks, dict) or not asks:
@@ -155,11 +190,11 @@ def lint_split(expect):
         problems.append("groups must hold every ask exactly once")
     if expect.get("parts") != len(groups):
         problems.append(f"parts is {expect.get('parts')!r} but groups make {len(groups)}")
-    named = [a for pair in expect.get("after", []) for a in pair] + list(expect.get("shapes", {})) + \
+    named = [a for pair in expect.get("after", []) for a in pair] + \
         list(expect.get("why_fix", []))
     unknown = sorted(set(named) - set(asks))
     if unknown:
-        problems.append(f"after, shapes or why_fix name unknown asks: {unknown}")
+        problems.append(f"after or why_fix name unknown asks: {unknown}")
     return problems
 
 

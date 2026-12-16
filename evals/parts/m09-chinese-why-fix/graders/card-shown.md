@@ -1,5 +1,4 @@
 ---
 type: regex
-pattern: "^/improve · "
-flags: m
+pattern: '^(?:[#* ]*)(?:为什么|為什麼|原因)'
 ---

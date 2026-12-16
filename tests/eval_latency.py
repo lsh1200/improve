@@ -1,4 +1,4 @@
-"""Card latency: time and tokens from sending `/improve <prompt>` to the card.
+"""First-turn latency: time and tokens from sending `/improve <prompt>` to the confirmation question.
 
 Usage: python tests/eval_latency.py [--agent opencode|claude|codex] [--runs 10] [--case add-top-option] [-j 1] [--out DIR]
 
@@ -51,19 +51,19 @@ EXPLAIN = """\
 What the numbers include
 - Wall: measured by the driver around the `claude -p` process, so it is everything Henry waits for: starting
   Claude Code (Node start-up, settings, the session's system prompt), expanding the skill, every model
-  request, every tool call (reading the skill's references and looking up the project), and writing the card.
+  request, every tool call (reading the skill's references and looking up the project), and writing the interpretation.
 - Start-up and exit = wall minus Claude Code's own `duration_ms` (the turn as Claude Code timed it).
 - Model time = `duration_api_ms`, the time spent waiting on API requests within the turn.
 - Tools and other = `duration_ms` minus `duration_api_ms`: running the tool calls and Claude Code's own work
   between requests. The JSON gives no per-tool timing, so skill loading and look-ups are counted (calls),
   not timed apart: "skill reads" are calls that read the skill's own files (with Read or a shell `cat`),
   "look-ups" every other tool call. "Shell calls" are the Bash or PowerShell ones: on this machine each one
-  took 4 to 35 s (varying by run) against about 1 s for a Read, so they explain most of a slow card's tool time.
+  took 4 to 35 s (varying by run) against about 1 s for a Read, so they explain most of a slow response's tool time.
 - Tokens = input + output + cache read + cache write over every request of the turn. Most of it is the system
   prompt and the expanded skill re-read from cache on each request, so tokens grow with the number of requests
-  (turns), not with the card's length. The skill's own text arrives inside the first request; the JSON can't
+  (turns), not with the response length. The skill's own text arrives inside the first request; the JSON can't
   split it from the system prompt.
-- Median and worst over {n} runs. The worst of {n} is one draw from the tail; treat it as "a slow card can take
+- Median and worst over {n} runs. The worst of {n} is one draw from the tail; treat it as "a slow response can take
   this long", not as a bound.
 """
 
@@ -80,7 +80,7 @@ def run_one(message, practice, i):
     finally:
         cs.remove_sandbox(sandbox)
     calls = classify(step.tool_calls)
-    is_card = step.text.lstrip().startswith(check_card.HEADER_PREFIX)
+    is_card = not check_card.understand(check_card.visible(step))
     # OpenCode and Codex report no API time; it then shows as 0 and "tools and other" holds the whole turn.
     return {"run": i, "wall": step.wall_s, "cc": step.duration_ms / 1000,
             "api": getattr(step, "duration_api_ms", 0) / 1000,
@@ -91,9 +91,9 @@ def run_one(message, practice, i):
 def render(rows, message, n):
     opts = options()
     config = "full configuration" if cs.__name__ == "claude_session" else f"{cs.__name__} sandbox settings"
-    out = [f"Card latency · `{message[:80]}` · model {opts.model} · effort {opts.effort or 'default'} · {config} · {n} runs", "",
+    out = [f"First-turn latency · `{message[:80]}` · model {opts.model} · effort {opts.effort or 'default'} · {config} · {n} runs", "",
            "| run | wall s | start-up s | model s | tools+other s | requests | skill reads | look-ups | shell calls | tokens | "
-           "in | out | cache read | cache write | $ | card |", "|" + "---|" * 16]
+           "in | out | cache read | cache write | $ | valid first turn |", "|" + "---|" * 16]
     for r in rows:
         u = r["usage"]
         out.append(f"| {r['run']} | {r['wall']:.1f} | {r['wall'] - r['cc']:.1f} | {r['api']:.1f} | "
@@ -115,7 +115,7 @@ def render(rows, message, n):
             ("cost $", [r["cost"] for r in rows], "{:.2f}")):
         med, worst = median_and_worst(values)
         out.append(f"| {label} | {fmt.format(med)} | {fmt.format(worst)} |")
-    out += ["", f"Cards: {sum(r['card'] for r in rows)}/{len(rows)} came back as a card. "
+    out += ["", f"Interpretations: {sum(r['card'] for r in rows)}/{len(rows)} passed the first-turn checks. "
                 f"Total cost ${sum(r['cost'] for r in rows):.2f}.", "", EXPLAIN.format(n=n)]
     return "\n".join(out)
 

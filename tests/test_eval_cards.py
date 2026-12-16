@@ -1,8 +1,4 @@
-"""Offline tests for the card-set runner's accounting: no model is called.
-
-Tickets 17, 18 and 19 accept or reject their work on this table, so a wrong total or a shape
-read off the wrong field would pass a bad skill or fail a good one.
-"""
+"""Two-turn evaluation, quality accounting, persistence and resume without model calls."""
 
 import dataclasses
 import io
@@ -16,20 +12,8 @@ from unittest import mock
 
 import eval_cards as ec
 
-CARD4 = "/improve · Just do it (4) · runner-up: none · Skill: none, improve writes the prompt (built-in)\n\nWhy: x"
-CARD3 = "/improve · Look, don't touch (3) · runner-up: Catch me up (8) · Skill: none\n\nWhy: x"
-
-
-class ShapeOnTheCard(unittest.TestCase):
-    def test_reads_the_number_in_the_header(self):
-        self.assertEqual(ec.card_shape(CARD4), 4)
-        self.assertEqual(ec.card_shape(CARD3), 3)
-
-    def test_runner_up_number_is_not_the_shape(self):
-        self.assertEqual(ec.card_shape("/improve · Align first (2) · runner-up: Just do it (4)"), 2)
-
-    def test_no_card_has_no_shape(self):
-        self.assertIsNone(ec.card_shape("I need more information before I can help."))
+FIRST = 'Why\nWaiting costs time.\nYou want\nGet the report sooner.\nIs that right?'
+REVIEW = '```text\nKeep the existing output intact.\n```\nRun this version, revise, copy or cancel?'
 
 
 class JudgeVerdict(unittest.TestCase):
@@ -69,68 +53,80 @@ class ReviewFixes(unittest.TestCase):
         self.assertEqual(verdicts, {"a": False})
         self.assertIn("exited 1", answer)
 
-    def test_a_skipped_rule_makes_the_card_incomplete_never_a_pass(self):
-        case = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / "w-strong")
-        case = dataclasses.replace(case, expect={"shape": 4}, judge_items={})  # no changes_code: fix-it is skipped
-        row = ec.CardResult(case.name, 1, 4, 4, [], {}, 1.0, 10, 0.0, "/improve · Just do it (4)\n\nWhy: x")
-        done = ec.finish(case, row)
-        self.assertIn("fix-it-lines", done.skipped_rules)
-        self.assertFalse(done.passed)
-        self.assertIn("INCOMPLETE", ec.render([done]))
-
-
-def result(case, run, expected, actual, failed_rules=(), judge=None):
-    return ec.CardResult(case=case, run=run, expected_shape=expected, actual_shape=actual,
-                         failed_rules=list(failed_rules), judge=judge or {}, wall_s=20.0, tokens=100000,
-                         cost_usd=0.5, card="", judge_wanted=len(judge or {}))
-
-
-class AccuracyTable(unittest.TestCase):
+class TwoTurns(unittest.TestCase):
     def setUp(self):
-        self.results = [
-            result("card-a", 1, 4, 4, judge={"done": True}),
-            result("card-a", 2, 4, 4, failed_rules=["no-caps"], judge={"done": True}),
-            result("card-b", 1, 3, 4, failed_rules=["shape"], judge={}),
-            result("card-b", 2, 3, 3),
-        ]
+        self.case = ec.eval_cases.load_card(ec.REPO / 'evals/cards/plain-speed')
 
-    def test_totals(self):
-        t = ec.totals(self.results)
-        self.assertEqual(t["shape"], (3, 4))
-        self.assertEqual(t["checker"], (2, 4))
-        self.assertEqual(t["judge"], (2, 2))
-        self.assertEqual(t["cards"], (2, 4))  # a card passes when every rule and every judge item passes
+    def test_judge_sees_source_and_only_the_actual_prompt_not_review_controls(self):
+        row = ec.CardResult('case', 1, FIRST, [], {}, 1, 10, 0, REVIEW)
+        with mock.patch.object(ec, 'judge', return_value=({}, 0, '')) as judge:
+            done = ec.finish(self.case, row)
+        transcript = json.loads(judge.call_args.args[1])
+        self.assertEqual(transcript['confirmed_prompt'], 'Keep the existing output intact.')
+        self.assertEqual(transcript['user'], self.case.message)
+        self.assertEqual(transcript['first'], FIRST)
+        self.assertIn('multiplier', done.failed_rules)
+        self.assertFalse(done.passed)
+        self.assertIn('INCOMPLETE', ec.render([done]))
 
-    def test_table_has_one_line_per_case_and_run_and_a_totals_line(self):
-        text = ec.render(self.results)
-        self.assertEqual(sum(1 for l in text.splitlines() if l.startswith("| card-")), 4)
-        self.assertIn("| card-b | 1 | 3 | 4 | FAIL shape |", text)
-        self.assertIn("shape 3/4", text)
-        self.assertIn("cards passing 2/4", text)
+    def test_same_session_confirms_once_and_never_executes(self):
+        driver = FakeDriver()
+        case = ec.eval_cases.load_card(ec.REPO / 'evals/cards/s06-bed')
+        verdicts = {item: True for item in ec.criteria(case)}
+        with mock.patch.object(ec, 'judge', return_value=(verdicts, 0, '')) as judge:
+            row = ec.run_one(driver, case, 1, {})
+        judge.assert_called_once()
+        self.assertTrue(row.passed, row)
+        self.assertEqual(driver.messages, ['yes'])
+        self.assertEqual((row.wall_s, row.tokens, row.cost_usd), (2, 20, 0.5))
+        self.assertEqual((row.understanding, row.card), (FIRST, REVIEW))
 
-    def test_a_judge_failure_fails_the_card(self):
-        r = result("card-c", 1, 4, 4, judge={"done": False})
-        self.assertFalse(r.passed)
+    def test_never_send_yes_after_a_wrong_first_turn(self):
+        driver = FakeDriver()
+        driver.start = mock.Mock(return_value=mock.Mock(text=REVIEW, wall_s=1, tokens=10, cost_usd=0))
+        driver.reply = mock.Mock()
+        row = ec.run_one(driver, self.case, 1, {})
+        self.assertFalse(row.passed)
+        self.assertIn('premature-content', row.failed_rules)
+        driver.reply.assert_not_called()
 
+    def test_routing_preamble_is_visible_even_if_final_block_was_clean(self):
+        driver = FakeDriver()
+        driver.start = mock.Mock(return_value=mock.Mock(text=FIRST, all_text='Checking routes.\n' + FIRST,
+                                                       wall_s=1, tokens=1, cost_usd=0))
+        driver.reply = mock.Mock()
+        row = ec.run_one(driver, self.case, 1, {})
+        self.assertFalse(row.passed)
+        driver.reply.assert_not_called()
 
-class Expectations(unittest.TestCase):
-    def test_expect_json_becomes_checker_args(self):
-        args = ec.checker_args({"shape": 4, "runner_up": None, "parts": 2})
-        self.assertEqual((args.shape, args.runner_up, args.parts), (4, None, 2))
+    def test_every_conversation_has_semantic_checks_except_format_only_probes(self):
+        for suite in ('cards', 'parts', 'model-pick'):
+            for path in (ec.REPO / 'evals' / suite).glob('*/prompt.md'):
+                with self.subTest(case=path.parent.name):
+                    criteria = ec.criteria(ec.eval_cases.load_card(path.parent))
+                    if suite == 'model-pick':
+                        self.assertFalse(criteria)
+                    else:
+                        self.assertIn('understanding', criteria)
+                        self.assertIn('executor', criteria)
 
-    def test_the_raw_prompt_reaches_the_checker(self):
-        # The language and long-paste rules judge the card against the prompt Henry typed,
-        # without `/improve` and its flags; without it they silently check nothing.
-        args = ec.checker_args({"shape": 4}, "/improve !go 帮我修好\nsecond line")
-        self.assertEqual(args.prompt, "帮我修好\nsecond line")
+    def test_an_irrelevant_but_well_formatted_pair_fails_quality(self):
+        case = ec.eval_cases.load_card(ec.REPO / 'evals/cards/s06-bed')
+        row = ec.CardResult(case.name, 1, FIRST, [], {}, 1, 10, 0, REVIEW)
+        verdicts = {item: item != 'executor' for item in ec.criteria(case)}
+        with mock.patch.object(ec, 'judge', return_value=(verdicts, 0, '')):
+            result = ec.finish(case, row)
+        self.assertEqual(result.failed_rules, [])
+        self.assertFalse(result.passed)
 
-    def test_finish_checks_the_card_against_the_prompt_and_keeps_the_judges_answer(self):
-        case = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / "w-chinese")
-        row = ec.CardResult(case.name, 1, 4, 4, [], {}, 1.0, 10, 0.0, "/improve · Just do it (4)\n\nWhy: an English card.")
-        with mock.patch.object(ec, "judge", return_value=({"keep-a-sentence": True}, 0.01, "keep-a-sentence: PASS - ok")):
+    def test_multipart_requires_actual_asks_and_judges_dependencies(self):
+        case = ec.eval_cases.load_card(ec.REPO / 'evals/parts/m08-needs-the-other')
+        row = ec.CardResult('case', 1, FIRST, [], {}, 1, 10, 0, REVIEW)
+        with mock.patch.object(ec, 'judge', return_value=({'outcomes': False}, 0, '')) as judge:
             done = ec.finish(case, row)
-        self.assertIn("language", done.failed_rules)  # a Chinese prompt with an English card
-        self.assertEqual(done.judge_text, "keep-a-sentence: PASS - ok")
+        self.assertIn('missing compare', done.failed_rules)
+        self.assertIn('after', judge.call_args.args[0]['outcomes'])
+        self.assertFalse(done.passed)
 
 
 class FakeDriver:
@@ -142,7 +138,8 @@ class FakeDriver:
     class RateLimited(Exception):
         pass
 
-    def __init__(self, out=None, fail=(), on_start=None, limited=False):
+    def __init__(self, out=None, fail=(), on_start=None, limited=False, on_reply=None):
+        self.on_reply = on_reply
         self.out, self.fail, self.started, self.seen_on_disk = out, set(fail), [], []
         self.on_start, self.limited, self.cards_at_cleanup = on_start, limited, []
 
@@ -164,9 +161,16 @@ class FakeDriver:
         case = next(c for c in CASES if c in message.replace(" ", "-") or CASE_WORDS[c] in message)
         if case in self.fail:
             raise RuntimeError("Free usage limit reached")
-        shape = ec.eval_cases.load_card(ec.REPO / "evals" / "cards" / case).expect["shape"]
-        text = f"/improve · Shape ({shape}) · runner-up: none · Skill: none\n\nWhy: x"
-        return mock.Mock(text=text, wall_s=1.0, tokens=10, cost_usd=0.0)
+        self.messages = []
+        self.first = mock.Mock(text=FIRST, wall_s=1.0, tokens=10, cost_usd=0.0)
+        return self.first
+
+    def reply(self, previous, message):
+        assert previous is self.first
+        self.messages.append(message)
+        if self.on_reply:
+            self.on_reply()
+        return mock.Mock(text=REVIEW, wall_s=1.0, tokens=10, cost_usd=0.5)
 
 
 CASES = ["s06-bed", "s12-dead-code"]
@@ -193,7 +197,7 @@ class Revision(unittest.TestCase):
 
 class Unjudged(unittest.TestCase):
     def row(self, **k):
-        base = dict(case="c", run=1, expected_shape=4, actual_shape=4, failed_rules=[], judge={}, wall_s=1.0,
+        base = dict(case="c", run=1, understanding=FIRST, failed_rules=[], judge={}, wall_s=1.0,
                     tokens=1, cost_usd=0.0, card="x")
         base.update(k)
         return ec.CardResult(**base)
@@ -286,7 +290,7 @@ class CardOnly(unittest.TestCase):
         self.assertEqual(opts.model, "claude-haiku-5-5")
         self.assertEqual(opts.tools, list(ec.CARD_TOOLS))
         self.assertEqual(opts.allowed_tools, list(ec.CARD_TOOLS))
-        self.assertFalse(opts.persist)
+        self.assertTrue(opts.persist)
 
     def test_a_driver_without_those_options_keeps_its_own(self):
         self.assertEqual(ec.card_options(FakeDriver(), None).model, "fake")
@@ -424,7 +428,7 @@ class SavedAsItGoes(unittest.TestCase):
         judge = mock.Mock(return_value=({"item": True}, 0.01, "item: PASS - ok"))
         with mock.patch.object(ec.eval_cases, "load_card", side_effect=with_items), \
              mock.patch.object(ec, "judge", judge):
-            self.run_main(FakeDriver(on_start=stop), judge_patch=False)
+            self.run_main(FakeDriver(on_reply=stop), judge_patch=False)
             judge.assert_not_called()
             self.assertTrue((self.out / "card-s06-bed-run1.txt").exists())
             report = (self.out / "report.md").read_text(encoding="utf-8")
@@ -454,112 +458,3 @@ class SavedAsItGoes(unittest.TestCase):
         self.run_main(again, runs=2)
         self.assertEqual(len(again.started), 2)
         self.assertIn("| card-s06-bed | 2 |", (self.out / "report.md").read_text(encoding="utf-8"))
-
-
-MULTI = "/improve · 3 parts\n\nWhy: x"
-
-
-def split_result(case, run, parts, count=True, merges=True, order=True):
-    r = result(case, run, None, None)
-    r.expected_parts, r.actual_parts = 3, parts
-    r.split = {"count": count, "merges": merges, "order": order, "lines": True, "cause proof": True}
-    return r
-
-
-class SplitScores(unittest.TestCase):
-    """Ticket 19's bold target: part count, merges and order right on every card of the labelled set."""
-
-    def test_parts_on_the_card(self):
-        self.assertEqual(ec.card_parts(MULTI), 3)
-        self.assertEqual(ec.card_parts(CARD4), 1)
-        self.assertIsNone(ec.card_parts("no card here"))
-
-    def test_scores_come_from_the_part_rules(self):
-        expect = {"parts": 3, "asks": {"a": "a"}, "groups": [["a"]]}
-        self.assertEqual(ec.split_scores(expect, ["part-order", "no-caps"]),
-                         {"count": True, "merges": True, "order": False, "lines": True, "cause proof": True})
-        self.assertEqual(ec.split_scores({"shape": 4, "parts": 1}, ["part-order"]), {})
-
-    def test_no_card_scores_nothing_right(self):
-        expect = {"parts": 3, "asks": {"a": "a"}, "groups": [["a"]]}
-        self.assertEqual(ec.split_scores(expect, ["session"]), {"count": False, "merges": False, "order": False, "lines": False,
-                                                                   "cause proof": False})
-
-    def test_totals_and_table(self):
-        results = [split_result("card-m01", 1, 3), split_result("card-m01", 2, 2, count=False, merges=False),
-                   split_result("card-m02", 1, 3, order=False)]
-        t = ec.totals(results)
-        self.assertEqual(t["split"], (1, 3))
-        self.assertEqual(t["shape"], (0, 0))  # split cases label no single shape
-        text = ec.render(results)
-        self.assertIn("| card-m01 | 2 | 3 | 2 | no | yes |", text)
-        self.assertIn("count, merges, order, part lines and cause proof right 1/3", text)
-
-    def test_shape_only_tables_stay_as_they_were(self):
-        self.assertNotIn("merges", ec.render([result("card-a", 1, 4, 4)]))
-
-
-class CardDriver:
-    """A driver whose session returns a fixed card: run_one end to end with no model."""
-
-    class Options:
-        pass
-
-    def __init__(self, card):
-        self.card = card
-
-    def new_sandbox(self, practice):
-        return "sandbox"
-
-    def remove_sandbox(self, sandbox):
-        pass
-
-    def start(self, message, sandbox, options):
-        from types import SimpleNamespace
-        return SimpleNamespace(text=self.card, wall_s=1.0, tokens=10, cost_usd=0.0)
-
-
-class RunOne(unittest.TestCase):
-    def setUp(self):
-        import sys
-        from pathlib import Path
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import test_check_card
-        self.tc = test_check_card
-        import eval_cases
-        self.cases = eval_cases
-
-    def case(self, expect, message="/improve find out why the region lines miss Revenue, fix it, and update the README"):
-        return self.cases.CardCase(dir=None, name="card-x", message=message, expect=expect, judge_items={})
-
-    def test_split_case_is_scored_from_the_card(self):
-        r = ec.run_one(CardDriver(self.tc.MULTI_CARD), self.case(dict(self.tc.MULTI_EXPECT)), 1, {})
-        self.assertEqual((r.expected_parts, r.actual_parts), (3, 3))
-        self.assertEqual(r.split, {"count": True, "merges": True, "order": True, "lines": True, "cause proof": True})
-        self.assertTrue(r.passed, r.failed_rules)
-
-    def test_wrong_order_is_scored(self):
-        expect = dict(self.tc.MULTI_EXPECT, after=[["readme", "cause"]])
-        r = ec.run_one(CardDriver(self.tc.MULTI_CARD), self.case(expect), 1, {})
-        self.assertEqual(r.split, {"count": True, "merges": True, "order": False, "lines": True, "cause proof": True})
-
-    def test_a_skipped_rule_does_not_fail_the_card(self):
-        # A case that doesn't say whether the work changes code skips the fix-it rule; that is no failure.
-        r = ec.run_one(CardDriver(self.tc.GOOD_CARD), self.case({"shape": 4},
-                       "/improve add a --verbose flag to cli.py that prints each row"), 1, {})
-        self.assertNotIn("fix-it-lines", r.failed_rules)
-        self.assertEqual(r.failed_rules, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-class PartsFixtureExpectations(unittest.TestCase):
-    """A part case's expectation follows the spec: a prompt that names the passing test which proves it already has
-    its Done means, so its card is labelled already strong."""
-
-    def test_m04_names_its_passing_test_so_it_is_already_strong(self):
-        case = Path(__file__).resolve().parent.parent / "evals" / "parts" / "m04-one-check-proves-two"
-        self.assertIn("get test_region_totals_add_up_to_revenue passing", (case / "prompt.md").read_text(encoding="utf-8"))
-        self.assertIs(json.loads((case / "expect.json").read_text(encoding="utf-8")).get("already_strong"), True)

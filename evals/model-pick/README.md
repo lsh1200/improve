@@ -1,8 +1,7 @@
-# Model pick (ticket 16)
+# Compare model behavior
 
-Six saved-style card prompts on the practice project, used to choose the free OpenCode model for sessions under
-test: every candidate runs each once and is scored on card-checker passes (no judge items, so no judge calls).
-One is a multi-line paste (`pick-paste`), one is Chinese (`pick-chinese`). Every card is expected as shape 4,
-the only shape on this branch; tickets 17 and 19 add the shapes, so update `expect.json` when they land.
+Run the same six synthetic requests on each candidate. The runner checks both the interpretation and the confirmed review, including one multi-line paste and one Chinese request. No judge calls for this set. Inspect the actual prompts before choosing a model. A format pass does not establish quality.
 
-    python tests/eval_cards.py evals/model-pick --runs 1 --model opencode/<model>
+```bash
+python tests/eval_cards.py evals/model-pick --runs 1 --model opencode/<model>
+```

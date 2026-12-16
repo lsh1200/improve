@@ -45,11 +45,21 @@ class RealSuite(unittest.TestCase):
         for case in cases:
             self.assertEqual(ec.lint_card(case), [], case.name)
 
+    def test_comparisons_send_only_the_raw_ask(self):
+        pairs = json.loads(ec.read(EVALS / 'comparisons.json'))
+        cases = ec.comparison_cases()
+        self.assertEqual(len(cases), len(pairs))
+        for case, pair in zip(cases, pairs):
+            self.assertEqual(case.message, '/improve ' + pair['raw'])
+            self.assertIn(json.dumps(pair['v1'], ensure_ascii=False), case.judge_items['executor'])
+            self.assertNotIn(pair['difference'], str(case.judge_items))
+            self.assertEqual('uncapped' in case.judge_items, 'optimization' in pair)
+
     def test_card_case_loads_expectations_and_message(self):
         case = ec.load_card(EVALS / "cards" / "add-top-option")
         self.assertEqual(case.name, "card-add-top-option")
         self.assertTrue(case.message.startswith("/improve add a --top N option"))
-        self.assertEqual(case.expect["shape"], 4)
+        self.assertEqual(case.expect["language"], "en")
         self.assertIn("checkable-done", case.judge_items)
         self.assertNotIn("card-shown", case.judge_items)  # a regex grader, not a judge item
 
@@ -105,22 +115,18 @@ class LintCatchesBrokenCases(unittest.TestCase):
         (case / "scaffold.sh").write_text("#!/usr/bin/env bash\ncp -r ../../practice/. .\n", encoding="utf-8")
         self.assertTrue(any("scaffold" in m for m in ec.lint_card(case)))
 
-    def test_card_case_without_shape(self):
+    def test_card_case_needs_a_language_not_a_route(self):
         case = self.card()
-        (case / "expect.json").write_text(json.dumps({"parts": 1}), encoding="utf-8")
-        self.assertTrue(any("shape" in m for m in ec.lint_card(case)))
+        (case / "expect.json").write_text(json.dumps({"shape": 4}), encoding="utf-8")
+        self.assertTrue(any("language" in m for m in ec.lint_card(case)))
 
-    def test_card_case_without_changes_code(self):
-        # Without it the checker cannot grade the fix-it rule and the card is reported incomplete.
-        case = self.card()
-        (case / "expect.json").write_text(json.dumps({"shape": 4, "parts": 1}), encoding="utf-8")
-        self.assertTrue(any("changes_code" in m for m in ec.lint_card(case)))
-
-    def test_every_card_case_says_whether_it_changes_code(self):
-        for case in sorted(p for d in ("cards", "model-pick") for p in (ec.EVALS / d).iterdir()):
-            if (case / "expect.json").exists():
-                expect = json.loads((case / "expect.json").read_text(encoding="utf-8"))
-                self.assertIsInstance(expect.get("changes_code"), bool, case.name)
+    def test_speed_cases_cover_exact_user_wording(self):
+        for name, raw in [('plain-speed', 'make this faster'),
+                          ('intense-speed', 'make this insanely fast, 10,000× or more')]:
+            case = ec.load_card(EVALS / 'cards' / name)
+            self.assertEqual(case.message, '/improve ' + raw)
+            self.assertIn('optimization', case.expect)
+            self.assertIn('explain-number', case.judge_items)
 
     def test_card_case_without_the_card_shown_grader(self):
         case = self.card()

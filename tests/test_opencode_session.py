@@ -195,6 +195,11 @@ class ProviderFile(unittest.TestCase):
 
 
 class Sandbox(unittest.TestCase):
+    def test_reply_cases_can_start_with_an_empty_project(self):
+        sbx = oc.new_sandbox()
+        self.addCleanup(oc.remove_sandbox, sbx)
+        self.assertEqual(subprocess.check_output(['git', 'ls-tree', '--name-only', 'HEAD'], cwd=sbx), b'')
+
     def test_skill_installed_and_no_foreign_context_above(self):
         root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))
         try:
@@ -369,9 +374,7 @@ class OutsideHome(unittest.TestCase):
 
 
 class SlashExpansion(unittest.TestCase):
-    # Claude Code turns `/improve ...` into the skill's text plus the arguments before the model sees it. OpenCode
-    # does not, and free models often never open the skill, so a card test would measure skill discovery instead
-    # of the skill. The driver expands it the way Claude Code does.
+    # Synthetic expansion must preserve the argument text. Only native tests exercise host parsing.
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="oc-test-", dir=oc.sandbox_root() if oc.sandbox_root().exists() else None))
         self.sbx = self.root / "project"
@@ -387,6 +390,23 @@ class SlashExpansion(unittest.TestCase):
         self.assertNotIn("name: improve", sent)
         self.assertIn("Rewrite the prompt.", sent)
         self.assertTrue(sent.endswith("ARGUMENTS: fix this:\n\nline 2"))
+
+    def test_preserve_control_spelling_and_position(self):
+        for args in ('!go task', r'\!go task', '"!go" task', 'task !go', 'notes:\n!go task',
+                     '!go !inv test task', '!inventory !go test task'):
+            with self.subTest(args=args):
+                sent, expanded = oc.expand_skill('/improve ' + args, self.sbx)
+                self.assertTrue(expanded)
+                self.assertEqual(sent.split('ARGUMENTS: ', 1)[1], args)
+
+    def test_in_place_arguments_are_verbatim_and_never_expanded_twice(self):
+        (self.sbx / oc.SKILL_SUBDIR / "SKILL.md").write_text(
+            "Before\nARGUMENTS: $ARGUMENTS\nAfter", encoding="utf8")
+        for args in ('--go draft', r'\!go task', '"--go" task', 'notes:\n!go $ARGUMENTS', ''):
+            with self.subTest(args=args):
+                sent, expanded = oc.expand_skill('/improve ' + args, self.sbx)
+                self.assertTrue(expanded)
+                self.assertEqual(sent.split('\n\n', 1)[1], 'Before\nARGUMENTS: ' + args + '\nAfter')
 
     def test_replies_and_other_text_go_as_they_are(self):
         self.assertEqual(oc.expand_skill("1", self.sbx), ("1", False))

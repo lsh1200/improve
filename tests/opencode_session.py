@@ -404,7 +404,7 @@ def new_sandbox(files=None, parent=None, scaffold=None):
         f.write("\n.claude/\n.improve-data/\n")
     if not made_history:
         subprocess.run(git + ["add", "-A"], cwd=sandbox, check=True)
-        subprocess.run(git + ["commit", "-qm", "start"], cwd=sandbox, check=True)
+        subprocess.run(git + ["commit", "--allow-empty", "-qm", "start"], cwd=sandbox, check=True)
     return sandbox
 
 
@@ -586,7 +586,7 @@ SLASH = re.compile(r"\s*/improve(?:\s+(.*))?\Z", re.DOTALL)
 
 
 def expand_skill(message, sandbox):
-    """`/improve <args>` as Claude Code sends it to the model: the skill's body (frontmatter dropped) under its base
+    """`/improve <args>` as a synthetic message, not a test of native slash handling: the skill's body (frontmatter dropped) under its base
     folder, then `ARGUMENTS: <args>`. OpenCode passes `/improve ...` on as plain text and leaves it to the model to
     find the skill, which several free models never do (model pick, 2026-12-09). Returns (text to send, expanded?)."""
     m = SLASH.match(message)
@@ -595,7 +595,12 @@ def expand_skill(message, sandbox):
     skill_dir = Path(sandbox) / SKILL_SUBDIR
     text = (skill_dir / "SKILL.md").read_text(encoding="utf-8").replace("\r\n", "\n")
     body = re.sub(r"\A---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL).strip()
-    return f"Base directory for this skill: {skill_dir}\n\n{body}\n\nARGUMENTS: {m.group(1) or ''}", True
+    args = m.group(1) or ""
+    if "$ARGUMENTS" in body:
+        body = body.replace("$ARGUMENTS", args)
+    else:
+        body += "\n\nARGUMENTS: " + args
+    return f"Base directory for this skill: {skill_dir}\n\n{body}", True
 
 
 def _save_transcript(options, text):

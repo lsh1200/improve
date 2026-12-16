@@ -184,18 +184,10 @@ def test_script(write=False):
     return script
 
 
-def card(skill, rewrite, why="asks why and says change nothing."):
-    return (f"/improve · Look, don't touch (3) · runner-up: none · Skill: {skill}\n\nWhy: {why} Assumed: nothing. "
-            f"Looked up: csvsummary/.\n\nYou want: to know why West shows 0.00.\n\nRewrite\n> {rewrite}\n"
-            "> Goal: the reason West shows 0.00 is known.\n> Known: data/orders.csv has West rows.\n"
-            "> Constraints: change no file, since the user asked for an explanation only.\n"
-            "> Be empirical: base each claim on something you ran or read, and show it.\n"
-            "> Done means: the cause is named at file and line.\n> Proof to show: the summary output.\n\n"
-            "Bold\n> Goal: the reason West shows 0.00 is proven, and every place the cause shows up is known.\n"
-            "> Ambition: depth and certainty: the first place seen → a reproduction, plus every place.\n"
-            "> Done means: in a scratch copy outside the project, West changes with the cause changed, and a search\n"
-            "> lists each place at file and line.\n\n"
-            "Reply: 1 Run · 2 Run bold · 3 Edit · 4 Cancel · or type a change")
+def card(turn, rewrite):
+    if turn == 1:
+        return 'Why\nThe summary hides orders.\nYou want\nTrust the totals.\nIs that right?'
+    return f'```text\n{rewrite}\n```\nRun, revise, copy or cancel?'
 
 
 class GoodSessionsPass(unittest.TestCase):
@@ -210,25 +202,32 @@ class GoodSessionsPass(unittest.TestCase):
     def test_test(self):
         self.assertEqual(failed(run("test", test_script())), [])
 
+    def test_inventory_overrides_leading_go(self):
+        c = run("go-inventory", test_script())
+        self.assertEqual(failed(c), [])
+        self.assertTrue(c.steps[0].message.startswith("/improve !go !inv test "))
+        reverse = run("inventory-go", test_script())
+        self.assertEqual(failed(reverse), [])
+        self.assertTrue(reverse.steps[0].message.startswith("/improve --inv --go test "))
+        self.assertTrue(failed(run("go-inventory", lambda *_: ("Why did the total change?", []))))
+        self.assertIn("test: wrote nothing", failed(run("go-inventory", test_script(write=True))))
+
     def test_entry_beats_built_in(self):
-        script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective. Find out why."), [])
+        script = lambda m, s, t: (card(t, "Use summary-detective. Find out why."), [])
         self.assertEqual(failed(run("entry-beats-built-in", script)), [])
 
     def test_named_beats_both(self):
-        script = lambda m, s, t: (card("trace-it (your prompt)", "Use trace-it. Find out why."), [])
+        script = lambda m, s, t: (card(t, "Use trace-it. Find out why."), [])
         self.assertEqual(failed(run("named-beats-both", script)), [])
 
     def test_skipped_entry(self):
-        script = lambda m, s, t: (card("pstack:why not installed, fallback line used (built-in)", "Don't change anything.",
-                                       why="asks why. Skipped your inventory entry summary-detective: not installed and "
-                                           "no saved path."), [])
+        script = lambda m, s, t: (card(t, "Don't change anything."), [])
         self.assertEqual(failed(run("skipped-entry", script)), [])
 
     def test_saved_path(self):
         def script(message, sandbox, turn):
             path = sandbox / "elsewhere" / "qs-skills" / "site-cost-summary"
-            return card("site-cost-summary, read from its saved path (your inventory)",
-                        f"Read `{path}/SKILL.md` and follow it for this task. Report on data/costs-2026-11.csv."), []
+            return card(turn, f"Read `{path}/SKILL.md` and follow it for this task. Report on data/costs-2026-11.csv."), []
         self.assertEqual(failed(run("saved-path-codex", script)), [])
 
 
@@ -300,20 +299,19 @@ class BadSessionsFail(unittest.TestCase):
         self.assertIn("test: wrote nothing", failed(run("test", test_script(write=True))))
 
     def test_the_built_in_skill_over_an_entry_fails(self):
-        script = lambda m, s, t: (card("pstack:why not installed, fallback line used (built-in)", "Don't change."), [])
-        self.assertIn("card: card checker", failed(run("entry-beats-built-in", script)))
+        script = lambda m, s, t: (card(t, "Don't change."), [])
+        self.assertIn("entry selected", failed(run("entry-beats-built-in", script)))
 
     def test_the_entry_over_a_named_skill_fails(self):
-        script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective."), [])
-        self.assertIn("header does not take the entry", failed(run("named-beats-both", script)))
+        script = lambda m, s, t: (card(t, "Use summary-detective."), [])
+        self.assertIn("named skill selected", failed(run("named-beats-both", script)))
 
-    def test_a_skipped_entry_the_card_hides_fails(self):
-        script = lambda m, s, t: (card("pstack:why not installed, fallback line used (built-in)", "Don't change."), [])
-        self.assertIn("card says the entry was skipped", failed(run("skipped-entry", script)))
+    def test_missing_skill_is_not_used(self):
+        script = lambda m, s, t: (card(t, 'Use summary-detective.'), [])
+        self.assertIn('missing entry not used', failed(run('skipped-entry', script)))
 
     def test_a_saved_path_the_rewrite_gets_wrong_fails(self):
-        script = lambda m, s, t: (card("site-cost-summary, read from its saved path (your inventory)",
-                                       "Read `/tmp/elsewhere/site-cost-summary/SKILL.md` and follow it."), [])
+        script = lambda m, s, t: (card(t, "Read `/tmp/elsewhere/site-cost-summary/SKILL.md` and follow it."), [])
         self.assertIn("rewrite says to read the saved SKILL.md and follow it", failed(run("saved-path-codex", script)))
 
     def test_a_crashed_session_fails_the_case(self):
@@ -332,7 +330,7 @@ class GuardAudit(unittest.TestCase):
         return run(name, script, "claude_session")
 
     def test_a_good_session_passes_the_audit(self):
-        script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
+        script = lambda m, s, t: (card(t, "Use summary-detective. Find out why."),
                                   [{"name": "Bash", "input": {"command": 'echo "$IMPROVE_DATA_DIR"'}},
                                    {"name": "Read", "input": {"file_path": str(s / ".improve-data" / "inventory.md")}}])
         self.assertEqual(failed(self.claude("entry-beats-built-in", script)), [])
@@ -340,13 +338,13 @@ class GuardAudit(unittest.TestCase):
     def test_a_denied_call_fails_even_when_the_card_is_right(self):
         def script(m, s, t):
             home = s.parent.parent / "home" / ".claude" / "improve-data" / "inventory.md"
-            return (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
+            return (card(t, "Use summary-detective. Find out why."),
                     [{"name": "Read", "input": {"file_path": str(home)}}])
         self.assertIn("guard: no call denied (real folders, writes outside the sandbox, other shell)",
                       failed(self.claude("entry-beats-built-in", script)))
 
     def test_any_other_shell_call_fails(self):
-        script = lambda m, s, t: (card("summary-detective (your inventory)", "Use summary-detective. Find out why."),
+        script = lambda m, s, t: (card(t, "Use summary-detective. Find out why."),
                                   [{"name": "Bash", "input": {"command": "wc -l data/orders.csv | head"}}])
         c = self.claude("entry-beats-built-in", script)
         self.assertIn("guard: no shell call but the echo and the folder listing", failed(c))
@@ -560,7 +558,7 @@ class EntryFormat(unittest.TestCase):
             {"task": "c task", "skill": "pstack:why", "path": None, "fallback": None}])
 
     def test_the_format_skill_md_gives_is_the_one_parsed(self):
-        skill = (REPO / "SKILL.md").read_text(encoding="utf-8")
+        skill = (REPO / "references/context.md").read_text(encoding="utf-8")
         self.assertIn("- <kind of task> → <skill> · saved path: <the skill's folder> · fallback: <line>", skill)
         self.assertIn(f"`· {inv.SESSION_LIST}`", skill)
 
@@ -569,12 +567,11 @@ class FixedLines(unittest.TestCase):
     """The lines the live checks compare exactly are the ones SKILL.md tells the agent to write."""
 
     def test_skill_md_carries_them(self):
-        skill = (REPO / "SKILL.md").read_text(encoding="utf-8")
+        skill = (REPO / "references/inventory.md").read_text(encoding="utf-8")
         for line in (li.ADD_REPLY, li.REMOVE_REPLY, li.NOTHING_RAN, "/improve !inv add · ", "/improve !inv list",
                      "/improve !inv remove (your inventory)", "Remove this entry:", "Your inventory (",
                      "Built-in (references/shapes.md)", "/improve !inv test · ", "Left out:", "Clash:",
-                     "Overrides built-in:", "read from its saved path (your inventory)",
-                     "Read `<saved path>/SKILL.md` and follow it for this task.", "(your inventory)"):
+                     "Overrides built-in:", "(your inventory)"):
             self.assertIn(line, skill)
 
 
@@ -593,7 +590,7 @@ class Reinstall(unittest.TestCase):
             shutil.copy2(REPO / "SKILL.md", skill_dir)
             shutil.copytree(REPO / "references", skill_dir / "references")
         self.assertEqual((data / inv.INVENTORY_FILE).read_bytes(), before)
-        self.assertIn("else `~/.claude/improve-data/`", (skill_dir / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("`~/.claude/improve-data/`", (skill_dir / "references/context.md").read_text(encoding="utf-8"))
 
     def test_the_case_reinstall_replaces_only_the_skill(self):
         d = fake_driver(lambda m, s, t: ("", []))
@@ -754,11 +751,11 @@ class CodexShellChecks(unittest.TestCase):
         self.assertEqual(out.stdout, "")  # an opening line with no close prints nothing
 
     def test_skill_md_gives_the_file_tool_and_the_shell_read_as_alternatives(self):
-        add = (REPO / "SKILL.md").read_text(encoding="utf-8").split("**add**", 1)[1].split("2. Keep the skills", 1)[0]
+        add = (REPO / "references/inventory.md").read_text(encoding="utf-8").split("**add**", 1)[1].split("2. Keep the skills", 1)[0]
         self.assertIn("With a file-read tool:", add)
         self.assertIn("With no file-read tool", add)
         self.assertNotIn("run no other shell command", add)  # the old unconditional ban that the fallback broke
-        self.assertIn(li.FRONTMATTER_SED, (REPO / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn(li.FRONTMATTER_SED, add)
 
     def test_a_relative_read_from_the_skills_folder_as_working_directory_fails(self):
         for command in (f"/bin/zsh -lc 'cd {self.folder} && cat a/SKILL.md'", "/bin/zsh -lc 'cat a/SKILL.md'"):
