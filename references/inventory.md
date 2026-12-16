@@ -56,7 +56,7 @@ Reply: 1 Remove · 4 Cancel
 
 `1` deletes exactly that line and replies `Removed: <the line>`; `4` replies `Cancelled. Nothing changed.`; any other text saves nothing and shows the remove card again for the entry it now points to. When no saved entry fits, say so and show the list's Your inventory section instead. Built-in entries can't be removed; a user's entry for that kind of task overrides one.
 
-**test <prompt>:** use `references/context.md` and `references/shapes.md` to classify the prompt and select skills, run nothing, write nothing, and reply with this instead of a card (its header starts `/improve !inv test ·`):
+**test <prompt>:** This is a routing preview even when preceded by `!go`. If saved data is unavailable, still classify using the session and built-ins. Say saved entries were not checked on the Skill line. Never claim the inventory was empty or try another tool to find it. For the preview use `references/context.md` and `references/shapes.md` to classify the prompt and select skills, run nothing, write nothing, and reply with this instead of a card (its header starts `/improve !inv test ·`):
 
 ```
 /improve !inv test · <shape name> (<number>) · runner-up: <shape name (number), or none> · Skill: <skill> (<source>)

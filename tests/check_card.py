@@ -33,11 +33,16 @@ def understand(text, language='en'):
     m = FIRST.fullmatch(plain)
     if not m or not all(v.strip() for v in m.groups()):
         errors.append('why-outcome-confirm')
+    elif re.search(r'\?(?=\s|$)|？', m['want']):
+        errors.append('extra-question')
     elif m['why'].rstrip().endswith(('?', '？')):
         errors.append('why-is-a-question')
     elif not re.search(r'right|correct|sound|confirm|match|change|miss|capture|accurate|is that|what you|'
                        r'which|should|would you|do you|对|對|是|吗|嗎|改|符合|确认|確認', m['question'], re.I):
         errors.append('confirmation')
+    if m and re.match(r'(?:you|they) (?:could|should|can) (?:clarify what|name (?:the part|what)|'
+                      r'confirm (?:that the goal is|which reading))\b', m['want'].strip(), re.I):
+        errors.append('clarification-as-outcome')
     question = m['question'] if m else ''
     if re.search(r'\b(?:proceed|run (?:it|this|the task)|go ahead|start (?:now|work|the task)|'
                  r'take the prompt|cancel|execute)\b|(?:是否|要我|现在|現在|直接|立即|确认后|確認後)(?:执行|執行|运行|運行|开始|開始)',
@@ -103,7 +108,8 @@ def optimization(body, intensity='', multiplier=''):
         'keep-going': r'beyond|further|keep (?:pushing|going|looking|improving)|don.t stop|next (?:limit|bottleneck)|past (?:that|the target|the milestone)',
         'open-method': r'approach|rethink|reinvent|redesign|replace|whatever|better way|free to|question|reconsider|start over',
         'fair-comparison': r'baseline|before and after|before/after|like.for.like|same (?:conditions|workload)',
-        'real-work': r'real[ -](?:work|jobs|use|data|inputs|tasks|files)|representative|actual (?:work|use)|end.to.end',
+        'real-work': r'\breal(?:istic)?[ -](?:work|jobs|use|data|inputs|tasks|files|exports)'
+                     r'|representative|actual (?:work|use)|end.to.end',
         'evidence': r'measur|verify|observed|time (?:it|the)|report',
     }
     errors.extend(name for name, pattern in markers.items() if not re.search(pattern, text))
@@ -111,7 +117,7 @@ def optimization(body, intensity='', multiplier=''):
         errors.append('claimed-result')
     limits = re.sub(r"\b(?:do not|don['’]t|never) stop\b", 'continue', text)
     if re.search(r'\b(?:cap at|capped at|at most|stop (?:at|once|when)|no more than|up to)\s+(?:the target|\d+\s*[x×])|'
-                 r'\b(?:use only|only use|only these|exactly these|only benchmark|do not (?:change|rethink)|no other methods|stop there|then stop|the maximum is)', limits):
+                 r'\b(?:use only|only use\b|only these|exactly these|only benchmark|do not (?:change|rethink)|no other methods|stop there|then stop|the maximum is)', limits):
         errors.append('closed-search')
     return errors
 

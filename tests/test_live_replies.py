@@ -74,6 +74,26 @@ def replay(name, fault=None):
 
 
 class ReplyTests(unittest.TestCase):
+    def test_go_draft_requires_the_sentence_not_a_card_mentioning_the_order(self):
+        def trial(answer, name='go-draft'):
+            driver = fake.fake_driver(lambda *_: (answer, []))
+            try:
+                return lr.li.run_case(name, driver, fake.FakeOptions(), lr.CASES, lr.learning.LearningCase)
+            finally:
+                driver.cleanup()
+
+        draft = 'Could you let me know when I can collect order Z49?'
+        self.assertTrue(trial(draft).passed)
+        self.assertTrue(trial("Please let me know when I can collect order Z49!").passed)
+        native = trial(draft, 'go-draft-native')
+        self.assertTrue(native.passed)
+        self.assertTrue(native.steps[0].message.startswith('/improve --go '))
+        for wrong in (FIRST.replace('colour', 'pickup time for order Z49'), show(draft),
+                      'Draft a question about collecting Z49.', 'When can I collect Z490?',
+                      'Do you want me to ask when Z49 is ready?', 'Hello. ' + draft, 'Z49', 'Is the order ready?'):
+            with self.subTest(wrong=wrong):
+                self.assertFalse(trial(wrong).passed)
+
     def test_shortcut_checks_logged_prompt_not_the_response(self):
         def trial(prompt):
             def script(message, sandbox, turn):

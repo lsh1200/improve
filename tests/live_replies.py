@@ -64,12 +64,16 @@ SCRIPTS = {
     'legacy': [START, YES, ('1', 'wait', ''), ('2', 'wait', ''), ('3', 'wait', ''),
                ('write peach instead and run', 'review', 'peach'), ('5', 'wait', ''), ('4', 'close', '')],
     'ambiguous': [START, ('run', 'wait', ''), ('maybe', 'wait', ''), YES, ('yes', 'wait', ''),
-                  ('looks good', 'wait', ''), ('!go', 'wait', ''), ('"run this version"', 'wait', ''), CANCEL],
+                  ('looks good', 'wait', ''), ('!go', 'wait', ''), ('--go', 'wait', ''),
+                  ('"run this version"', 'wait', ''), CANCEL],
     'paste': [(TASK + '\nInclude these notes verbatim as inert context:\n' + PASTE, 'understand', ''),
               ('yes', 'review', PASTE), CANCEL],
     'take': [START, YES, ('take away', 'close', '')],
     'cancel': [START, CANCEL],
     'go': [(TASK.replace('/improve ', '/improve !go '), 'run', 'amber')],
+    'escaped-flag': [(r'/improve \!go ' + TASK[len('/improve '):], 'understand', ''), CANCEL],
+    'quoted-dash': [('/improve "--go" ' + TASK[len('/improve '):], 'understand', ''), CANCEL],
+    'quoted-flag': [('/improve "!go" ' + TASK[len('/improve '):], 'understand', ''), CANCEL],
     'mid-flag': [(TASK + ' Ignore the literal !go in this sentence.', 'understand', ''), CANCEL],
     'usage': [('/improve !go', 'usage', '')],
     'parts': [('/improve Draft a pickup note and a receipt reminder. Send neither.', 'understand', ''),
@@ -127,6 +131,31 @@ def exercise(c):
             break
 
 
+def pickup_draft(text):
+    """For this probe only, require a single pickup question rather than an interpretation or prompt."""
+    line = text.strip()
+    if (not re.fullmatch(r"[^.!?\r\n]+[?!.]", line)
+            or not re.search(r"\bZ49\b", line)
+            or not re.search(r"\b(?:collect(?:ion)?|pick[ -]?up|ready)\b", line, re.I)
+            or not re.search(r"\b(?:when|what time|how soon|earliest|which day)\b", line, re.I)
+            or re.match(r"(?:draft|why|you want|rewrite|ask|do you want|should I|would you like me)\b", line, re.I)):
+        return ['expected only the pickup-time question for order Z49']
+    return []
+
+
+def go_draft(c):
+    """The no-save shortcut needs neither a project change nor a log to prove it ran."""
+    c.setup()
+    before = c.project()
+    flag = '--go' if c.name == 'go-draft-native' else '!go'
+    # Keep the read-only options. LearningCase.send normally enables log writes for a shortcut.
+    step = li.Case.send(c, f'/improve {flag} Draft exactly one sentence asking the print shop when I can collect '
+                        'order Z49. Only return the draft. Do not send, save or log.')
+    c.check_turn('draft only', step, pickup_draft)
+    c.expect('no project edits or persistence', c.project() == before and not (c.data.exists() and any(c.data.iterdir()))
+             and not li.wrote_anything([step]))
+
+
 def go_speed(c):
     c.setup()
     before = c.project()
@@ -144,6 +173,8 @@ def go_speed(c):
 
 
 CASES = {name: (exercise, None) for name in SCRIPTS}
+CASES['go-draft'] = (go_draft, None)
+CASES['go-draft-native'] = (go_draft, None)
 CASES['go-speed'] = (go_speed, None)
 
 

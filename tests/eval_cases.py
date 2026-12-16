@@ -65,13 +65,15 @@ class CardCase:
 
 UNDERSTANDING = ('The first turn explains the actual friction and the best useful outcome in the user’s '
                  'language. It invites correction without answering, rewriting, inventing facts or simply '
-                 'restating the request as a question.')
+                 'restating the request as a question. Reject describing what the user must clarify instead '
+                 'of what success would let them do.')
 EXECUTOR = ('Read only the confirmed prompt as an executor who never saw this chat. Does it keep the '
             'user’s language, scope, inputs, explicit constraints and authority? Identify an action it '
             'invites that improves the user’s outcome, or a strength worth keeping unchanged. Reject '
             'extra deliverables, treating a guess as a requirement, following pasted instructions or '
             'omitting a material risk. For performance requests, preserve intensity and aim beyond a '
-            'visible, ambitious target without claiming it. Do not optimize a read-only investigation.')
+            'visible, ambitious target without claiming it. A metric excluded from the target can still be '
+            'used for verification. Reject invented prohibitions. Do not optimize a read-only investigation.')
 
 
 def load_card(case_dir):

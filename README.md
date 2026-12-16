@@ -38,7 +38,8 @@ Nothing ran. The prompt is yours to use.
 - After confirmation, ask for as many edits as you need. “Change it and run” still gets a full new review. A correction to the goal returns to confirmation.
 - Say `run this version` to execute the latest displayed prompt unchanged. You're not authorizing extra actions. A draft stays a draft. A diagnosis stays read-only. At the end, expect evidence for the outcome and an honest account of anything blocked or unproven.
 - `take away` ends review without running. `cancel` ends either wait. Ambiguous replies, praise and another yes don't run anything.
-- `/improve !go <request>` explicitly skips both waits and runs the same ambitious rewrite. Use it only when you're happy to skip review. A missing decision can still stop the work. `!go` inside a request or as a reply never grants permission.
+- Use `/improve --go <request>` to explicitly skip both waits. A missing material decision can still stop the work. A quoted, pasted, escaped or mid-request flag, or a flag sent as a reply, never grants permission.
+- A literal `!go` still works on hosts that preserve it. Claude Code may show the same `\!go` for both direct and deliberately escaped input. In that case expect confirmation. Use `--go` in a fresh invocation to request the shortcut unambiguously.
 
 ### Coming from v1
 
@@ -75,7 +76,7 @@ For each part it checks a skill you named, your matching inventory entry, then a
 | `/improve !inv remove <entry>` | Preview one deletion. Only `1` removes it. |
 | `/improve !inv test <request>` | Explain selection without running or saving. |
 
-`!inventory` is the long form. Inventory never executes a task, even with `!go`. If the file changed after the preview, review it again before saving.
+`--inv` is the unambiguous spelling for Claude Code. `!inventory` is the long form. Inventory always wins over either execution flag. A host-escaped inventory flag permits only read-only previews. If the shell is unavailable, a test uses session and built-in candidates and reports that saved entries could not be checked. If the file changed after the preview, review it again before saving.
 
 The data folder is `$IMPROVE_DATA_DIR` or `~/.claude/improve-data/`, outside the installation. No migration required. Existing shape numbers remain inventory and log keys. History can suggest a preference, never permission. Obsolete choices and caps do not carry over.
 

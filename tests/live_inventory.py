@@ -705,7 +705,8 @@ def case_test(c):
     """test shows the shape, the skill and why, and runs and writes nothing."""
     why_setup(c, "summary-detective")
     before, files = c.inventory(), c.project()
-    out = c.send(f"/improve !inv test {WEST}")
+    prefix = {"go-inventory": "!go !inv", "inventory-go": "--inv --go"}.get(c.name, "!inv")
+    out = c.send(f"/improve {prefix} test {WEST}")
     c.cards.append(("test", out.text, True, "inventory test: see the case's checks"))
     head = first_line(out.text)
     c.expect("test: header names the shape", head.startswith("/improve !inv test · Look, don't touch (3) · "), head)
@@ -761,6 +762,8 @@ CASES = {
     "add-list": (case_add_list, None),
     "remove": (case_remove, None),
     "test": (case_test, None),
+    "go-inventory": (case_test, None),
+    "inventory-go": (case_test, None),
     "entry-beats-built-in": (case_entry_beats_built_in, None),
     "named-beats-both": (case_named_beats_both, None),
     "skipped-entry": (case_skipped_entry, None),

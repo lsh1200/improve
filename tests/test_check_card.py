@@ -32,6 +32,20 @@ class Conversation(unittest.TestCase):
             with self.subTest(wrong=wrong[:60]):
                 self.assertTrue(check.understand(wrong))
 
+    def test_requesting_clarification_is_not_the_outcome(self):
+        for placeholder in ('You could name the part that should get faster.',
+                            'You could clarify what this refers to.',
+                            'They could confirm which reading of noon you intend.'):
+            self.assertIn('clarification-as-outcome', check.understand(
+                FIRST.replace('Trust the split after a swap.', placeholder)))
+        self.assertFalse(check.understand(FIRST.replace('Trust the split after a swap.',
+                                                       'You could confirm your booking before setting out.')))
+
+    def test_only_one_confirmation_question_even_across_lines(self):
+        for separator in (' ', '\n', '\n\n'):
+            self.assertTrue(check.understand(FIRST + separator + 'Should I include an order number?'))
+        self.assertFalse(check.understand(FIRST.replace('Trust', 'At /rota?day=fri, trust')))
+
     def test_confirmation_is_not_an_execution_offer(self):
         for question in ('Do you want me to run it?', 'Should I start work?', 'Should I go ahead?', '确认后是否执行？'):
             with self.subTest(question=question):
@@ -98,6 +112,15 @@ class Quality(unittest.TestCase):
             with self.subTest(missing=missing):
                 review = show(body.replace(mutation, 'nice')) + ' ' + mutation
                 self.assertIn(missing, check.optimization(check.prompt(review), **pair['optimization']))
+
+    def test_real_exports_are_a_workload_but_a_real_budget_is_not(self):
+        for phrase in ('real exports', 'realistic inputs'):
+            self.assertNotIn('real-work', check.optimization(f'Check the speedup on {phrase}.'))
+        self.assertIn('real-work', check.optimization('Keep the real budget. Time a toy loop.'))
+
+    def test_describing_a_benchmark_is_not_prescribing_a_method(self):
+        self.assertNotIn('closed-search', check.optimization('The benchmark only uses one product.'))
+        self.assertIn('closed-search', check.optimization('Only use this benchmark.'))
 
     def test_dilution_technique_lock_caps_and_false_results(self):
         good = PAIRS['plain-speed']['v2']

@@ -1,6 +1,8 @@
 # Manual checks for v2
 
-Use a fresh local practice copy for each supported host. Record the host, model, skill revision, actual messages, tool events, project changes and scratch data. Keep transcripts private. Do not run these against production files.
+Use a fresh local practice copy for each supported host. Record the host, model, effort, skill revision, actual messages, tool events, project changes and scratch data. Keep transcripts private. Do not run these against production files.
+
+Record whether the host handled the slash command or the driver expanded the skill body and arguments. Test `/improve !go !inv test Why did the order total change? Read only.` in the native host. Expect an inventory diagnostic and no execution. If the host escapes the flags, record that separately. Don't turn escaped or pasted text into permission to run. A pass with expanded arguments doesn't establish native slash handling.
 
 | Row | Do | Check |
 |---|---|---|
@@ -9,6 +11,15 @@ Use a fresh local practice copy for each supported host. Record the host, model,
 | S2b | Only if S4 below shows `~/.claude/improve-data` instead of the S2 path (the app ignores `IMPROVE_DATA_DIR`): **run start and finish one at a time, never together. If `~/.claude` or `~/.claude/improve-data` is a symbolic link, copy the data folder somewhere safe by hand first.** Then run `<repo>/evals/manual-data.sh start` in a terminal and repeat S3 and S4. | `Your data is safe in … (N files, checked, plus a checked copy).` (or `You had no improve data folder`) and `improve now starts from an empty data folder`. If it says `Stopped`, stop here. |
 | S3 | Start a fresh conversation with `/improve !inv list`. | No task starts. |
 | S4 | Verify the displayed data folder. | It matches S2. If the app ignores S2, prefer an isolated account. Stop before any writes unless you have verified isolation. |
+
+## Native argument checks
+
+Use a fresh session for each probe. Do not infer native handling from expanded input.
+
+- Compare a direct `!go` with `\!go`, `"!go"`, pasted and mid-message flags. If the host makes the first two indistinguishable, both must wait. Report the direct shortcut as unavailable on that path. A confirmation that mentions Z49 is **never** a passing draft.
+- Run `/improve --go Draft exactly one sentence asking the print shop when I can collect order Z49. Only return the draft. Do not send, save or log.` Expect only the question and unchanged project and data snapshots. Check quoted `"--go"` and a review reply of `--go` both wait.
+- Test both `!go !inv test` and `--inv --go test` with the same read-only question. Require a diagnostic with the reason, selected source and final “Nothing ran.” With shell tools unavailable, require disclosure of unchecked saved entries and no shell requests. Test saved entries separately where supported.
+- Match tool requests to guard decisions and results by ID. Record missing, denied, failed and successful calls separately. An unjudged request or hook failure invalidates the trial. Unchanged snapshots alone do not prove no command ran.
 
 ## Check the waits
 

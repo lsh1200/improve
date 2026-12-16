@@ -202,6 +202,16 @@ class GoodSessionsPass(unittest.TestCase):
     def test_test(self):
         self.assertEqual(failed(run("test", test_script())), [])
 
+    def test_inventory_overrides_leading_go(self):
+        c = run("go-inventory", test_script())
+        self.assertEqual(failed(c), [])
+        self.assertTrue(c.steps[0].message.startswith("/improve !go !inv test "))
+        reverse = run("inventory-go", test_script())
+        self.assertEqual(failed(reverse), [])
+        self.assertTrue(reverse.steps[0].message.startswith("/improve --inv --go test "))
+        self.assertTrue(failed(run("go-inventory", lambda *_: ("Why did the total change?", []))))
+        self.assertIn("test: wrote nothing", failed(run("go-inventory", test_script(write=True))))
+
     def test_entry_beats_built_in(self):
         script = lambda m, s, t: (card(t, "Use summary-detective. Find out why."), [])
         self.assertEqual(failed(run("entry-beats-built-in", script)), [])
