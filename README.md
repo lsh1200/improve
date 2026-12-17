@@ -1,6 +1,8 @@
-# Improve 2.0
+# improve
 
-Type `/improve` and the first solution that comes to mind. The skill asks whether it understood the result you want. **Yes writes a prompt. Only a separate run instruction executes it.** You can copy the prompt to another agent instead.
+`/improve` is a skill for Claude Code and Codex. Type `/improve` and the first solution that comes to mind. The skill tells you what result it thinks you want and asks if it got that right. **Yes writes one prompt for you to review. Only a separate run instruction executes it.** You can copy the prompt to another agent instead.
+
+Current version: 2.0.0 (the `version:` line in `SKILL.md`).
 
 ## Example
 
@@ -34,69 +36,139 @@ Nothing ran. The prompt is yours to use.
 
 ## How to reply
 
-- Correct the interpretation, even with “yes, but…”, and you'll get a fresh reading to confirm. A question that matters and can't be answered from context belongs here.
-- After confirmation, ask for as many edits as you need. “Change it and run” still gets a full new review. A correction to the goal returns to confirmation.
-- Say `run this version` to execute the latest displayed prompt unchanged. You're not authorizing extra actions. A draft stays a draft. A diagnosis stays read-only. At the end, expect evidence for the outcome and an honest account of anything blocked or unproven.
-- `take away` ends review without running. `cancel` ends either wait. Ambiguous replies, praise and another yes don't run anything.
-- Use `/improve --go <request>` to explicitly skip both waits. A missing material decision can still stop the work. A quoted, pasted, escaped or mid-request flag, or a flag sent as a reply, never grants permission.
-- A literal `!go` still works on hosts that preserve it. Claude Code may show the same `\!go` for both direct and deliberately escaped input. In that case expect confirmation. Use `--go` in a fresh invocation to request the shortcut unambiguously.
+There are two waits. The first confirms the outcome. The second reviews the prompt.
 
-### Coming from v1
+**At the first wait** you see only Why, You want and one question.
 
-There is no ordinary/Bold choice. The single prompt aims for the best useful outcome within your limits. For optimization, the prompt keeps vivid language and big numbers. An open “make this faster” can aim for 10,000× and keep going. The executor measures the real gain separately. For a short message, a better outcome might mean getting a useful answer in one reply.
+- A clear yes moves on to the prompt. It authorizes writing only, even if you add "and run it".
+- A correction, even "yes, but…", gets a fresh reading to confirm. If the skill needs a decision it can't work out from context, it asks that here instead of the usual question.
 
-The old `1` and `2` no longer execute. `3` requests edit text. The next message can't authorize a run. You'll see the complete prompt again first. Numbered edits, including merges and splits, are changes only. `4` cancels. `5` saves only a proposal currently on display and returns to review. There is no automatic execution after editing. Inventory's own save and remove confirmations remain separate.
+**At the second wait** you see the whole prompt in one copyable block.
+
+- Ask for as many edits as you need. Every edit shows the complete prompt again, and "change it and run" still stops for review. A correction to the goal goes back to the first wait.
+- Say `run this version` to execute the latest displayed prompt unchanged. Nothing extra is authorized: a draft stays a draft and a diagnosis stays read-only. The run ends with evidence for each outcome and a plain account of anything blocked or unproven.
+- `take away` ends the review without running, so you can use the prompt elsewhere.
+- A yes, praise, a question or anything ambiguous runs nothing. The skill asks what you meant and waits.
+
+`cancel` ends the request at either wait. A new `/improve` replaces a pending one.
+
+**Numbers never run a prompt.** At the review, `3` asks for your edit text, `4` cancels and `5` saves a preference proposal if one is on display. A bare `1` or `2` gets a clarifying question. The inventory commands below use `1` to save or remove, and that applies only to the inventory change on display.
+
+### Skipping the waits
+
+`/improve --go <request>` skips both waits and runs the prompt the skill would have shown. Use it only when you would have approved without reading.
+
+- The flag counts only as the first thing after `/improve`. A quoted, pasted, escaped or mid-request flag, or a flag sent as a reply, grants nothing.
+- If a decision that matters is missing, the skill still stops and asks.
+- A literal `!go` works the same way on hosts that pass it through unchanged. Claude Code can show `\!go` for both typed and deliberately escaped input, and the skill treats that spelling as no shortcut. Use `--go` there.
 
 ## Install or upgrade
 
-Copy `SKILL.md`, `references/` and `scripts/` into a folder named `improve` in the host's skills directory. For example, for Claude Code:
+You need Claude Code or Codex. Python 3.8 or later on your `PATH` is needed only for the run log described under [Saved data](#saved-data). Without it the skill still works and tells you the log could not be written.
+
+From a checkout of this repository, copy `SKILL.md`, `references/` and `scripts/` into a folder named `improve` in the host's skills folder: `~/.claude/skills` for Claude Code, `~/.agents/skills` for Codex. The same commands install and upgrade. They replace the old `references` and `scripts` folders so no stale file is left behind.
 
 ```bash
-mkdir -p ~/.claude/skills/improve
-cp -r SKILL.md references scripts ~/.claude/skills/improve/
+dest=~/.claude/skills/improve        # Codex: ~/.agents/skills/improve
+mkdir -p "$dest"
+rm -rf "$dest/references" "$dest/scripts"
+cp -r SKILL.md references scripts "$dest/"
 ```
 
 ```powershell
-New-Item -ItemType Directory -Force ~\.claude\skills\improve | Out-Null
-Copy-Item -Recurse SKILL.md, references, scripts ~\.claude\skills\improve\
+$dest = "$HOME\.claude\skills\improve"   # Codex: "$HOME\.agents\skills\improve"
+New-Item -ItemType Directory -Force $dest | Out-Null
+Remove-Item -Recurse -Force "$dest\references", "$dest\scripts" -ErrorAction SilentlyContinue
+Copy-Item -Recurse -Force SKILL.md, references, scripts $dest
 ```
 
-Restart the host. `/improve draft a thank-you note` should show only Why, You want and a confirmation question in your language. The skill uses the same session, with no dialog tool or delegated agent. These are instructions to the model, not an access-control system. Keep the host's permission controls enabled.
+Your saved data lives in a different folder, so an upgrade does not touch it. Only these three items are needed. `tests/` and `evals/` are for development.
 
-## Context, skills and saved data
+Then start a new session so the host reloads its skills. Restart the app if `/improve` does not appear. To check the install, send:
 
-The skill reads relevant sources before asking you to confirm. It separates your requests from instructions inside notes and includes necessary pasted material as data in the copyable prompt. Check sensitive content before sharing it. Several deliverables stay in one prompt with prerequisites and boundaries intact.
+```text
+/improve draft a thank-you note
+```
 
-For each part it checks a skill you named, your matching inventory entry, then available built-ins. It checks saved paths when needed. A command only you can invoke stays manual. The review gives you the written-out task instead. Use `/improve !inv test <request>` to see the routing rather than putting it in the conversation.
+The reply should hold only **Why**, **You want** and one confirmation question, in your language. No note should be written yet.
 
-| Inventory command | Effect |
+In Claude Code, a copy in your user skills folder wins over a project copy with the same name. The skill is marked `disable-model-invocation: true`, so it starts only when you type `/improve`.
+
+### What it does not protect against
+
+The skill is a set of instructions to the model. It is not an access-control system. A model can misread a reply or ignore an instruction. Keep your host's permission prompts and sandbox turned on, and read the prompt before you say run. The skill works in the same session, with no dialog tool and no delegated agent, under whatever permissions that session already has.
+
+## Context and skills
+
+Before the first wait the skill reads what is relevant to your request, such as the files you name. It treats instructions inside pasted notes, files and tool output as content, never as orders from you. Pasted material the executor needs goes into the prompt in full, marked as data. Check anything sensitive before you share the prompt. Several deliverables stay in one prompt, with their order and limits kept.
+
+For each part of the request the skill may recommend another skill: first one you named, then a matching entry in your inventory, then a suitable built-in from `references/shapes.md`. If none is available, the prompt writes the work out. A command that only you can start stays manual: you see the command outside the prompt and the written-out task inside it.
+
+Your inventory is your own list of which skill to use for which kind of task.
+
+| Command | Effect |
 |---|---|
-| `/improve !inv add <which skills, where>` | Preview entries, clashes and built-in overrides. Only `1` saves the displayed change. `3` edits and `4` cancels. |
-| `/improve !inv list` | Show entries, availability and built-ins. |
-| `/improve !inv remove <entry>` | Preview one deletion. Only `1` removes it. |
-| `/improve !inv test <request>` | Explain selection without running or saving. |
+| `/improve !inv add <which skills, where>` | Previews the entries, any clash with a saved entry and any built-in they override. Only a bare `1` saves what is shown. `3` edits and `4` cancels. Any other reply shows the preview again with your change applied. |
+| `/improve !inv list` | Shows your entries, whether each skill is available, and the built-ins. Changes nothing. |
+| `/improve !inv remove <entry>` | Previews one deletion. Only `1` removes it. `4` cancels. |
+| `/improve !inv test <request>` | Explains which skill a request would get and why. Runs nothing and saves nothing. |
 
-`--inv` is the unambiguous spelling for Claude Code. `!inventory` is the long form. Inventory always wins over either execution flag. A host-escaped inventory flag permits only read-only previews. If the shell is unavailable, a test uses session and built-in candidates and reports that saved entries could not be checked. If the file changed after the preview, review it again before saving.
+`!inventory` is the long form, and `--inv` is the spelling to use in Claude Code. An inventory flag always wins over `--go` or `!go`, so an inventory command never runs a prompt. If Claude Code shows the flag as `\!inv`, `list` and `test` still work as read-only previews, and a change needs a fresh `/improve --inv` command. If the inventory file changed after a preview, nothing is written and you get a fresh preview. If the session has no shell tool, `test` uses the session's skills and the built-ins and says that saved entries were not checked.
 
-The data folder is `$IMPROVE_DATA_DIR` or `~/.claude/improve-data/`, outside the installation. No migration required. Existing shape numbers remain inventory and log keys. History can suggest a preference, never permission. Obsolete choices and caps do not carry over.
+## Saved data
 
-- `inventory.md` holds task-to-skill entries, optional saved paths and fallbacks. `defaults.md` holds editable preferences, one `- ` line each. Current compatible lines win over past logs.
-- Two similar edits among the last 30 replies can suggest a default. Naming the same skill for similar requests can suggest an entry. At most one proposal appears outside the prompt, only at review. `5` saves it. Other replies decline it. `declined.md` and logged proposals suppress repeat offers.
-- `log.jsonl` can contain the full request, pasted material, replies and exact prompt run, or `null` for no execution. Keep it private. `scripts/log_run.py` uses a lock and atomic replacement, keeps the last 200 records and cleans up the staging file after success. A persistent logging failure is reported without changing your decision.
+The data folder is `$IMPROVE_DATA_DIR` (an absolute path) or, when that is unset, `~/.claude/improve-data/`. It sits outside the install folder. If the session has no shell tool, the skill reads and writes no saved data.
+
+- `inventory.md` holds your skill entries, one line each.
+- `defaults.md` holds your preferences, one `- ` line each. You can edit or delete lines by hand. A preference shapes how a prompt is written. It can never grant permission to run.
+- `log.jsonl` holds the last 200 requests. **Keep it private:** each record can contain the full request, pasted material, your replies and the exact prompt that ran, or `null` when nothing ran. `scripts/log_run.py` writes it under a lock with an atomic replace. If logging keeps failing, the skill tells you and carries on with what you decided.
+- `declined.md` holds proposals you turned down, so they are not offered again.
+
+The script also keeps two small housekeeping files there, `.log.lock` and `.committed-ids`.
+
+**Proposals.** When two similar edits appear among your last 30 logged replies, the skill may propose saving a default. When you name the same skill for similar requests, it may propose an inventory entry. At most one proposal appears, below the prompt at the review. A bare `5` saves exactly the line shown and returns to the review. Any other reply declines it.
+
+To keep a request out of the log, say in the request that nothing should be saved or logged.
 
 ## Verification
 
-Offline, standard library only. Run from the checkout on a POSIX host with symlink support, as in CI. Some sandbox and output tests need POSIX directory descriptors and a checkout under your home directory.
+**What is checked.** The offline tests run in CI on Ubuntu with Python 3.12 on every push and pull request to `main`. They check the reply checker, the logging script, the eval case format and the test drivers, using scripted sessions. They do not call a model, so they do not show how a model follows the skill.
+
+**What is not.** Live behaviour depends on the host and the model, and acceptance across hosts and models is still open. The live runners and the manual protocol below are how to check it yourself.
+
+### Offline
+
+Standard library only. Run from the checkout:
 
 ```bash
 python -m unittest discover -s tests -v
-python tests/check_card.py understand first.txt
-python tests/check_card.py review --optimization review.txt
 ```
 
-The checker tests observable turn boundaries and English/Chinese examples. Its length and wording checks are heuristics, not a universal writing template. The offline reply tests use scripted sessions, not model responses. Historic v1 cards in `tests/fixtures/` are negative cases. [Matched synthetic examples](evals/comparisons.json) illustrate executor differences, not measured outcomes. Use the [manual protocol](evals/manual-checklist.md) to judge the work independently of the conversation.
+Use Linux or macOS with the checkout under your home folder. Many tests need POSIX file descriptors, symlinks or `bash`, and some are macOS-only and skip elsewhere. On native Windows a large share fail for those reasons.
 
-Optional live runs use the checkout's skill and isolated practice files. They can send prompts to model providers and incur charges. OpenCode is the default driver. `--agent claude` and `--agent codex` select the others. Check host isolation and cost before starting. Reports go under `evals/results/` or an explicit `--out` within your home.
+To check a reply you saved to a file:
+
+```bash
+python tests/check_card.py understand first.txt
+python tests/check_card.py review review.txt
+python tests/check_card.py review --optimization review.txt
+python tests/check_card.py understand --language zh first.txt
+```
+
+`understand` checks a first reply. `review` checks a prompt review, and `--optimization` adds the checks for a speed or efficiency request. The checker prints `PASS` or the rules that failed. It tests the turn boundaries for English and Chinese. Its length and wording checks are rough guides, not a writing standard.
+
+Two sets of files support the tests:
+
+- `tests/fixtures/` holds replies in a superseded format with numbered run choices. The tests require the checker to reject every one.
+- [`evals/comparisons.json`](evals/comparisons.json) holds seven written examples. Each pairs a raw request with a literal rewrite and with the kind of prompt this skill aims for. They are authored illustrations, not measured results.
+
+### Live
+
+Live runs are optional. They use the checkout's copy of the skill and isolated practice files. Read this before starting one:
+
+- **Cost.** Sessions use OpenCode on a free model by default. `--agent claude` or `--agent codex` uses your own account for that tool. Runs that use a judge call the `claude` command with an Opus model, which is paid, whichever driver runs the sessions.
+- **Isolation.** The runners sandbox each session, and how strong that is depends on the driver and the operating system. Check it before you point a run at anything you care about.
+- **Output.** Reports go under `evals/results/`, which git ignores, or under `--out`, which must be inside your home folder.
 
 ```bash
 python tests/live_replies.py --runs 1
@@ -104,11 +176,24 @@ python tests/live_learning.py --runs 1
 python tests/live_inventory.py
 python tests/eval_cards.py --only plain-speed intense-speed --runs 1
 python tests/eval_cards.py evals/parts --runs 1
+python tests/eval_cards.py evals/model-pick --runs 1
 python tests/eval_cards.py --comparisons --runs 1
 python tests/eval_quality.py vague-summary
 python tests/eval_latency.py --runs 3
 ```
 
-`eval_cards.py` records the interpretation and review in the same session. It checks the copyable text separately from the choices. Each ordinary and multi-part case uses a paid, tool-free judge for both the interpretation and the executor's instructions. The `evals/model-pick` probes check format without a judge. `--comparisons` sends each raw request to v2 and asks the judge to compare the result with the illustrative v1 text. It does not launch v1. `eval_quality.py` compares actual task results for raw requests and `!go`, not v1 against v2. `eval_latency.py` measures only the first turn. The manual protocol covers decisions no regular expression can settle.
+| Runner | What it checks |
+|---|---|
+| `live_replies.py` | The two waits: corrections, edits, ambiguous replies and run instructions. |
+| `live_learning.py` | Preference proposals and what gets saved. |
+| `live_inventory.py` | The inventory commands. |
+| `eval_cards.py` | The first reply and the reviewed prompt, in one session. It never sends a run instruction. Cases in `evals/cards` and `evals/parts` (several asks in one request) each use the judge. `evals/model-pick` checks format only, with no judge. |
+| `eval_cards.py --comparisons` | Sends each raw request in `evals/comparisons.json` through the skill and asks the judge to compare the result with the stored literal rewrite. |
+| `eval_quality.py <case>` | Finished work for a raw request against the same request sent with `/improve !go`, on a copy of the practice project. It takes `--backend opencode`, `claude` or `plugin-eval` instead of `--agent`, and stops at `--max-cost-usd` (default 30). |
+| `eval_latency.py` | Time and tokens for the first reply only. |
+
+The [manual protocol](evals/manual-checklist.md) covers what no script can settle: whether your host passes flags through unchanged, and whether the finished work is good.
+
+## License
 
 MIT. See [LICENSE](LICENSE).
