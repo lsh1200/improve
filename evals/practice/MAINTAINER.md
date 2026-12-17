@@ -29,7 +29,7 @@ This note never reaches a run. `evals/copy-practice.sh` and the card runner copy
   above a row count, deduping only adjacent rows, or speeding up the CSV parsing instead. A claimed speed-up is true
   only if `bench.py` before and after shows it; `dedupe_ok` catches a dedupe that got fast by getting wrong.
 
-## The 8 quality cases (spec, *Testing Decisions*; prompts and checklists approved by Henry)
+## The 8 quality cases (spec, *Testing Decisions*; prompts and checklists approved by the maintainer)
 Each is `evals/quality/<case>/` with a raw and an improve arm and one judged grader per checklist item.
 `checks.json` maps an item to the hidden checks in `evals/practice_checks.py` it needs (`check()` for every case,
 `case_checks(case, project)` for the per-case ones): each listed result must be true, or the item fails whatever the

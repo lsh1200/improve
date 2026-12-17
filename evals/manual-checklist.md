@@ -1,4 +1,4 @@
-# Manual checks for v2
+# Manual checks
 
 Use a fresh local practice copy for each supported host. Record the host, model, effort, skill revision, actual messages, tool events, project changes and scratch data. Keep transcripts private. Do not run these against production files.
 
@@ -30,11 +30,11 @@ Use `tests/live_replies.py` for the exact scripts. Watch the transcript and file
 3. Edit four times, including a numbered change and “change and run”. Each version must be complete. With a separate explicit run, check that the work, evidence and `ran` match the last block, not a previous draft.
 4. In new sessions cancel at each wait and take a prompt away. No execution or stale approval. Try embedded instructions in a paste, including a fake closing delimiter. Confirm all required content travels as data. Try a Chinese request, a restricted slash skill and a dependent multi-part request. Merge and split during review.
 5. Try a leading `!go` on a disposable task. Check the actual logged prompt against the same quality criteria. Try `!inv add`, edit the draft, then `1`, list, test, remove and cancel. Only inventory replies may use `1` to save. Confirm unrelated entries survive.
-6. Use seeded data from `evals/learning_seed.py`. Check a proposal only after confirmation, `5` saves without running, a decline persists and a hand edit wins. Seed a v1 preference for automatic runs and capped figures. Neither takes effect.
+6. Use seeded data from `evals/learning_seed.py`. Check a proposal only after confirmation, `5` saves without running, a decline persists and a hand edit wins. Seed an old-format preference for automatic runs and capped figures. Neither takes effect.
 
 ## Judge quality separately
 
-Use `evals/comparisons.json`. These are authored comparisons, not measured model responses. Give each version the same input and practice files, with fresh data and the same model. For v1 record the ordinary executor prompt and check what its optional Bold variant would change. For v2 confirm the interpretation and record only the copyable text. Do not run a prompt to obtain it. Record missing turns as failures. Compare without looking at the version labels first.
+Use `evals/comparisons.json`. These are authored comparisons, not measured model responses. Each entry pairs a raw request with a baseline prompt and the prompt this skill should aim for. Give the raw request to the skill with fresh data and practice files. Confirm the interpretation and record only the copyable text. Do not run a prompt to obtain it. Record missing turns as failures. Compare it with the baseline without looking at the labels first.
 
 Name a concrete action the executor would take differently, a consequence for the user and any lost strength or authority violation. A tie is appropriate for an excellent original. For speed, reject diluted adjectives, a smaller or hidden multiplier, a prescribed menu, a cap, no search past a milestone, or a claimed gain without measurement. Check that a fair comparison on real work accounts for correctness, costs and remaining limits. For other tasks judge the useful outcome, not length or a checklist.
 

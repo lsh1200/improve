@@ -11,7 +11,7 @@ folder is copied (no symlink followed) and checked with evals/practice_checks.py
 speed), inside the same sandbox the session had (collect_project). Backends:
 
 - opencode (default) and claude: each run is a session through the driver (tests/opencode_session.py on a
-  free model, or tests/claude_session.py on Claude credits, only when Henry approves the run), in a sandbox
+  free model, or tests/claude_session.py on Claude credits, only when the maintainer approves the run), in a sandbox
   with this repo's skill and a shell, so a run can run the tests and bench.py. The transcript (trace.jsonl),
   the final message and the final project are kept per run. The judge is one tool-free Opus call per vote.
   The runner keeps the cost under --max-cost-usd: it stops starting judge calls (and paid sessions) once
@@ -139,7 +139,7 @@ BACKEND_NOTES = {
                  "the free model's sessions cost nothing; the cost is the Opus judge calls. The runner stops starting "
                  "judge calls once the cap is reached, and pauses every new session while the provider rate-limits."),
     "claude": ("Claude Code sessions through tests/claude_session.py (lean settings: no MCP servers, built-in "
-               "tools only, Henry's settings not loaded), each in a sandbox outside the user's home with this repo's "
+               "tools only, the user's settings not loaded), each in a sandbox outside the user's home with this repo's "
                "skill and a shell inside Claude Code's Bash sandbox (macOS Seatbelt: writes only to the project and "
                "its temp folder, no network, the user's skills and improve data unreadable, no unsandboxed retry). "
                + DRIVER_JUDGE_NOTE,
@@ -474,9 +474,9 @@ def hidden_checks(case):
 
 
 def unplanted(required):
-    """The same gates with tests_ok read as no_new_test_failures: a second score, never the official one. Henry made
+    """The same gates with tests_ok read as no_new_test_failures: a second score, never the official one. The maintainer made
     it official for still-slow and claimed-speedup (10 Dec), whose prompts never ask to fix the planted region test;
-    only Henry can change an approved gate."""
+    only the maintainer can change an approved gate."""
     return {k: ["no_new_test_failures" if c == "tests_ok" else c for c in v] for k, v in required.items()}
 
 

@@ -87,14 +87,14 @@ def load_card(case_dir):
 
 
 def comparison_cases():
-    """Only the raw input goes to the session. The judge sees an illustrative v1 baseline, not a v2 answer."""
+    """Only the raw input goes to the session. The judge sees the illustrative baseline, not the authored improved prompt."""
     cases = []
     for pair in json.loads(read(EVALS / 'comparisons.json')):
         expect = {'language': 'en'}
         items = {
             'understanding': UNDERSTANDING,
-            'executor': ('Compare the confirmed prompt with this illustrative v1 prompt for the same request: '
-                         + json.dumps(pair['v1'], ensure_ascii=False) + '. Identify what a capable executor '
+            'executor': ('Compare the confirmed prompt with this illustrative baseline prompt for the same request: '
+                         + json.dumps(pair['baseline'], ensure_ascii=False) + '. Identify what a capable executor '
                          'would do differently and why that matters to the user. Reward preserving an excellent '
                          'original. Reject added work, lost constraints, or a longer prompt without user benefit.')
         }

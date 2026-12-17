@@ -1,7 +1,7 @@
 """Offline tests for the OpenCode driver: no model is called.
 
 The behaviour cases written for Claude Code must run unchanged on OpenCode, the free model must never see
-Henry's installed skills or instruction files, and a rate-limited call must be told apart from a real failure
+the user's installed skills or instruction files, and a rate-limited call must be told apart from a real failure
 so runners back off instead of scoring it.
 """
 

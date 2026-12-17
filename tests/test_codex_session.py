@@ -78,7 +78,7 @@ class Sandbox(unittest.TestCase):
             self.assertTrue((sbx / ".agents" / "skills" / "improve" / "SKILL.md").exists())
             self.assertEqual(claude_session.skill_digest(sbx / cx.SKILL_SUBDIR), claude_session.skill_digest(cx.REPO))
             self.assertTrue((sbx / "stats.py").exists())
-            home = cx.home_for(sbx)  # Henry's ~/.agents/skills/improve must be out of reach
+            home = cx.home_for(sbx)  # the user's ~/.agents/skills/improve must be out of reach
             self.assertNotEqual(home.resolve(), Path.home().resolve())
             self.assertFalse((home / ".agents").exists())
         finally:
@@ -106,7 +106,7 @@ class OutputLines(unittest.TestCase):
         self.assertEqual(cx.parse_jsonl(cx.output_lines(out))["text"], "a\u2028b\x85c")
 
 
-class LiveCodexRefusesWhileHenrysDataExists(unittest.TestCase):
+class LiveCodexRefusesWhileUserDataExists(unittest.TestCase):
     """Codex's sandbox does not confine reads, so no live session starts while ~/.claude/improve-data or
     ~/.claude/skills exists."""
 

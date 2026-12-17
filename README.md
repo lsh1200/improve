@@ -160,7 +160,7 @@ python tests/check_card.py understand --language zh first.txt
 Two sets of files support the tests:
 
 - `tests/fixtures/` holds replies in a superseded format with numbered run choices. The tests require the checker to reject every one.
-- [`evals/comparisons.json`](evals/comparisons.json) holds seven written examples. Each pairs a raw request with a literal rewrite and with the kind of prompt this skill aims for. They are authored illustrations, not measured results.
+- [`evals/comparisons.json`](evals/comparisons.json) holds seven written examples. Each pairs a raw request with a baseline prompt and with the kind of prompt this skill aims for. They are authored illustrations, not measured results.
 
 ### Live
 
@@ -188,7 +188,7 @@ python tests/eval_latency.py --runs 3
 | `live_learning.py` | Preference proposals and what gets saved. |
 | `live_inventory.py` | The inventory commands. |
 | `eval_cards.py` | The first reply and the reviewed prompt, in one session. It never sends a run instruction. Cases in `evals/cards` and `evals/parts` (several asks in one request) each use the judge. `evals/model-pick` checks format only, with no judge. |
-| `eval_cards.py --comparisons` | Sends each raw request in `evals/comparisons.json` through the skill and asks the judge to compare the result with the stored literal rewrite. |
+| `eval_cards.py --comparisons` | Sends each raw request in `evals/comparisons.json` through the skill and asks the judge to compare the result with the stored baseline prompt. |
 | `eval_quality.py <case>` | Finished work for a raw request against the same request sent with `/improve !go`, on a copy of the practice project. It takes `--backend opencode`, `claude` or `plugin-eval` instead of `--agent`, and stops at `--max-cost-usd` (default 30). |
 | `eval_latency.py` | Time and tokens for the first reply only. |
 

@@ -61,10 +61,10 @@ READ_SAVED = re.compile(r"Read `([^`]+?)/SKILL\.md` and follow it")
 WRITE_TOOLS = {"write", "edit", "multiedit", "patch", "apply_patch", "notebookedit"}
 
 
-# The Claude driver's sessions for these cases (Henry's decision 2026-12-10: Haiku through Claude Code). Card turns
+# The Claude driver's sessions for these cases (the maintainer's decision 2026-12-10: Haiku through Claude Code). Card turns
 # read only; the add and remove replies may also edit and write, which the driver approves only inside the sandbox.
 # The shell commands allowed are printing IMPROVE_DATA_DIR and listing one folder (below), which SKILL.md has the agent do to find its data
-# folder; everything else that would need approval is refused (--permission-prompts none). Henry's real data folder
+# folder; everything else that would need approval is refused (--permission-prompts none). The user's real data folder
 # and skills folder are denied to every file tool, so a session that falls back to the default reads nothing there.
 CARD_TOOLS = ["Read", "Glob", "Grep", "Skill"]
 WRITE_TOOLS_ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Skill"]
@@ -404,7 +404,7 @@ def _paths(value):
 
 
 def touched_real(steps, home=None):
-    """Tool calls whose input names Henry's real data or skills folder (any spelling this can see)."""
+    """Tool calls whose input names the user's real data or skills folder (any spelling this can see)."""
     home = Path(home or Path.home())
     needles = [str(f) for f in real_folders(home)] + ["~/.claude/improve-data", "~/.claude/skills",
                                                      "$HOME/.claude/improve-data", "$HOME/.claude/skills"]

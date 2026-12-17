@@ -51,7 +51,7 @@ class RealSuite(unittest.TestCase):
         self.assertEqual(len(cases), len(pairs))
         for case, pair in zip(cases, pairs):
             self.assertEqual(case.message, '/improve ' + pair['raw'])
-            self.assertIn(json.dumps(pair['v1'], ensure_ascii=False), case.judge_items['executor'])
+            self.assertIn(json.dumps(pair['baseline'], ensure_ascii=False), case.judge_items['executor'])
             self.assertNotIn(pair['difference'], str(case.judge_items))
             self.assertEqual('uncapped' in case.judge_items, 'optimization' in pair)
 
@@ -194,7 +194,7 @@ QUALITY_SET = ("vague-summary", "chat-paste", "wrong-guess", "still-slow", "clai
 
 
 class ApprovedQualitySet(unittest.TestCase):
-    """Henry approved 8 prompts, one per weakness in the spec, with 4 to 6 checklist items each."""
+    """The maintainer approved 8 prompts, one per weakness in the spec, with 4 to 6 checklist items each."""
 
     def test_the_eight_cases_are_there_with_four_to_six_items(self):
         self.assertEqual(sorted(p.name for p in (EVALS / "quality").iterdir() if p.is_dir()), sorted(QUALITY_SET))

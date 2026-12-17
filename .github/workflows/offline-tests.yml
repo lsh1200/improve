@@ -2,9 +2,9 @@ name: offline tests
 
 on:
   push:
-    branches: [improve-v1, main]
+    branches: [main]
   pull_request:
-    branches: [improve-v1, main]
+    branches: [main]
 
 jobs:
   offline:
