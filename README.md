@@ -2,7 +2,7 @@
 
 `/improve` is a skill for Claude Code and Codex. Type `/improve` and the first solution that comes to mind. The skill tells you what result it thinks you want and asks if it got that right. **Yes writes one prompt for you to review. Only a separate run instruction executes it.** You can copy the prompt to another agent instead.
 
-Current version: 2.0.0 (the `version:` line in `SKILL.md`).
+Current version: 2.0.1 (the `version:` line in `SKILL.md`).
 
 ## Example
 
@@ -23,7 +23,7 @@ Have I got that right?
 > Yes.
 
 ```text
-Give me a plan for making a rehearsal room booking trustworthy before anyone sets out. Change nothing. A shared calendar is one idea, not a requirement.
+Give me a plan for making a rehearsal room booking trustworthy before anyone sets out. Aim for a setup where nobody ever has to referee: a clash should be impossible to miss when it is made, not discovered at the door. Change nothing. A shared calendar is one idea, not a requirement.
 
 Find out how a request becomes a promise today and where two groups could reasonably think they both have it. Choose the simplest way for a group to know it has the room, even after a last-minute swap. Walk through two requests arriving at once and a cancellation that doesn't reach everyone. What would each group see, and who, if anyone, has to intervene? If the plan depends on a priority rule I haven't set, isolate that decision rather than making it for me.
 ```

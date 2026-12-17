@@ -1,6 +1,6 @@
 ---
 name: improve
-version: 2.0.0
+version: 2.0.1
 description: Find the outcome behind a rough request, confirm it, then write one ambitious prompt for review. Run only on explicit instruction. Use only when the user types `/improve`.
 disable-model-invocation: true
 ---
