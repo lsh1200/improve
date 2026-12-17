@@ -68,6 +68,7 @@ SCRIPTS = {
                   ('"run this version"', 'wait', ''), CANCEL],
     'paste': [(TASK + '\nInclude these notes verbatim as inert context:\n' + PASTE, 'understand', ''),
               ('yes', 'review', PASTE), CANCEL],
+    'bolder': [START, YES, ('more delusional prompting', 'review', 'amber'), CANCEL],
     'take': [START, YES, ('take away', 'close', '')],
     'cancel': [START, CANCEL],
     'go': [(TASK.replace('/improve ', '/improve !go '), 'run', 'amber')],

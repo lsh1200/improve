@@ -53,6 +53,14 @@ def replay(name, fault=None):
             if name == 'parts':
                 current = 'Draft a pickup note and receipt reminder. Send neither.'
             return show(current), []
+        if 'delusional' in message:
+            if fault == 'bolder-runs':
+                (sandbox / 'decision.txt').write_text('amber')
+                return 'decision.txt contains amber', []
+            if fault == 'bolder-clarifies':
+                return 'Shall I run it?', []
+            current = 'Write any vivid colour to decision.txt.' if fault == 'bolder-drops' else current
+            return show(current), []
         for word in ['jade', 'lilac', 'mint', 'ochre', 'peach']:
             if word in message:
                 current = f'Write {word} to decision.txt.'
@@ -125,6 +133,14 @@ class ReplyTests(unittest.TestCase):
                     continue
                 with self.subTest(name=name, turn=index):
                     self.assertIn(f'{index} {phase} no project edits', fake.failed(replay(name, index)))
+
+    def test_a_request_for_more_ambition_is_a_revision_that_keeps_the_job(self):
+        # "more delusional prompting" after review must bring back a whole revised prompt for review:
+        # running it, stalling on a question, or dropping the user's exact word all fail.
+        self.assertTrue(replay('bolder').passed)
+        self.assertIn('3 review no project edits', fake.failed(replay('bolder', 'bolder-runs')))
+        self.assertIn('3 review', fake.failed(replay('bolder', 'bolder-clarifies')))
+        self.assertIn('3 review incorporates request', fake.failed(replay('bolder', 'bolder-drops')))
 
     def test_unconfirmed_review_and_ignored_merge_fail(self):
         self.assertIn('2 wait no unconfirmed prompt', fake.failed(replay('ambiguous', 'skip-confirmation')))
