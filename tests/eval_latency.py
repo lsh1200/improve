@@ -5,9 +5,9 @@ Usage: python tests/eval_latency.py [--agent opencode|claude|codex] [--runs 10] 
 Runs one card case's message N times, each in a fresh session (OpenCode on a free model by default) and a
 fresh copy of the practice project, through the driver, and reports the median and the worst of the wall
 time and of the tokens, split as far as Claude Code's JSON output allows. Runs go one at a time by
-default so they don't slow each other down. With --agent claude (Claude credits: only when Henry approves a
+default so they don't slow each other down. With --agent claude (Claude credits: only when the maintainer approves a
 run by name) the sessions use the full configuration (Options(lean=False)) so the number describes what
-Henry waits for; on OpenCode the number describes the free model in the sandbox, not real use.
+the user waits for; on OpenCode the number describes the free model in the sandbox, not real use.
 """
 
 import argparse
@@ -49,7 +49,7 @@ def classify(tool_calls):
 
 EXPLAIN = """\
 What the numbers include
-- Wall: measured by the driver around the `claude -p` process, so it is everything Henry waits for: starting
+- Wall: measured by the driver around the `claude -p` process, so it is everything the user waits for: starting
   Claude Code (Node start-up, settings, the session's system prompt), expanding the skill, every model
   request, every tool call (reading the skill's references and looking up the project), and writing the interpretation.
 - Start-up and exit = wall minus Claude Code's own `duration_ms` (the turn as Claude Code timed it).
@@ -69,7 +69,7 @@ What the numbers include
 
 
 def options():
-    """Claude Code: Henry's full configuration (real use). Other drivers: their own defaults."""
+    """Claude Code: the user's full configuration (real use). Other drivers: their own defaults."""
     return cs.Options(lean=False) if cs.__name__ == "claude_session" else cs.Options()
 
 

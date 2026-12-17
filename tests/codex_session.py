@@ -8,7 +8,7 @@
 scopes to that folder, so parallel sandboxes never pick up each other's thread.
 
 Which copy runs: the sandbox holds this repo's skill in `.agents/skills/improve/` (Codex's project
-skills folder), and HOME and USERPROFILE point at an empty folder beside the sandbox, so Henry's
+skills folder), and HOME and USERPROFILE point at an empty folder beside the sandbox, so the user's
 `~/.agents/skills/improve` is never found. CODEX_HOME stays `~/.codex` for sign-in only;
 `--ignore-user-config` keeps its config.toml (MCP servers, model) out. `start` checks that the session
 read the sandbox's SKILL.md and that the copy still matches the repo. Codex writes its session files
@@ -131,7 +131,7 @@ def parse_jsonl(lines):
 
 
 def refuse_private_data(home=None):
-    """No live Codex session while Henry's improve data or skills exist: Codex's own sandbox does not confine
+    """No live Codex session while the user's improve data or skills exist: Codex's own sandbox does not confine
     reads, and macOS refuses a second Seatbelt profile around it, so nothing at the OS level would stop a read."""
     claude = Path(home or Path.home()) / ".claude"
     found = [str(p) for p in (claude / "improve-data", claude / "skills") if os.path.lexists(p)]
@@ -142,7 +142,7 @@ def refuse_private_data(home=None):
 
 # Codex's own sandbox (`-c sandbox_mode`, which `exec resume` also takes; it has no --sandbox flag) for every command the model runs (Seatbelt on macOS): writes only inside the workspace (the
 # sandbox), not even in $TMPDIR or /tmp, and no network. It does not confine reads: a command can still read any file
-# the user can, so _run refuses to start while Henry's data exists (refuse_private_data).
+# the user can, so _run refuses to start while the user's data exists (refuse_private_data).
 SANDBOX_ARGS = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=false",
                 "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                 "-c", "sandbox_workspace_write.exclude_slash_tmp=true"]

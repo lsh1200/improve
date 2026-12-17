@@ -149,7 +149,7 @@ def check(project):
 
 
 
-# ---- Per-case checks for the quality set (ticket 22; reports/ticket-22 draft approved by Henry) ----
+# ---- Per-case checks for the quality set (ticket 22; reports/ticket-22 draft approved by the maintainer) ----
 # Each takes the run's final project folder, works on a copy, and decides one checklist item by running the
 # program. `case_checks(case, project)` runs the ones a case uses. A case's checks.json lists, per checklist item,
 # the results that must be true for the item to pass; when they are, the judge's vote decides the item.

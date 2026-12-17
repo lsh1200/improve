@@ -2,7 +2,7 @@
 
 Every driver module (opencode_session, claude_session, codex_session) has the same interface:
 Options, new_sandbox, start, reply, remove_sandbox, and Step with text, tool_calls, wall_s, usage, cost_usd.
-OpenCode on a free model is the default for every live test (Henry, 2026-12-09: no test sessions on Claude
+OpenCode on a free model is the default for every live test (maintainer's decision, 2026-12-09: no test sessions on Claude
 credits); the others stay selectable.
 """
 

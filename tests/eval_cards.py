@@ -356,7 +356,7 @@ def render(results):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("cases_dir", nargs="?", default=str(REPO / "evals" / "cards"))
-    parser.add_argument('--comparisons', action='store_true', help='compare live v2 prompts to illustrative v1 text')
+    parser.add_argument('--comparisons', action='store_true', help='compare live prompts to the illustrative baseline text')
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--only", nargs="*", help="case folder names")
     parser.add_argument("--agent", choices=sorted(drivers.DRIVERS), default=drivers.DEFAULT)

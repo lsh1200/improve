@@ -13,15 +13,15 @@ Which copy runs, and what the model can see. OpenCode looks for skills and instr
 (`.claude/skills`, `.agents/skills`, AGENTS.md, CLAUDE.md) in the project AND in every folder above it, and
 under the home folder. So:
 - the sandbox holds this repo's skill in `.claude/skills/improve/` and sits under a root with none of those
-  in any parent folder (`sandbox_root()`: not under the user profile, where Henry's skills live);
+  in any parent folder (`sandbox_root()`: not under the user profile, where the user's skills live);
   `new_sandbox` refuses a root that fails this check, and `start` checks it again;
 - OPENCODE_TEST_HOME, HOME, USERPROFILE and the XDG folders point at an empty `home/` beside the project,
-  so OpenCode's own config, sessions and logs stay there, never in Henry's ~/.config/opencode;
-- `--standalone` runs a private server with that environment instead of Henry's background service;
+  so OpenCode's own config, sessions and logs stay there, never in the user's ~/.config/opencode;
+- `--standalone` runs a private server with that environment instead of the user's background service;
 - the permission config denies folders outside the project and web access; `--auto` approves the rest
   (edits and the shell inside the project);
 - on macOS opencode runs under Seatbelt (`sandbox-exec`) with the user's home closed to reading and writing,
-  so neither its tools nor any shell command it runs can read Henry's files, whatever the path's spelling.
+  so neither its tools nor any shell command it runs can read the user's files, whatever the path's spelling.
 `start` checks that the session loaded the sandbox's improve (the skill tool or a read of its SKILL.md)
 and that the copy still matches the repo.
 

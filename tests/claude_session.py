@@ -2,7 +2,7 @@
 
     sandbox = new_sandbox({"stats.py": "..."})
     card = start("/improve add a median function", sandbox)
-    run = reply(card, "1")
+    review = reply(card, "yes")
 
 `start` runs the message in a fresh `claude -p` session; `reply` continues that same
 session with `--resume`. Each returns a Step with the final text, the wall time, the
@@ -243,7 +243,7 @@ FILE_TOOLS = ("Edit", "Write", "NotebookEdit")
 # and this checkout (it holds the quality cases' checklists).
 PRIVATE = ["~/.claude/skills", "~/.claude/improve-data", str(REPO)]
 GUARD = Path(__file__).resolve().parent / "session_guard.py"
-# What no test session may read or write: Henry's own improve data and installed skills.
+# What no test session may read or write: the user's own improve data and installed skills.
 PROTECTED = [Path.home() / ".claude" / "improve-data", Path.home() / ".claude" / "skills"]
 
 

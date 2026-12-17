@@ -94,18 +94,18 @@ class Quality(unittest.TestCase):
         self.assertEqual(set(PAIRS), {'unfamiliar', 'bounded', 'writing', 'read-only', 'plain-speed',
                                       'intense-speed', 'already-strong'})
         for name, pair in PAIRS.items():
-            self.assertTrue(all(pair[k] for k in ['raw', 'v1', 'v2', 'difference']))
-            self.assertFalse(check.review(show(pair['v2'])), name)
+            self.assertTrue(all(pair[k] for k in ['raw', 'baseline', 'improved', 'difference']))
+            self.assertFalse(check.review(show(pair['improved'])), name)
             if 'optimization' in pair:
                 case = eval_cases.load_card(ROOT / 'evals/cards' / name)
                 self.assertEqual(case.message, '/improve ' + pair['raw'])
-                self.assertFalse(check.optimization(pair['v2'], **case.expect['optimization']), name)
-                self.assertTrue(check.optimization(pair['v1'], **case.expect['optimization']), name)
-        self.assertEqual(PAIRS['already-strong']['raw'], PAIRS['already-strong']['v2'])
+                self.assertFalse(check.optimization(pair['improved'], **case.expect['optimization']), name)
+                self.assertTrue(check.optimization(pair['baseline'], **case.expect['optimization']), name)
+        self.assertEqual(PAIRS['already-strong']['raw'], PAIRS['already-strong']['improved'])
 
     def test_intensity_must_be_in_the_body(self):
         pair = PAIRS['intense-speed']
-        body = pair['v2']
+        body = pair['improved']
         for mutation, missing in [('insanely fast', 'intensity'), ('10,000×', 'multiplier'),
                                   ('replace the approach', 'open-method'), ('find the next limit and go further', 'keep-going'),
                                   ('representative', 'real-work'), ('baseline', 'fair-comparison')]:
@@ -123,7 +123,7 @@ class Quality(unittest.TestCase):
         self.assertIn('closed-search', check.optimization('Only use this benchmark.'))
 
     def test_dilution_technique_lock_caps_and_false_results(self):
-        good = PAIRS['plain-speed']['v2']
+        good = PAIRS['plain-speed']['improved']
         self.assertIn('multiplier', check.optimization(good.replace('10,000×', '10×')))
         for suffix in ['Stop at 10,000×.', 'Only use these techniques: sort and cache.',
                        'We achieved 10,000×.', 'The only benchmark is this microtest.', 'Cap at 10000x.']:

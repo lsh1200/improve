@@ -2,7 +2,7 @@
 
 Usage: python3 log_run.py <data folder>/run-<8 letters or digits>.json
 
-The staging file holds one JSON object (see SKILL.md, Learning):
+The staging file holds one JSON object (see references/context.md, Close once):
   {"prompt": str, "shapes": [int], "skills": [str], "replies": [str], "ran": str or null,
    "proposal": {"kind": "default" | "inventory", "text": str, "outcome": "saved" | "declined"}}   (proposal optional)
 
