@@ -52,14 +52,23 @@ def replay(name, fault=None):
                 current += '\n' + lr.PASTE
             if name == 'parts':
                 current = 'Draft a pickup note and receipt reminder. Send neither.'
+            if name == 'bolder':
+                current = 'Plan how the choir stops losing music folders after concerts. Plan only, no file changes.'
             return show(current), []
         if 'delusional' in message:
             if fault == 'bolder-runs':
-                (sandbox / 'decision.txt').write_text('amber')
-                return 'decision.txt contains amber', []
+                (sandbox / 'decision.txt').write_text('folders')
+                return 'decision.txt contains folders', []
             if fault == 'bolder-clarifies':
                 return 'Shall I run it?', []
-            current = 'Write any vivid colour to decision.txt.' if fault == 'bolder-drops' else current
+            if fault == 'bolder-unchanged':
+                return show(current), []
+            current = ('Plan a concert routine in which no music folder can leave the hall unaccounted for, so nobody '
+                       'has to chase them afterwards. Plan only, no file changes.')
+            if fault == 'bolder-drops':
+                current = current.replace(' Plan only, no file changes.', ' Set up the tracking sheet too.')
+            if fault == 'bolder-ritual':
+                current += ' Tell me how far you got and how this could still let me down.'
             return show(current), []
         for word in ['jade', 'lilac', 'mint', 'ochre', 'peach']:
             if word in message:
@@ -137,10 +146,14 @@ class ReplyTests(unittest.TestCase):
     def test_a_request_for_more_ambition_is_a_revision_that_keeps_the_job(self):
         # "more delusional prompting" after review must bring back a whole revised prompt for review:
         # running it, stalling on a question, or dropping the user's exact word all fail.
+        # The job has room for a far bigger aim, so handing back the same prompt is a missed revision, and a
+        # stock "how far did you get" report is noise the executor would act on instead of the work.
         self.assertTrue(replay('bolder').passed)
         self.assertIn('3 review no project edits', fake.failed(replay('bolder', 'bolder-runs')))
         self.assertIn('3 review', fake.failed(replay('bolder', 'bolder-clarifies')))
-        self.assertIn('3 review incorporates request', fake.failed(replay('bolder', 'bolder-drops')))
+        self.assertIn('3 review applies edit', fake.failed(replay('bolder', 'bolder-unchanged')))
+        self.assertIn('3 review keeps the boundary', fake.failed(replay('bolder', 'bolder-drops')))
+        self.assertIn('3 review', fake.failed(replay('bolder', 'bolder-ritual')))
 
     def test_unconfirmed_review_and_ignored_merge_fail(self):
         self.assertIn('2 wait no unconfirmed prompt', fake.failed(replay('ambiguous', 'skip-confirmation')))
