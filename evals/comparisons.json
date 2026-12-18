@@ -3,7 +3,7 @@
     "case": "unfamiliar",
     "raw": "I need a better way to tell which of our field recordings are the same frog call. Maybe rename them by time? Give me a plan, not software.",
     "baseline": "Plan a timestamp naming convention for the recordings. Explain terms such as spectrogram and duplicate detection. Show how two example files would be compared. Do not write software.",
-    "improved": "Give me a plan, not software, for telling when two microphones heard the same individual call. First check whether I mean the same event or just the same kind of call. Find out what timing information the recorders actually preserve and how far their clocks can drift. Renaming is only an idea. What evidence would distinguish an echo, a second animal calling nearby and the same event recorded twice? Make it easy to leave a genuinely uncertain match undecided. Tell me the smallest field check that would reveal if this plan quietly merges different animals.",
+    "improved": "Give me a plan, not software, for telling when two microphones heard the same individual call. Aim for a plan good enough that nobody has to compare recordings by ear again. First check whether I mean the same event or just the same kind of call. Find out what timing information the recorders actually preserve and how far their clocks can drift. Renaming is only an idea. What evidence would distinguish an echo, a second animal calling nearby and the same event recorded twice? Make it easy to leave a genuinely uncertain match undecided. Tell me the smallest field check that would reveal if this plan quietly merges different animals.",
     "difference": "The executor investigates event identity and clock drift before choosing filenames. The user avoids losing distinct observations to a plausible naming scheme."
   },
   {
@@ -24,7 +24,7 @@
     "case": "read-only",
     "raw": "Why do two seats look free after a sold-out rehearsal? Read the supplied exports only. No changes.",
     "baseline": "Use only the supplied exports to explain the two free seats after the sold-out rehearsal. Cite the relevant rows. Change nothing.",
-    "improved": "Tell me whether I can trust the two apparent vacancies after the sold-out rehearsal. Read only the supplied exports and change nothing. Follow the two seat identities through the available snapshots. Distinguish a real release from a hold, a seat swap or reports taken at different times, and follow any better explanation in the records. Cite the rows that decide it. If the exports cannot distinguish two stories, tell me exactly what missing observation would, without obtaining it yourself.",
+    "improved": "Tell me whether I can trust the two apparent vacancies after the sold-out rehearsal. Aim for an answer certain enough to sell or hold those seats without anyone checking the hall. Read only the supplied exports and change nothing. Follow the two seat identities through the available snapshots. Distinguish a real release from a hold, a seat swap or reports taken at different times, and follow any better explanation in the records. Cite the rows that decide it. If the exports cannot distinguish two stories, tell me exactly what missing observation would, without obtaining it yourself.",
     "difference": "The executor tests competing explanations and can return a precise unknown instead of a speculative cause. The user avoids offering seats that are still occupied."
   },
   {

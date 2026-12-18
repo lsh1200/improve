@@ -55,6 +55,17 @@ class RealSuite(unittest.TestCase):
             self.assertNotIn(pair['difference'], str(case.judge_items))
             self.assertEqual('uncapped' in case.judge_items, 'optimization' in pair)
 
+    def test_visible_leap_is_judged_on_varied_jobs_and_small_jobs_stay_small(self):
+        # writing.md asks for one concrete leap on the page. A judge item checks it on a recurring mistake, a
+        # repeated chore, a read-only review and a vague ask, and a deliberately small rename must not grow.
+        for name in ('s07-decimals-again', 's10-five-steps', 'w-review', 'w-vague'):
+            self.assertIn('leap', ec.load_card(EVALS / 'cards' / name).judge_items, name)
+        small = ec.load_card(EVALS / 'cards' / 'w-small-label')
+        self.assertNotIn('leap', small.judge_items)
+        self.assertNotIn('optimization', small.expect)
+        for label in ('Revenue:', 'Total revenue:'):
+            self.assertIn(label, small.judge_items['restraint'])
+
     def test_card_case_loads_expectations_and_message(self):
         case = ec.load_card(EVALS / "cards" / "add-top-option")
         self.assertEqual(case.name, "card-add-top-option")

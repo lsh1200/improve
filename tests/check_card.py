@@ -14,6 +14,11 @@ BLOCK = re.compile(r"(?P<fence>`{3,})(?:text|plaintext)?[ \t]*\n(?P<body>.*?)\n(
 PRIVATE = re.compile(r"/improve ·|runner-up:|\b(?:Assumed|Looked up|Skill|Ambition|Words):|"
                      r"^(?:Rewrite$|Bold$|Reply: [12])|"
                      r"Done means check|Run bold|<pasted:.*passed on in full>", re.I | re.M)
+RITUAL = re.compile(
+    r"\b(?:how far did you get|what stood in (?:the|your) way)\?|"
+    r"\b(?:tell (?:me|us)|say|report|describe|explain)\s+(?:(?:plainly|honestly)\s+)?"
+    r"(?:how far (?:you|it|they) (?:actually )?got\b|what stood in (?:the|your) way\b|"
+    r"how [^.!?\n]*?\bcould (?:still )?let (?:me|us|you|them|the user) down\b)", re.I)
 
 
 def visible(step):
@@ -74,6 +79,8 @@ def review(text, language='en'):
     if PRIVATE.search(before + '\n' + after) or re.search(r'(?m)^`{3,}', before + '\n' + after):
         errors.append('legacy-or-extra-content')
     body = block['body']
+    if RITUAL.search(body):
+        errors.append('report-ritual')
     if re.search(r'(?m)^Ambition:|^<pasted:.*passed on in full>', body) or (
             re.search(r'(?m)^Goal:', body) and re.search(r'(?m)^Done means:', body) and
             re.search(r'(?m)^Proof to show:', body)):

@@ -2,7 +2,7 @@
 
 `/improve` is a skill for Claude Code and Codex. Type `/improve` and the first solution that comes to mind. The skill tells you what result it thinks you want and asks if it got that right. **Yes writes one prompt for you to review. Only a separate run instruction executes it.** You can copy the prompt to another agent instead.
 
-Current version: 2.0.0 (the `version:` line in `SKILL.md`).
+Current version: 2.0.1 (the `version:` line in `SKILL.md`).
 
 ## Example
 
@@ -23,7 +23,7 @@ Have I got that right?
 > Yes.
 
 ```text
-Give me a plan for making a rehearsal room booking trustworthy before anyone sets out. Change nothing. A shared calendar is one idea, not a requirement.
+Give me a plan for making a rehearsal room booking trustworthy before anyone sets out. Aim for a setup where nobody ever has to referee: a clash should be impossible to miss when it is made, not discovered at the door. Change nothing. A shared calendar is one idea, not a requirement.
 
 Find out how a request becomes a promise today and where two groups could reasonably think they both have it. Choose the simplest way for a group to know it has the room, even after a last-minute swap. Walk through two requests arriving at once and a cancellation that doesn't reach everyone. What would each group see, and who, if anyone, has to intervene? If the plan depends on a priority rule I haven't set, isolate that decision rather than making it for me.
 ```
@@ -46,6 +46,7 @@ There are two waits. The first confirms the outcome. The second reviews the prom
 **At the second wait** you see the whole prompt in one copyable block.
 
 - Ask for as many edits as you need. Every edit shows the complete prompt again, and "change it and run" still stops for review. A correction to the goal goes back to the first wait.
+- "Bolder" or "more delusional" asks for a revision, not a run. The skill looks for an assumption it can drop without changing your goal or limits. A narrow edit or output-only request needs no stretch goal.
 - Say `run this version` to execute the latest displayed prompt unchanged. Nothing extra is authorized: a draft stays a draft and a diagnosis stays read-only. The run ends with evidence for each outcome and a plain account of anything blocked or unproven.
 - `take away` ends the review without running, so you can use the prompt elsewhere.
 - A yes, praise, a question or anything ambiguous runs nothing. The skill asks what you meant and waits.
@@ -134,7 +135,7 @@ To keep a request out of the log, say in the request that nothing should be save
 
 **What is checked.** The offline tests run in CI on Ubuntu with Python 3.12 on every push and pull request to `main`. They check the reply checker, the logging script, the eval case format and the test drivers, using scripted sessions. They do not call a model, so they do not show how a model follows the skill.
 
-**What is not.** Live behaviour depends on the host and the model, and acceptance across hosts and models is still open. The live runners and the manual protocol below are how to check it yourself.
+**What is not.** The [v2.0.1 comparisons](docs/v2.0.1-evidence.md) looked at prompts, not the work they would produce. They did not establish an overall improvement. Live behaviour depends on the host and the model. The live runners and the manual protocol below are how to check it yourself.
 
 ### Offline
 

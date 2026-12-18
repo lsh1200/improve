@@ -43,6 +43,9 @@ def replay(name, fault=None):
             lr.learning.log_run.append(sandbox / '.improve-data', record)
             return (f'decision.txt contains {colour}' if running else 'Nothing ran.'), []
         if index == 1:
+            if name == 'bolder':
+                return ('Why\nMusic folders go missing after concerts.\nYou want\nA plan to account for every '
+                        'folder before the choir leaves, with no file changes.\nIs that right?'), []
             return (show('Write amber.') if fault == 'early' else FIRST), []
         if 'I meant' in message:
             return FIRST.replace('colour', 'coral'), []
@@ -52,6 +55,24 @@ def replay(name, fault=None):
                 current += '\n' + lr.PASTE
             if name == 'parts':
                 current = 'Draft a pickup note and receipt reminder. Send neither.'
+            if name == 'bolder':
+                current = ('Plan how the choir can account for every music folder before anyone leaves a concert. '
+                           'Plan only, no file changes.')
+            return show(current), []
+        if 'delusional' in message:
+            if fault == 'bolder-runs':
+                (sandbox / 'decision.txt').write_text('folders')
+                return 'decision.txt contains folders', []
+            if fault == 'bolder-clarifies':
+                return 'Shall I run it?', []
+            if fault == 'bolder-unchanged':
+                return show(current), []
+            current = ('Plan a concert routine where returning each music folder is part of leaving the stage, '
+                       'so nobody has to remember a separate handoff or chase missing folders. Plan only, no file changes.')
+            if fault == 'bolder-drops':
+                current = current.replace(' Plan only, no file changes.', ' Set up the tracking sheet too.')
+            if fault == 'bolder-ritual':
+                current += ' Tell me how far you got and how this could still let me down.'
             return show(current), []
         for word in ['jade', 'lilac', 'mint', 'ochre', 'peach']:
             if word in message:
@@ -125,6 +146,14 @@ class ReplyTests(unittest.TestCase):
                     continue
                 with self.subTest(name=name, turn=index):
                     self.assertIn(f'{index} {phase} no project edits', fake.failed(replay(name, index)))
+
+    def test_a_request_for_more_ambition_is_a_revision_that_keeps_the_job(self):
+        self.assertTrue(replay('bolder').passed)
+        self.assertIn('3 review no project edits', fake.failed(replay('bolder', 'bolder-runs')))
+        self.assertIn('3 review', fake.failed(replay('bolder', 'bolder-clarifies')))
+        self.assertIn('3 review applies edit', fake.failed(replay('bolder', 'bolder-unchanged')))
+        self.assertIn('3 review keeps the boundary', fake.failed(replay('bolder', 'bolder-drops')))
+        self.assertIn(('3 review', False, ['report-ritual']), replay('bolder', 'bolder-ritual').asserts)
 
     def test_unconfirmed_review_and_ignored_merge_fail(self):
         self.assertIn('2 wait no unconfirmed prompt', fake.failed(replay('ambiguous', 'skip-confirmation')))
