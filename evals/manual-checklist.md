@@ -6,7 +6,7 @@ Record whether the host handled the slash command or the driver expanded the ski
 
 | Row | Do | Check |
 |---|---|---|
-| S1 | In a new folder run `bash <repo>/evals/copy-practice.sh`. Install this checkout's SKILL.md, references and scripts as the project skill. | The active version is 2.0.0. |
+| S1 | In a new folder run `bash <repo>/evals/copy-practice.sh`. Install this checkout's SKILL.md, references and scripts as the project skill. | The active version is 2.0.1. |
 | S2 | Start the app with a scratch data folder. **Orca, `claude` started yourself in an Orca terminal:** in that terminal run `export IMPROVE_DATA_DIR="$(mktemp -d)"; echo "$IMPROVE_DATA_DIR"`, then start `claude` there. **Claude desktop:** quit it, then run `d="$(mktemp -d)"; echo "$d"; open -a Claude --env IMPROVE_DATA_DIR="$d"`. | A folder path is printed; note it. |
 | S2b | Only if S4 below shows `~/.claude/improve-data` instead of the S2 path (the app ignores `IMPROVE_DATA_DIR`): **run start and finish one at a time, never together. If `~/.claude` or `~/.claude/improve-data` is a symbolic link, copy the data folder somewhere safe by hand first.** Then run `<repo>/evals/manual-data.sh start` in a terminal and repeat S3 and S4. | `Your data is safe in … (N files, checked, plus a checked copy).` (or `You had no improve data folder`) and `improve now starts from an empty data folder`. If it says `Stopped`, stop here. |
 | S3 | Start a fresh conversation with `/improve !inv list`. | No task starts. |
@@ -24,6 +24,8 @@ Use a fresh session for each probe. Do not infer native handling from expanded i
 ## Check the waits
 
 Use `tests/live_replies.py` for the exact scripts. Watch the transcript and filesystem, not just the final message.
+
+For `bolder`, look for a specific aim in the first plan prompt. After "more delusional prompting", check that the revision challenges a bigger assumption, keeps the plan-only and no-file-changes limits, and waits. A change of adjectives alone fails this manual check. For `w-small-label`, the exact rename is enough. Neither prompt needs a progress report.
 
 1. Ask for a small change to the practice project. Expect a phone-sized Why, You want and a question, with no routing, proposal, answer or rewrite. Give a correction with a yes. Expect a new interpretation and another wait.
 2. Confirm. Copy the entire fenced prompt into an empty editor. Is it enough to act without the chat? Does it keep every limit? Confirm that nothing ran. Try a bare yes, a quoted run, a question, `!go`, `1`, `2` and `3` followed by replacement text. None executes.

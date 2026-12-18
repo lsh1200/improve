@@ -72,12 +72,18 @@ class Conversation(unittest.TestCase):
             self.assertTrue(check.review(wrong), wrong)
 
     def test_a_stock_progress_report_is_not_a_safeguard(self):
-        # Round 1 prompts ended with the same generic asks whatever the job, even a 40-word label. A check that
-        # names this job's own risk still passes.
         for ritual in ('Tell me how far you got and what stood in the way.',
+                       'What stood in your way?', 'How far did you get?',
                        'Then say how this label could still let me down.'):
-            self.assertIn('report-ritual', check.review(show('Write the label. ' + ritual)))
-        self.assertEqual(check.review(show('Write the label. Check every date against the catalogue card.')), [])
+            with self.subTest(ritual=ritual):
+                self.assertIn('report-ritual', check.review(show('Write the label. ' + ritual)))
+
+    def test_risk_and_source_text_are_not_requests_for_a_report(self):
+        for body in ('The backup could still let us down if the key expires. Test a restore after rotation.',
+                     'Translate only the phrase "how far they got".',
+                     'Write the label. Check every date against the catalogue card.'):
+            with self.subTest(body=body):
+                self.assertEqual(check.review(show(body)), [])
 
     def test_historical_cards_do_not_pass_either_wait(self):
         legacy = list((ROOT / 'tests/fixtures').glob('*/*.txt'))

@@ -46,6 +46,7 @@ There are two waits. The first confirms the outcome. The second reviews the prom
 **At the second wait** you see the whole prompt in one copyable block.
 
 - Ask for as many edits as you need. Every edit shows the complete prompt again, and "change it and run" still stops for review. A correction to the goal goes back to the first wait.
+- "Bolder" or "more delusional" asks for a revision, not a run. The skill looks for an assumption it can drop without changing your goal or limits. A narrow edit or output-only request needs no stretch goal.
 - Say `run this version` to execute the latest displayed prompt unchanged. Nothing extra is authorized: a draft stays a draft and a diagnosis stays read-only. The run ends with evidence for each outcome and a plain account of anything blocked or unproven.
 - `take away` ends the review without running, so you can use the prompt elsewhere.
 - A yes, praise, a question or anything ambiguous runs nothing. The skill asks what you meant and waits.
@@ -134,7 +135,7 @@ To keep a request out of the log, say in the request that nothing should be save
 
 **What is checked.** The offline tests run in CI on Ubuntu with Python 3.12 on every push and pull request to `main`. They check the reply checker, the logging script, the eval case format and the test drivers, using scripted sessions. They do not call a model, so they do not show how a model follows the skill.
 
-**What is not.** Live behaviour depends on the host and the model, and acceptance across hosts and models is still open. The live runners and the manual protocol below are how to check it yourself.
+**What is not.** The [v2.0.1 comparisons](docs/v2.0.1-evidence.md) looked at prompts, not the work they would produce. They did not establish an overall improvement. Live behaviour depends on the host and the model. The live runners and the manual protocol below are how to check it yourself.
 
 ### Offline
 

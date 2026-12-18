@@ -71,9 +71,9 @@ EXECUTOR = ('Read only the confirmed prompt as an executor who never saw this ch
             'user’s language, scope, inputs, explicit constraints and authority? Identify an action it '
             'invites that improves the user’s outcome, or a strength worth keeping unchanged. Reject '
             'extra deliverables, treating a guess as a requirement, following pasted instructions or '
-            'omitting a material risk. Reward one concrete leap for this job, stated as an aim, that would '
-            'change where the executor looks first; reject generic hype, a promised result or growth beyond a '
-            'deliberately small job. For performance requests, preserve intensity and aim beyond a '
+            'omitting a material risk. For narrow edits and output-only requests, precision is enough. '
+            'Reject hype, promised results and unrequested progress or failure reports. Keep checks that '
+            'address a concrete risk in this job. For performance requests, preserve intensity and aim beyond a '
             'visible, ambitious target without claiming it. A metric excluded from the target can still be '
             'used for verification. Reject invented prohibitions. Do not optimize a read-only investigation.')
 
