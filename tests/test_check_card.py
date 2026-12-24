@@ -106,7 +106,9 @@ class Conversation(unittest.TestCase):
 class Quality(unittest.TestCase):
     def test_same_input_pairs_are_available_for_manual_comparison(self):
         self.assertEqual(set(PAIRS), {'unfamiliar', 'bounded', 'writing', 'read-only', 'plain-speed',
-                                      'intense-speed', 'already-strong'})
+                                      'intense-speed', 'already-strong', 'lockers-noon', 'lockers-close',
+                                      'gallery-start', 'gallery-loop', 'exact-time', 'quiz-plan', 'quiz-brief',
+                                      'applicants', 'cue-lamp', 'cue-late', 'poster-packs', 'kite-toast'})
         for name, pair in PAIRS.items():
             self.assertTrue(all(pair[k] for k in ['raw', 'baseline', 'improved', 'difference']))
             self.assertFalse(check.review(show(pair['improved'])), name)
@@ -115,7 +117,20 @@ class Quality(unittest.TestCase):
                 self.assertEqual(case.message, '/improve ' + pair['raw'])
                 self.assertFalse(check.optimization(pair['improved'], **case.expect['optimization']), name)
                 self.assertTrue(check.optimization(pair['baseline'], **case.expect['optimization']), name)
-        self.assertEqual(PAIRS['already-strong']['raw'], PAIRS['already-strong']['improved'])
+        for name in ('already-strong', 'exact-time'):
+            self.assertEqual(PAIRS[name]['raw'], PAIRS[name]['improved'])
+
+    def test_two_turn_contrasts_keep_confirmation_separate_from_the_prompt(self):
+        fact = ' Synchronized video shows the flash came after the first note was due on every miss.'
+        self.assertEqual(PAIRS['cue-lamp']['raw'] + fact, PAIRS['cue-late']['raw'])
+        self.assertEqual(PAIRS['kite-toast']['raw'], PAIRS['kite-toast']['improved'])
+        for name in ('cue-lamp', 'cue-late', 'poster-packs', 'kite-toast'):
+            for arm in ('baseline', 'improved'):
+                with self.subTest(name=name, arm=arm):
+                    first = PAIRS[name][arm + '_first']
+                    self.assertEqual(check.understand(first), [])
+                    self.assertEqual(check.review(show(PAIRS[name][arm])), [])
+                    self.assertFalse(check.prompt(first))
 
     def test_intensity_must_be_in_the_body(self):
         pair = PAIRS['intense-speed']

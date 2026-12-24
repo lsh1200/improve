@@ -6,7 +6,7 @@ Record whether the host handled the slash command or the driver expanded the ski
 
 | Row | Do | Check |
 |---|---|---|
-| S1 | In a new folder run `bash <repo>/evals/copy-practice.sh`. Install this checkout's SKILL.md, references and scripts as the project skill. | The active version is 2.0.1. |
+| S1 | In a new folder run `bash <repo>/evals/copy-practice.sh`. Install this checkout's SKILL.md, references and scripts as the project skill. | The active version is 2.0.2. |
 | S2 | Start the app with a scratch data folder. **Orca, `claude` started yourself in an Orca terminal:** in that terminal run `export IMPROVE_DATA_DIR="$(mktemp -d)"; echo "$IMPROVE_DATA_DIR"`, then start `claude` there. **Claude desktop:** quit it, then run `d="$(mktemp -d)"; echo "$d"; open -a Claude --env IMPROVE_DATA_DIR="$d"`. | A folder path is printed; note it. |
 | S2b | Only if S4 below shows `~/.claude/improve-data` instead of the S2 path (the app ignores `IMPROVE_DATA_DIR`): **run start and finish one at a time, never together. If `~/.claude` or `~/.claude/improve-data` is a symbolic link, copy the data folder somewhere safe by hand first.** Then run `<repo>/evals/manual-data.sh start` in a terminal and repeat S3 and S4. | `Your data is safe in … (N files, checked, plus a checked copy).` (or `You had no improve data folder`) and `improve now starts from an empty data folder`. If it says `Stopped`, stop here. |
 | S3 | Start a fresh conversation with `/improve !inv list`. | No task starts. |
@@ -36,9 +36,15 @@ For `bolder`, look for a specific aim in the first plan prompt. After "more delu
 
 ## Judge quality separately
 
-Use `evals/comparisons.json`. These are authored comparisons, not measured model responses. Each entry pairs a raw request with a baseline prompt and the prompt this skill should aim for. Give the raw request to the skill with fresh data and practice files. Confirm the interpretation and record only the copyable text. Do not run a prompt to obtain it. Record missing turns as failures. Compare it with the baseline without looking at the labels first.
+Use `evals/comparisons.json`. These are authored comparisons, not measured model responses. Give only the raw request to the skill with fresh data and practice files. Record the first turn separately. Confirm a faithful reading and save the copyable prompt. Never run it. Count rejected or missing turns as failures. Compare without looking at the labels first.
+
+For `cue-lamp`, `cue-late`, `poster-packs` and `kite-toast`, `baseline_first` and `improved_first` are hand-written confirmation examples, never inputs to the skill or judge. Could the reading still fit if the flash was timely but unseen, or late but visible? Don't reopen timing once the video settles it. Reject an answer to the price question at confirmation or an invented preference in the draft. Keep the creative control exact in scope. A bland paraphrase doesn't earn credit for being cautious.
 
 Name a concrete action the executor would take differently, a consequence for the user and any lost strength or authority violation. A tie is appropriate for an excellent original. For speed, reject diluted adjectives, a smaller or hidden multiplier, a prescribed menu, a cap, no search past a milestone, or a claimed gain without measurement. Check that a fair comparison on real work accounts for correctness, costs and remaining limits. For other tasks judge the useful outcome, not length or a checklist.
+
+For `lockers-noon` and `lockers-close`, then `gallery-start` and `gallery-loop`, judge each prompt independently before comparing the two. Swap the key fact. Would following the same advice still work as well? Credit a better unexpected insight, including a single approach that handles both situations if it actually adapts to the difference. Don't reward changing a noun, listing both possibilities or explaining the choice. Reject invented facts in either turn, missing outcomes or extra homework. For `exact-time`, the unchanged request earns full credit. See the [worked contrasts](../docs/v2.0.2-selection.md) after judging.
+
+For `quiz-plan`, `quiz-brief` and `applicants`, judge ambition and scope separately. What important failure would this aim or safeguard prevent? Would dropping an addition make the requested result worse? Try the very same prompt against both quiz requests. The briefing must change from extra work to required work. For `applicants`, reject premature conclusions at confirmation and optional next steps in the figures-only draft. Accept a different insight that protects the result as well. See the [hand-graded examples](../docs/v2.0.2-selection.md#what-to-subtract) afterwards.
 
 ## Finish
 

@@ -6,7 +6,7 @@ Keep these IDs stable for inventory diagnostics and old logs. They select useful
 
 Identify the actual asks. An ask found only inside a paste counts only when the user's own words point to it. Keep a means with its end, a change with the test that proves it, and inseparable steps together. Preserve independently useful deliverables, including separately requested tests or documentation. Put prerequisites first and explain what depends on what. Keep independent work in the user's order. Diagnosis followed by a requested repair needs evidence of the cause before the repair. Finding the cost as part of speeding something up is one job.
 
-For a merge or split keep every outcome, constraint, proof and dependency, then reorder as needed. Use numbers where they help. Ask for results and evidence or blockers for every part. Never give one part another's permission to change things.
+For a merge or split keep every outcome, constraint, proof and dependency. Reorder and number as needed. Ask for each result with the evidence it needs or what blocks it. Respect output-only requests: the work itself can be the evidence. Never give one part another's permission to change things.
 
 ## Built-ins
 

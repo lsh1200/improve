@@ -52,8 +52,45 @@ class RealSuite(unittest.TestCase):
         for case, pair in zip(cases, pairs):
             self.assertEqual(case.message, '/improve ' + pair['raw'])
             self.assertIn(json.dumps(pair['baseline'], ensure_ascii=False), case.judge_items['executor'])
-            self.assertNotIn(pair['difference'], str(case.judge_items))
+            instructions = ' '.join(case.judge_items.values())
+            self.assertNotIn(pair['difference'], instructions)
+            for key in ('baseline_first', 'improved_first'):
+                if key in pair:
+                    self.assertNotIn(pair[key], instructions)
+                    self.assertNotIn(json.dumps(pair[key], ensure_ascii=False), instructions)
+            if pair['improved'] != pair['baseline']:
+                self.assertNotIn(pair['improved'], instructions)
             self.assertEqual('uncapped' in case.judge_items, 'optimization' in pair)
+
+    def test_selection_pairs_vary_only_one_fact_in_request_and_baseline(self):
+        cases = {c.name: c for c in ec.comparison_cases()}
+        for left, right, before, after in [
+            ('lockers-noon', 'lockers-close', 'at noon and at closing', 'only at closing'),
+            ('gallery-start', 'gallery-loop', 'press play to start', 'join a continuous loop'),
+        ]:
+            with self.subTest(left=left, right=right):
+                first, second = cases['pair-' + left], cases['pair-' + right]
+                self.assertEqual(first.message.count(before), 1)
+                self.assertEqual(first.message.replace(before, after), second.message)
+                self.assertEqual(first.expect, second.expect)
+                baseline = first.judge_items['executor']
+                self.assertEqual(baseline.count(before), 1)
+                self.assertEqual(baseline.replace(before, after), second.judge_items['executor'])
+
+    def test_subtraction_changes_only_the_requested_deliverable(self):
+        pairs = {p['case']: p for p in json.loads(ec.read(EVALS / 'comparisons.json'))}
+        extra = ' Also draft a two-sentence briefing for the host.'
+        for field in ('raw', 'baseline', 'improved'):
+            self.assertEqual(pairs['quiz-plan'][field] + extra, pairs['quiz-brief'][field])
+        cases = {c.name: c for c in ec.comparison_cases()}
+        for item in ('leap', 'restraint'):
+            self.assertEqual(cases['pair-quiz-plan'].judge_items[item], cases['pair-quiz-brief'].judge_items[item])
+        for name in ('quiz-plan', 'quiz-brief', 'applicants'):
+            case = cases['pair-' + name]
+            self.assertTrue(case.judge_items['restraint'])
+            self.assertTrue(case.judge_items['leap'])
+            self.assertNotIn(case.judge_items['leap'], case.message)
+        self.assertNotIn('leap', cases['pair-exact-time'].judge_items)
 
     def test_visible_leap_is_judged_on_varied_jobs_and_small_jobs_stay_small(self):
         # writing.md asks for one concrete leap on the page. A judge item checks it on a recurring mistake, a

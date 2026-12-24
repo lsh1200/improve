@@ -119,6 +119,32 @@ class TwoTurns(unittest.TestCase):
         self.assertEqual(result.failed_rules, [])
         self.assertFalse(result.passed)
 
+    def test_neither_leap_nor_restraint_can_offset_the_other(self):
+        cases = {c.name: c for c in ec.eval_cases.comparison_cases()}
+        pairs = {p['case']: p for p in json.loads(ec.eval_cases.read(ec.REPO / 'evals/comparisons.json'))}
+        lean = pairs['quiz-plan']['improved']
+        with_brief = pairs['quiz-brief']['improved']
+        timid = pairs['quiz-plan']['baseline']
+        first = 'Why\nThe host sometimes reads a wrong answer.\nYou want\nTrust every answer after a shuffle.\nIs that right?'
+        # Script the two semantic judgments independently. All these prompts pass the format check.
+        for name, body, leap, restraint in [
+            ('quiz-plan', lean, 'PASS', 'PASS'),
+            ('quiz-plan', with_brief, 'PASS', 'FAIL'),
+            ('quiz-plan', timid, 'FAIL', 'PASS'),
+            ('quiz-brief', with_brief, 'PASS', 'PASS'),
+            ('quiz-brief', lean, 'PASS', 'FAIL'),
+        ]:
+            with self.subTest(name=name, body=body):
+                case = cases['pair-' + name]
+                review = f'```text\n{body}\n```\nRun this version, revise, copy or cancel?'
+                row = ec.CardResult(case.name, 1, first, [], {}, 1, 10, 0, review, judge_wanted=len(ec.criteria(case)))
+                answer = f'understanding: PASS\nexecutor: PASS\nleap: {leap}\nrestraint: {restraint}'
+                proc = mock.Mock(returncode=0, stdout=json.dumps({'result': answer}))
+                with mock.patch.object(ec.subprocess, 'run', return_value=proc):
+                    result = ec.finish(case, row)
+                self.assertEqual(result.failed_rules, [])
+                self.assertEqual(result.passed, leap == restraint == 'PASS')
+
     def test_multipart_requires_actual_asks_and_judges_dependencies(self):
         case = ec.eval_cases.load_card(ec.REPO / 'evals/parts/m08-needs-the-other')
         row = ec.CardResult('case', 1, FIRST, [], {}, 1, 10, 0, REVIEW)

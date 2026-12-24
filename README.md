@@ -2,7 +2,7 @@
 
 `/improve` is a skill for Claude Code and Codex. Type `/improve` and the first solution that comes to mind. The skill tells you what result it thinks you want and asks if it got that right. **Yes writes one prompt for you to review. Only a separate run instruction executes it.** You can copy the prompt to another agent instead.
 
-Current version: 2.0.1 (the `version:` line in `SKILL.md`).
+Current version: 2.0.2 (the `version:` line in `SKILL.md`).
 
 ## Example
 
@@ -161,7 +161,7 @@ python tests/check_card.py understand --language zh first.txt
 Two sets of files support the tests:
 
 - `tests/fixtures/` holds replies in a superseded format with numbered run choices. The tests require the checker to reject every one.
-- [`evals/comparisons.json`](evals/comparisons.json) holds seven written examples. Each pairs a raw request with a baseline prompt and with the kind of prompt this skill aims for. They are authored illustrations, not measured results.
+- [`evals/comparisons.json`](evals/comparisons.json) pairs each raw request with a baseline prompt and the kind of prompt this skill aims for. The [v2.0.2 examples](docs/v2.0.2-selection.md) show how changing one detail can change which idea earns space. These are hand-written illustrations, not measured results.
 
 ### Live
 
