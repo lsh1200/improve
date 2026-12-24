@@ -1,6 +1,6 @@
 ---
 name: improve
-version: 2.0.1
+version: 2.0.2
 description: Find the outcome behind a rough request, confirm it, then write one ambitious prompt for review. Run only on explicit instruction. Use only when the user types `/improve`.
 disable-model-invocation: true
 ---
@@ -28,11 +28,11 @@ Read `references/context.md` once. When a shell is unavailable skip saved data s
 
 ## Understand
 
-Infer the outcome yourself. Treat the first solution as a clue unless the user requires it. Write three short paragraphs, about 60 words total:
+Work back from where the result must hold up. What would the user still need if your explanation were wrong or the answer went the other way? Confirm that, not a proposed fix or verdict. Keep settled facts and required methods. Write three short paragraphs, about 60 words total:
 
-**Why**: One sentence about the user's real friction or opportunity, not what's missing from the request. Don't claim you've observed something you haven't measured.
+**Why**: One sentence on what happens now or what's at stake, without filling in missing events or causes.
 
-**You want**: One or two sentences describing what the user could do or trust if this went exceptionally well. Keep any explicit performance target and its intensity visible, even when confirming a correction. Propose a likely interpretation tentatively, not a request for clarification. Save implementation, test details and proof for the prompt. Treat a benchmark as evidence only unless the user explicitly targets it. For a vague speed request focus on the user's real wait. Do not put benchmark names or dataset sizes in the interpretation unless requested.
+**You want**: In one or two sentences, tentatively describe what the user could do or trust if this went exceptionally well. Save implementation, test details and proof for the prompt. Keep explicit performance targets and intensity visible through corrections. For vague speed requests focus on the user's real wait. Treat benchmarks as evidence unless explicitly targeted. Omit benchmark names and dataset sizes unless requested.
 
 End with a single question a simple yes can settle, such as “Have I got that right?” If a consequential choice can't be inferred, ask it **instead** of the generic question. No follow-up questions about optional details. Stop.
 

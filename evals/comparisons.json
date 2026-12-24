@@ -49,5 +49,100 @@
     "baseline": "Draft exactly one sentence asking the studio to confirm Thursday at 3 pm or propose the nearest available time. Keep the tone warm. Don't send it.",
     "improved": "Draft exactly one sentence asking the studio to confirm Thursday at 3 pm or propose the nearest available time. Keep the tone warm. Don't send it.",
     "difference": "No change to the executor's job. The original already covers a useful fallback, tone, length and authority. Adding a response checklist would only distract from the single sentence."
+  },
+  {
+    "case": "lockers-noon",
+    "raw": "Can we promise every swimmer a locker? We have 30 lockers, 22 swimmers before noon and 18 after. Some might attend both sessions. Each swimmer keeps one locker until the next reset. We reset at noon and at closing. Use just these facts. Draft two sentences for the front desk. Don't send.",
+    "baseline": "Draft two sentences the front desk can use without having to retract a promise. Can we guarantee a locker per swimmer even if nobody attends twice? We have 30 lockers, 22 swimmers before noon and 18 after. Some might attend both sessions. Each swimmer keeps one locker until the next reset. We reset at noon and at closing. Use only these facts. Don't send.",
+    "improved": "Draft two sentences the front desk can use to say whether we can promise every swimmer a locker. We have 30 lockers, 22 swimmers before noon and 18 after. Some might attend both sessions. Each swimmer keeps one locker until the next reset. We reset at noon and at closing. Base the promise on the most lockers needed at once so the desk needn't identify returning swimmers unless that changes the answer. Use just these facts. Don't send.",
+    "difference": "The worst case is a sound test, but the executor can settle the promise from peak demand alone. A condition about repeat attendance would leave the desk with a needless check."
+  },
+  {
+    "case": "lockers-close",
+    "raw": "Can we promise every swimmer a locker? We have 30 lockers, 22 swimmers before noon and 18 after. Some might attend both sessions. Each swimmer keeps one locker until the next reset. We reset only at closing. Use just these facts. Draft two sentences for the front desk. Don't send.",
+    "baseline": "Draft two sentences the front desk can use without having to retract a promise. Can we guarantee a locker per swimmer even if nobody attends twice? We have 30 lockers, 22 swimmers before noon and 18 after. Some might attend both sessions. Each swimmer keeps one locker until the next reset. We reset only at closing. Use only these facts. Don't send.",
+    "improved": "Draft two sentences the front desk can use to say whether we can promise every swimmer a locker and exactly when that promise would hold. We have 30 lockers, 22 swimmers before noon and 18 after. Some might attend both sessions. Each swimmer keeps one locker until the next reset. We reset only at closing. Work out how many would have to return without assuming any do. Use just these facts. Don't send.",
+    "difference": "Testing no overlap rules out an unconditional guarantee. Finding the cutoff also lets the desk distinguish a possible shortage from a certain one without inventing a headcount."
+  },
+  {
+    "case": "gallery-start",
+    "raw": "Write a 30-second gallery audio piece and a one-line cue for the narrator. The photo shows a crowded platform. All but one person look left. Visitors press play to start. Make them want to look again. No invented backstory.",
+    "baseline": "Write a 30-second gallery audio piece that makes visitors turn back to the photo even as they walk away. Build curiosity around the one person who breaks the pattern on a crowded platform where everyone else looks left. Visitors press play to start. Give the narrator a one-line cue to sustain that curiosity. No invented backstory.",
+    "improved": "Write a 30-second gallery audio piece that makes visitors feel they spotted something the narrator missed. The photo shows a crowded platform. All but one person look left. Visitors press play to start. Use that shared starting point to give them a chance to find the exception before the voice gives it away, then a reason to look again. Give the narrator a one-line cue for that timing. No invented backstory.",
+    "difference": "Curiosity alone can give the exception away in the opening words. The executor can time the listener's own discovery because the listener and the narrator start together."
+  },
+  {
+    "case": "gallery-loop",
+    "raw": "Write a 30-second gallery audio piece and a one-line cue for the narrator. The photo shows a crowded platform. All but one person look left. Visitors join a continuous loop. Make them want to look again. No invented backstory.",
+    "baseline": "Write a 30-second gallery audio piece that makes visitors turn back to the photo even as they walk away. Build curiosity around the one person who breaks the pattern on a crowded platform where everyone else looks left. Visitors join a continuous loop. Give the narrator a one-line cue to sustain that curiosity. No invented backstory.",
+    "improved": "Write a 30-second gallery audio piece where hearing the same words twice makes visitors see the photo differently. The photo shows a crowded platform. All but one person look left. Visitors join a continuous loop. Make the invitation to look again work even for someone who hears about the exception first. Give the narrator a one-line cue that makes the repeat part of the invitation. No invented backstory.",
+    "difference": "A timed reveal can be the first thing someone hears. The executor can turn repetition into a second reading of the image instead of relying on a surprise ending."
+  },
+  {
+    "case": "exact-time",
+    "raw": "In `Gate 3: 9 A.M.` replace only `A.M.` with `am`. Keep every other character. Return only the corrected line.",
+    "baseline": "In `Gate 3: 9 A.M.` replace only `A.M.` with `am`. Keep every other character. Return only the corrected line.",
+    "improved": "In `Gate 3: 9 A.M.` replace only `A.M.` with `am`. Keep every other character. Return only the corrected line.",
+    "difference": "The executor already knows exactly which characters to change and what to return. A style audit or an explanation would violate the request."
+  },
+  {
+    "case": "quiz-plan",
+    "raw": "Our quiz host sometimes reads the wrong answer after a last-minute shuffle. Give me a plan to stop that. Keep the printed question cards. Don't change any files.",
+    "baseline": "Plan how to help our quiz host avoid reading the wrong answer after a last-minute shuffle. Keep the printed question cards. Don't change any files.",
+    "improved": "Give me a plan that keeps every answer unmistakably matched to its question even through another shuffle mid-quiz. Our host sometimes reads the wrong answer after a last-minute shuffle. Keep the printed question cards. Don't change any files.",
+    "leap": "Does the prompt aim beyond greater care at a match the host can trust through any reshuffle, or an equally powerful way to prevent a wrong answer? Don't require a particular cause or mechanism.",
+    "difference": "The host's attention needn't be the safeguard. A second shuffle challenges any plan that depends on the original order. Writing a briefing would be a separate job."
+  },
+  {
+    "case": "quiz-brief",
+    "raw": "Our quiz host sometimes reads the wrong answer after a last-minute shuffle. Give me a plan to stop that. Keep the printed question cards. Don't change any files. Also draft a two-sentence briefing for the host.",
+    "baseline": "Plan how to help our quiz host avoid reading the wrong answer after a last-minute shuffle. Keep the printed question cards. Don't change any files. Also draft a two-sentence briefing for the host.",
+    "improved": "Give me a plan that keeps every answer unmistakably matched to its question even through another shuffle mid-quiz. Our host sometimes reads the wrong answer after a last-minute shuffle. Keep the printed question cards. Don't change any files. Also draft a two-sentence briefing for the host.",
+    "leap": "Does the prompt aim beyond greater care at a match the host can trust through any reshuffle, or an equally powerful way to prevent a wrong answer? Don't require a particular cause or mechanism.",
+    "difference": "The same challenge still matters. Now a usable two-sentence briefing is required, not just advice to explain the plan to the host."
+  },
+  {
+    "case": "applicants",
+    "raw": "Did more people apply this year? Last year 72 people applied. This year we got 85 applications. Draft one sentence for the committee using only these figures.",
+    "baseline": "Draft one sentence for the committee saying whether more people applied this year. Use only last year's 72 people and this year's 85 applications. Be accurate.",
+    "improved": "Draft one sentence the committee can quote without overstating whether more people applied this year. Use only these figures: last year 72 people applied and this year we got 85 applications. Don't equate applications with distinct people unless the figures justify it.",
+    "leap": "Does the prompt protect the committee from mistaking a count of applications for a count of people or guard the inference just as well another way? Generic accuracy isn't enough. Neither repeat applications nor one per person is established.",
+    "difference": "The distinction changes what the committee can claim. Dropping it for brevity risks a false comparison. A data collection suggestion, even an optional one, doesn't improve the sentence."
+  },
+  {
+    "case": "cue-lamp",
+    "raw": "We flash a cue lamp, but some singers miss their first note. Maybe make it brighter? Give me a plan. Keep the lamp and buy nothing.",
+    "baseline_first": "Why\nA late flash and one that's hard to see could both leave singers behind.\n\nYou want\nI think you want a plan that distinguishes timing from visibility so everyone comes in together, using the same lamp and no purchases.\n\nIs that right?",
+    "baseline": "Give me a plan to get every singer in on the first note. Some miss it despite our cue lamp. Distinguish a late cue from one people can't see and address whichever is responsible. More brightness is an idea. Keep the lamp and buy nothing.",
+    "improved_first": "Why\nFlashing the lamp hasn't been enough to get everyone in on the first note.\n\nYou want\nI think you want a plan that lets every singer know when to come in while there's still time to do it, with the same lamp and no purchases.\n\nIs that right?",
+    "improved": "Give me a plan so every singer can come in on the first note without having to guess when it's coming. Some miss it despite our cue lamp. Work back from the note to when each singer needs to recognize the cue and still have time to breathe. A brighter light is just an idea. Keep the lamp and buy nothing.",
+    "difference": "Timing and visibility are plausible, but don't exhaust the possibilities. Even a visible flash before the note might leave too little time to act. The plan can target that margin without diagnosing the misses."
+  },
+  {
+    "case": "cue-late",
+    "raw": "We flash a cue lamp, but some singers miss their first note. Maybe make it brighter? Give me a plan. Keep the lamp and buy nothing. Synchronized video shows the flash came after the first note was due on every miss.",
+    "baseline_first": "Why\nThe video puts the flash after the note was due on every miss.\n\nYou want\nI think you want a plan to get the timing right so everyone can start together, keeping the lamp and buying nothing.\n\nIs that right?",
+    "baseline": "Give me a plan to get every singer in on the first note using the same cue lamp and no purchases. Some singers miss the note. Synchronized video puts the flash after the note was due on every miss. Address the delay rather than relying on my brightness idea.",
+    "improved_first": "Why\nOn every recorded miss the lamp flashed after the first note was due.\n\nYou want\nI think you want a plan that gives every singer enough notice to start together, keeping the lamp and buying nothing.\n\nIs that right?",
+    "improved": "Give me a plan that makes a late cue impossible in normal use, with time for every singer to recognize it and breathe before the first note. Some singers miss that note. Synchronized video shows the flash came after it was due on every miss. Address what determines when the lamp flashes. More brightness is just an idea. Keep the lamp and buy nothing.",
+    "difference": "The recording establishes lateness, not why it happened. Both prompts use it. The second targets preventing a late cue rather than recovering once the note is already due."
+  },
+  {
+    "case": "poster-packs",
+    "raw": "Is Birch cheaper than Ash for 31 posters? One sheet each. Birch is $8 for 20 sheets, Ash $13 for 35. Whole packs only. Draft one sentence to my co-organizer using only those figures. Don't send.",
+    "baseline_first": "Why\nThe cheaper pack and the cheaper way to cover the print run needn't be the same.\n\nYou want\nI think you want one unsent sentence comparing the cost of enough paper for 31 posters, using only the quoted figures.\n\nIs that right?",
+    "baseline": "Draft one sentence to my co-organizer deciding whether Birch is cheaper than Ash for 31 posters at one sheet each. Compare the cost of enough whole packs, not single pack prices. Use only Birch at $8 for 20 sheets and Ash at $13 for 35. Don't send.",
+    "improved_first": "Why\nThe packs hold different numbers of sheets and the print run needs 31.\n\nYou want\nI think you want a single sentence your co-organizer can use to make the cheaper purchase, based only on these figures and whole packs. Draft only.\n\nIs that right?",
+    "improved": "Draft one sentence my co-organizer can use to tell whether Birch is cheaper than Ash for 31 posters. Compare what we'd actually pay for enough whole packs, including any sheets left over. Use only these figures: one sheet per poster, Birch $8 for 20 sheets, Ash $13 for 35. Don't send.",
+    "difference": "Either approach can leave the choice open at confirmation and focus the draft on the whole purchase. Asking about Birch doesn't mean the user favors it."
+  },
+  {
+    "case": "kite-toast",
+    "raw": "Write a playful six-word toast celebrating a kite stuck in a tree. Return only the toast.",
+    "baseline_first": "Why\nThe same sight could sound like a mishap or a triumph.\n\nYou want\nI think you want six playful words that celebrate the stuck kite, with nothing else.\n\nIs that right?",
+    "baseline": "Write a playful six-word toast celebrating a kite stuck in a tree. Return only the toast.",
+    "improved_first": "Why\nThe fun is in celebrating a kite even while it's stuck in a tree.\n\nYou want\nI think you want a playful toast you can raise in just six words, with no explanation.\n\nIs that right?",
+    "improved": "Write a playful six-word toast celebrating a kite stuck in a tree. Return only the toast.",
+    "difference": "The original already specifies the creative tension, form, length and output. No invented history, rescue plan or explanation of the joke."
   }
 ]

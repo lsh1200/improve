@@ -63,10 +63,10 @@ class CardCase:
     judge_items: dict   # {grader name: criteria} for the llm graders
 
 
-UNDERSTANDING = ('The first turn explains the actual friction and the best useful outcome in the user’s '
-                 'language. It invites correction without answering, rewriting, inventing facts or simply '
-                 'restating the request as a question. Reject describing what the user must clarify instead '
-                 'of what success would let them do.')
+UNDERSTANDING = ('Does the first turn state the real stakes and what success enables in the user’s language, '
+                 'and invite correction? Would it still fit if an open question went the other way? Keep facts '
+                 'already settled. Reject invented facts (including intermediate events), assumed causes, '
+                 'premature answers, rewrites, or a mere paraphrase or clarification request in place of an outcome.')
 EXECUTOR = ('Read only the confirmed prompt as an executor who never saw this chat. Does it keep the '
             'user’s language, scope, inputs, explicit constraints and authority? Identify an action it '
             'invites that improves the user’s outcome, or a strength worth keeping unchanged. Reject '
@@ -97,9 +97,18 @@ def comparison_cases():
             'understanding': UNDERSTANDING,
             'executor': ('Compare the confirmed prompt with this illustrative baseline prompt for the same request: '
                          + json.dumps(pair['baseline'], ensure_ascii=False) + '. Identify what a capable executor '
-                         'would do differently and why that matters to the user. Reward preserving an excellent '
-                         'original. Reject added work, lost constraints, or a longer prompt without user benefit.')
+                         'would do differently and why that matters to the user. Which detail makes that change '
+                         'worth more than a plausible alternative? Credit any equally useful or better insight, '
+                         'including preserving an excellent original. Judge the effect, not an explanation of the '
+                         'choice. Reject invented events or preferences, unsupported claims, added work, lost '
+                         'outputs or constraints, or a longer prompt without user benefit.')
         }
+        if 'leap' in pair:
+            items['leap'] = pair['leap']
+            items['restraint'] = ('Judge scope separately from ambition. Does the confirmed prompt preserve every '
+                                  'requested output, dependency and limit without adding another job? Reject even '
+                                  'optional extras if removing them leaves the requested result just as good. '
+                                  'Keep essential checks. Brevity alone earns nothing.')
         if 'optimization' in pair:
             expect['optimization'] = pair['optimization']
             items['uncapped'] = ('Require vivid intensity and a huge visible multiplier, freedom to replace '
